@@ -154,6 +154,8 @@ function RecentInteractionCard({ interaction }: { interaction: RecentInteraction
 }
 
 function evictionLabel(status: EvictionEvent["status"]) {
+  if (status === "possible_eviction") return "Potentially Evicted";
+  if (status === "likely_evicted") return "Evicted";
   return status.replaceAll("_", " ");
 }
 

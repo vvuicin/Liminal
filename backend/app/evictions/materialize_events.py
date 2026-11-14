@@ -46,7 +46,10 @@ def refresh_eviction_events(
                 first_loss_at.date() - timedelta(days=config.pre_loss_days),
                 first_loss_at.date(),
             )
-            post_end = min(as_of.date(), first_loss_at.date() + timedelta(days=config.sustained_days))
+            post_end = min(
+                as_of.date(),
+                first_loss_at.date() + timedelta(days=config.post_loss_observation_days),
+            )
             post = _activity_window(cursor, corp_id, system_id, first_loss_at.date(), post_end)
             assessment = assess_eviction(
                 first_loss_at=first_loss_at, as_of=as_of,

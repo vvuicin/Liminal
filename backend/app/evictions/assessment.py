@@ -17,15 +17,15 @@ class EvictionStatus(StrEnum):
 
 @dataclass(frozen=True)
 class EvictionAssessmentConfig:
-    version: str = "eviction-v1"
+    version: str = "eviction-v2"
     pre_loss_days: int = 60
     minimum_pre_loss_days: int = 30
     immediate_hold_days: int = 7
     short_term_days: int = 14
-    sustained_days: int = 30
+    zero_activity_eviction_days: int = 21
+    post_loss_observation_days: int = 30
     minimum_coverage_ratio: float = 0.7
     minimum_baseline_active_days: int = 4
-    likely_evicted_activity_ratio: float = 0.3
     maintained_activity_ratio: float = 0.5
 
 
@@ -114,10 +114,10 @@ def assess_eviction(
         return _result(EvictionStatus.RESIDENCY_MAINTAINED, 0.8, evidence, "activity_recovered_or_continues")
     if age_days < config.short_term_days:
         return _result(EvictionStatus.ASSESSMENT_PENDING, 0.4, evidence, "short_term_observation")
-    if age_days < config.sustained_days:
+    if age_days < config.zero_activity_eviction_days:
         return _result(EvictionStatus.POSSIBLE_EVICTION, 0.55, evidence, "meaningful_decline_not_yet_sustained")
-    if activity_ratio <= config.likely_evicted_activity_ratio:
-        return _result(EvictionStatus.LIKELY_EVICTED, 0.8, evidence, "sustained_decline_with_coverage")
+    if post_loss.active_days == 0:
+        return _result(EvictionStatus.LIKELY_EVICTED, 0.8, evidence, "no_post_loss_activity_after_21_days")
     return _result(EvictionStatus.POSSIBLE_EVICTION, 0.6, evidence, "continued_but_material_decline")
 
 

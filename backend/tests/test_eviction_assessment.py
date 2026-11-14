@@ -19,11 +19,20 @@ def test_one_loss_never_means_eviction_in_immediate_window() -> None:
     assert result.status is EvictionStatus.STRUCTURE_LOST
 
 
-def test_sustained_covered_decline_becomes_likely_evicted() -> None:
+def test_continued_post_loss_activity_remains_potentially_evicted() -> None:
     result = assess_eviction(
         first_loss_at=LOSS, as_of=LOSS + timedelta(days=31),
         affected_corporation_id=2000001, pre_loss=BASELINE,
         post_loss=ActivityWindow(30, 28, 1, 1, 1, 0),
+    )
+    assert result.status is EvictionStatus.POSSIBLE_EVICTION
+
+
+def test_zero_post_loss_activity_for_21_days_becomes_evicted() -> None:
+    result = assess_eviction(
+        first_loss_at=LOSS, as_of=LOSS + timedelta(days=21),
+        affected_corporation_id=2000001, pre_loss=BASELINE,
+        post_loss=ActivityWindow(21, 20, 0, 0, 0, 0),
     )
     assert result.status is EvictionStatus.LIKELY_EVICTED
 

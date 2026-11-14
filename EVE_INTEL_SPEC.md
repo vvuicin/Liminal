@@ -267,7 +267,8 @@ Evaluate configurable windows against the affected resident corporation(s), init
 | 30–90 days before first loss | Baseline local activity, active weeks, utility losses, and coverage of the resident corp |
 | Days 0–7 after | Immediate change; hold at `structure_lost` or `assessment_pending` (never conclude eviction yet) |
 | Days 8–14 after | Short-term persistence/recovery (`assessment_pending` or early `possible_eviction` / `residency_maintained`) |
-| Days 15–30 after | Sustained decline/recovery evaluation (`possible_eviction`, `likely_evicted`, or `residency_maintained`) |
+| Days 15–20 after | Continue observing a meaningful decline (`possible_eviction`) or recovery (`residency_maintained`) |
+| Day 21 onward | Confirm `likely_evicted` only when the qualifying correlated resident has zero observed local active days after the loss, with adequate baseline and coverage; otherwise retain `possible_eviction` for reduced but continuing activity |
 | Beyond day 30 | Longer-term confirmation and possible relocation |
 
 Compare post-loss local active days, active pilots, losses/encounters, and persistence against the baseline while accounting for data coverage and the corporation’s normal killmail frequency. Weight `high_residency` structure losses (`Fortizar`, `Keepstar`, `Azbel`, `Sotiyo`, `Astrahus`, `Raitaru`) higher than `medium_utility` losses (`Athanor`, `Tatara`, `POS`). Independently look for sustained activity elsewhere as possible relocation evidence.
@@ -279,7 +280,7 @@ State rules:
 | `structure_lost` | Confirmed qualifying structure kill; no residency conclusion |
 | `assessment_pending` | Insufficient post-loss time (<7–14 days) or insufficient ingestion coverage |
 | `possible_eviction` | Meaningful local decline after loss, but post-loss window or evidence is incomplete |
-| `likely_evicted` | Sustained multi-week decline (e.g., ≥14–30 days) with adequate pre-loss baseline/coverage and corroboration |
+| `likely_evicted` | At least 21 days since loss, zero observed local active days after the loss, and adequate pre-loss baseline plus post-loss coverage |
 | `residency_maintained` | Continued or recovered local activity across subsequent weeks supports ongoing residency |
 | `uncertain` | No established resident corp in system, weak pre-loss baseline, or poor data coverage |
 
@@ -392,7 +393,7 @@ Coding agents must implement the system incrementally and pass each phase’s ve
 - Losing only a `low_poco_pos` structure (e.g., a Customs Office) without a Citadel, Engineering Complex, Refinery, or POS Control Tower does not trigger an eviction assessment.
 - A `high_residency` Citadel/EC structure loss owned by an alt holding corp in a system with an established resident corporation evaluates post-loss residency impact against that resident corporation (via alliance match or co-located defender/system residency correlation).
 - Related multiple structure losses in the same system group into one event while each underlying loss remains queryable in `structure_loss_events`.
-- Adequate pre-loss activity plus sustained post-loss decline and coverage advances through `possible_eviction` to `likely_evicted`.
+- Adequate pre-loss activity plus 21 days of zero observed post-loss local activity and coverage advances through `possible_eviction` to `likely_evicted`; reduced but continuing activity remains `possible_eviction`.
 - Continued/recovered local activity across subsequent weeks yields `residency_maintained`.
 - Weak baseline or poor coverage yields `uncertain`/`assessment_pending`.
 - Attackers from an eviction are not labelled residents unless independent normal multi-week residency scoring qualifies them.
@@ -424,6 +425,6 @@ Keep all scoring and retention parameters in a versioned configuration file/tabl
 
 - **Rolling retention windows:** `raw_json` payload pruning = `14 days`; `killmails` & `killmail_participants` partitions = `90 days` (configurable up to `120 days`); `character_system_daily` & `corp_system_daily` partitions = `180 days`; `residency_history`, `structure_loss_events`, and `eviction_events` = `indefinite`.
 - **Residency trailing window:** `90 days` primary window (with `30 day` recent activity check); minimum `2` distinct active weeks required for `likely_resident`; NPC corporation threshold `corporation_id >= 2000000`.
-- **Eviction windows:** pre-loss baseline = `60 days` (min `30 days`); immediate hold = `0–7 days`; short-term = `8–14 days`; sustained evaluation = `15–30 days`; structure grouping gap = `14 days`; co-defender battle window = `±6 hours`.
+- **Eviction windows:** pre-loss baseline = `60 days` (min `30 days`); immediate hold = `0–7 days`; short-term = `8–14 days`; potential-eviction observation = `15–20 days`; eviction confirmation = `21+ days` with zero observed local activity; post-loss observation cap = `30 days`; structure grouping gap = `14 days`; co-defender battle window = `±6 hours`.
 - **ESI & Follow parameters:** pause background ESI requests when `X-ESI-Error-Limit-Remain < 20`; bulk `/universe/names/` batch size = `1,000 IDs` (with binary-split fallback on 400/404); Follow poll interval = `5–6 seconds` (aligned with ESI `Expires` header); Follow client heartbeat lease TTL = `90 seconds`.
 
