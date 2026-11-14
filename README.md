@@ -1,0 +1,166 @@
+# Liminal
+
+Liminal is an explainable, public-combat intelligence service for EVE Online
+wormhole space. It is deliberately limited to J-space and is being built in
+the staged order defined in `IMPLEMENTATION_GUIDE.md`.
+
+## Local development
+
+1. Copy `.env.example` to `.env` if you need to change local ports or database
+   credentials.
+2. Start the foundation services:
+
+   ```sh
+   docker compose up --build
+   ```
+
+3. Verify the API:
+
+   ```sh
+   curl http://localhost:8000/api/v1/healthz
+   curl http://localhost:8000/api/v1/readyz
+   ```
+
+The frontend is available at `http://localhost:3000`. The database is exposed
+on port `5432` by default.
+
+## Project layout
+
+- `backend/` — FastAPI public API and future database migrations.
+- `worker/` — isolated background-job process; no public routes.
+- `frontend/` — React/TypeScript interface.
+- `reports/` — implementation and probe reports.
+- `EVE_INTEL_SPEC.md` — authoritative product and engineering rules.
+- `IMPLEMENTATION_GUIDE.md` — required staged delivery plan.
+
+## Checks
+
+```sh
+cd backend && pip install -r requirements-dev.txt && pytest
+```
+
+The current implementation includes J-space metadata, partitioned combat
+storage, historical/live ingestion, asynchronous bulk identity resolution,
+and bounded-storage maintenance. Scoring and user-facing intelligence remain
+in later guide tasks.
+
+## Wormhole metadata (Step 3)
+
+The backend applies Alembic migrations at startup. To atomically import a
+downloaded CCP SDE JSONL archive plus Anoik's versioned bulk static-reference
+JSON, run this from `backend/` with a database URL appropriate for the process
+(use `localhost` when running on the host):
+
+```sh
+DATABASE_URL=postgresql://liminal:liminal@localhost:5432/liminal \
+python -m app.cli.import_wormhole_systems \
+  --sde-zip /path/to/eve-online-static-data-<build>-jsonl.zip \
+  --source-version <build> \
+  --source-url https://developers.eveonline.com/static-data/tranquility/eve-online-static-data-<build>-jsonl.zip \
+  --anoik-json /path/to/anoik-static.json \
+  --anoik-version 11 \
+  --anoik-url 'https://anoik.is/static/static.json?version=11'
+```
+
+The importer streams system, star, planet, moon, asteroid-belt, NPC-station,
+effect, and type records directly from the ZIP archive and accepts only the 33 J-space regions. It
+validates the complete supplemental snapshot before replacing reference rows,
+records hashes and retrieval provenance, and never treats a static type as a
+live destination system. It does not ingest combat or Anoik/zKill activity.
+
+## Ingestion and storage maintenance (Steps 5–8)
+
+The worker polls R2Z2 once per minute, runs EVE Ref catch-up at 02:00 UTC, and
+runs retention maintenance at 03:00 UTC. Maintenance creates current and future
+monthly partitions, prunes old raw JSON, drops expired combat and aggregate
+partitions, and bounds coverage and maintenance-run records. Permanent
+`residency_history`, `structure_loss_events`, and `eviction_events` records are
+not linked to raw partitions and are preserved.
+
+Run maintenance manually inside the worker container with:
+
+```sh
+docker compose run --rm worker python -m app.cli.run_maintenance
+```
+
+Retention windows are configured through the variables in `.env.example`.
+Current operational snapshots are stored in `operational_metrics`; ingestion
+totals and deduplication/rejection counters are stored in
+`ingestion_source_stats`. Snapshots cover ingestion lag, archive coverage gaps,
+partition sizes, and the current ESI error-budget circuit state without keeping
+an unbounded metrics time series.
+
+## Type classification and daily activity (Step 9)
+
+Import type/group classifications from the same immutable CCP SDE archive used
+for system metadata:
+
+```sh
+docker compose run --rm \
+  -v /absolute/path/to/sde.zip:/tmp/sde.zip:ro \
+  worker python -m app.cli.import_sde_types \
+  --sde-zip /tmp/sde.zip \
+  --source-version <build>
+```
+
+The importer classifies home-utility ships, pods, ratting ships, and public
+structure-loss tiers from SDE type/group metadata and backfills retained
+participants. The worker recomputes the previous UTC day's aggregates after
+the 02:00 archive catch-up. A day can also be recomputed safely by hand:
+
+```sh
+docker compose run --rm worker python -m app.cli.aggregate_activity \
+  --day 2026-11-12
+```
+
+Daily recomputation replaces that day's corporation and character rows,
+preserves exact sorted pilot-ID sets, excludes NPC corporations from
+corporation aggregates, and retains direct observations for their characters.
+
+## Residency ground-truth CLI (Step 11)
+
+The read-only verifier scores a selected public J-system from daily aggregate
+facts and prints candidate evidence, coverage limitations, and the scoring
+configuration. It does not call ESI or write scores/history:
+
+```sh
+docker compose run --rm backend python -m app.cli.verify_residency \
+  --system J123456 --as-of 2026-11-13 --limit 10
+```
+
+Use `--corporation-id <id>` to inspect a specific public candidate and repeat
+`--system` for several systems. The CLI respects the Thera and
+shattered-system eligibility metadata and reports observed public combat as
+evidence, never proof of presence or absence.
+
+## System Intelligence API (Step 12)
+
+The public, read-only System Intelligence report uses materialized score
+snapshots. The worker refreshes the current score configuration every 15
+minutes; a manual refresh is also available:
+
+```sh
+docker compose run --rm backend python -m app.cli.refresh_residency_scores
+curl http://localhost:8000/api/v1/systems/J123456
+```
+
+The endpoint accepts a six-digit J-name or `Thera`. It returns metadata,
+permanent static destination classes, residents, low-confidence candidates,
+visitors, history when available, coverage, score version, and limitations.
+It never queries Follow data, calls ESI, or computes scores on request.
+
+## Structure-loss correlation (Task 17)
+
+Daily aggregation retains public, tiered structure-loss facts. After each
+residency-score refresh, the worker records an explainable correlation for each
+loss: direct resident owner, same-alliance holding corp, high-residency
+co-defender match, unmatched, or not assessable. Low-POCO/POS losses and losses
+in non-anchorable systems (including Thera) are retained as observations but
+cannot start an eviction assessment. Refresh this derived public data manually:
+
+```sh
+docker compose run --rm backend python -m app.cli.refresh_structure_loss_correlations
+```
+
+These records are inputs to the Task 18 eviction state machine; they do not
+assert or display an eviction on their own.

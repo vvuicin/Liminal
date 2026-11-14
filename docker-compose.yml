@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-liminal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-liminal}
+      POSTGRES_DB: ${POSTGRES_DB:-liminal}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
+      APP_ENV: ${APP_ENV:-development}
+      RAW_JSON_RETENTION_DAYS: ${RAW_JSON_RETENTION_DAYS:-14}
+      COMBAT_RETENTION_DAYS: ${COMBAT_RETENTION_DAYS:-90}
+      DAILY_RETENTION_DAYS: ${DAILY_RETENTION_DAYS:-180}
+      COVERAGE_RETENTION_DAYS: ${COVERAGE_RETENTION_DAYS:-180}
+      MAINTENANCE_RUN_RETENTION_DAYS: ${MAINTENANCE_RUN_RETENTION_DAYS:-30}
+      FUTURE_PARTITION_MONTHS: ${FUTURE_PARTITION_MONTHS:-2}
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
+      APP_ENV: ${APP_ENV:-development}
+      RAW_JSON_RETENTION_DAYS: ${RAW_JSON_RETENTION_DAYS:-14}
+      COMBAT_RETENTION_DAYS: ${COMBAT_RETENTION_DAYS:-90}
+      DAILY_RETENTION_DAYS: ${DAILY_RETENTION_DAYS:-180}
+      COVERAGE_RETENTION_DAYS: ${COVERAGE_RETENTION_DAYS:-180}
+      MAINTENANCE_RUN_RETENTION_DAYS: ${MAINTENANCE_RUN_RETENTION_DAYS:-30}
+      FUTURE_PARTITION_MONTHS: ${FUTURE_PARTITION_MONTHS:-2}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:

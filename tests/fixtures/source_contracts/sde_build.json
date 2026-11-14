@@ -1,0 +1,22 @@
+{
+  "archive_headers": {
+    "cache-control": "max-age=86400",
+    "content-length": "99832965",
+    "content-type": "application/zip",
+    "etag": "\"f6c6540f73b275f86ee693585fdfe969-12\"",
+    "last-modified": "Thu, 12 Nov 2026 11:11:49 GMT"
+  },
+  "metadata_headers": {
+    "cache-control": "max-age=300",
+    "content-length": "79",
+    "content-type": "application/jsonlines+json",
+    "etag": "\"5109ead679a2fe7e020090581e91dd78\"",
+    "last-modified": "Thu, 12 Nov 2026 11:11:55 GMT"
+  },
+  "metadata_record": {
+    "_key": "sde",
+    "buildNumber": 3693310,
+    "releaseDate": "2026-11-12T11:07:00Z"
+  },
+  "observed_at": "2026-11-13T01:22:07.281443+00:00"
+}

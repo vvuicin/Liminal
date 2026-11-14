@@ -1,0 +1,124 @@
+"""Worker entry point for periodic public-ingestion jobs."""
+
+import logging
+import os
+import signal
+import subprocess
+import time
+from datetime import UTC, datetime
+
+import psycopg2
+
+from app.esi.client import EsiCircuitOpen, EsiClient
+from app.identity.resolver import BulkNameResolver, PostgresResolutionRepository
+from app.observability.metrics import collect_operational_metrics
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
+running = True
+esi_client = EsiClient()
+
+
+def resolve_pending_entities() -> None:
+    """Resolve one bulk batch while retaining circuit state across job ticks."""
+    try:
+        with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
+            summary = BulkNameResolver(
+                esi_client,
+                PostgresResolutionRepository(connection),
+            ).resolve_pending()
+        if summary.requests:
+            logger.info(
+                "Entity resolution completed: resolved=%s unresolvable=%s requests=%s",
+                summary.resolved,
+                summary.unresolvable,
+                summary.requests,
+            )
+    except EsiCircuitOpen as error:
+        logger.warning("Entity resolution paused by ESI error budget: %s", error)
+    except Exception:
+        logger.exception("Entity resolution batch failed")
+
+
+def refresh_operational_metrics() -> None:
+    try:
+        with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
+            collect_operational_metrics(
+                connection,
+                esi_budget=esi_client.error_budget.snapshot(),
+            )
+    except Exception:
+        logger.exception("Operational metric refresh failed")
+
+
+def stop_worker(_signal: int, _frame: object) -> None:
+    global running
+    logger.info("Worker shutdown requested")
+    running = False
+
+
+signal.signal(signal.SIGTERM, stop_worker)
+signal.signal(signal.SIGINT, stop_worker)
+last_live_minute: int | None = None
+last_catchup_day = None
+last_maintenance_day = None
+last_score_slot = None
+logger.info("Liminal worker started")
+while running:
+    now = datetime.now(UTC)
+    # The commands are short-lived so a failed source request cannot stop the
+    # scheduler.  R2Z2 cursor state makes repeated live polls safe.
+    if now.minute != last_live_minute:
+        last_live_minute = now.minute
+        subprocess.run(
+            ["python", "-m", "app.cli.run_live_ingestion", "live"],
+            check=False,
+            env=os.environ.copy(),
+        )
+        # Resolution is a separate job after ingestion; the ingestion path
+        # itself never performs per-entity or bulk ESI calls.
+        resolve_pending_entities()
+        refresh_operational_metrics()
+    if now.hour == 2 and last_catchup_day != now.date():
+        last_catchup_day = now.date()
+        subprocess.run(
+            ["python", "-m", "app.cli.run_live_ingestion", "catchup", "--lookback-days", "90"],
+            check=False,
+            env=os.environ.copy(),
+        )
+    if now.hour == 3 and last_maintenance_day != now.date():
+        last_maintenance_day = now.date()
+        subprocess.run(
+            ["python", "-m", "app.cli.run_maintenance"],
+            check=False,
+            env=os.environ.copy(),
+        )
+    score_slot = (now.date(), now.hour, now.minute // 15)
+    if now.minute % 15 == 0 and last_score_slot != score_slot:
+        last_score_slot = score_slot
+        # Establish the current versioned score snapshot before correlating
+        # holding-corp losses to residents.
+        subprocess.run(
+            ["python", "-m", "app.cli.refresh_residency_scores"],
+            check=False,
+            env=os.environ.copy(),
+        )
+        subprocess.run(
+            ["python", "-m", "app.cli.refresh_structure_loss_correlations"],
+            check=False,
+            env=os.environ.copy(),
+        )
+        subprocess.run(
+            ["python", "-m", "app.cli.refresh_eviction_events"],
+            check=False,
+            env=os.environ.copy(),
+        )
+        # Re-materialize immediately so a confirmed likely eviction cannot
+        # remain in the public current-resident snapshot for another interval.
+        subprocess.run(
+            ["python", "-m", "app.cli.refresh_residency_scores"],
+            check=False,
+            env=os.environ.copy(),
+        )
+    time.sleep(1)
+logger.info("Liminal worker stopped")

@@ -1,0 +1,20 @@
+from fastapi import FastAPI
+
+from app.api.routes.health import router as health_router
+from app.api.routes.systems import router as systems_router
+from app.core.config import settings
+
+app = FastAPI(
+    title="Liminal API",
+    version="0.1.0",
+    docs_url="/docs" if settings.debug else None,
+    redoc_url=None,
+)
+app.include_router(health_router, prefix="/api/v1", tags=["health"])
+app.include_router(systems_router, prefix="/api/v1", tags=["systems"])
+
+
+@app.get("/health", include_in_schema=False)
+def legacy_health() -> dict[str, str]:
+    """Temporary compatibility endpoint for the first local scaffold."""
+    return {"status": "ok"}

@@ -1,0 +1,473 @@
+"""Read-only public System Intelligence reports from materialized score data."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Annotated, Any
+
+import psycopg2
+from fastapi import APIRouter, HTTPException, Path
+
+from app.activity.time_windows import infer_activity_window
+from app.core.config import settings
+from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyDisposition
+
+router = APIRouter()
+J_SYSTEM_PATTERN = r"^(?:[Jj]\d{6}|[Tt]hera)$"
+MAX_CANDIDATES_PER_GROUP = 24
+
+
+def connect_database() -> psycopg2.extensions.connection:
+    """Open a short-lived public-reporting connection."""
+    return psycopg2.connect(settings.database_url, connect_timeout=2)
+
+
+@router.get("/systems/{j_name}")
+def system_report(
+    j_name: Annotated[str, Path(pattern=J_SYSTEM_PATTERN)],
+) -> dict[str, Any]:
+    """Return public, precomputed intelligence for one J-system or Thera."""
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT solar_system_id,j_name,region_id,wormhole_class,effect,statics,
+                      is_shattered,can_anchor_structures,has_npc_stations,
+                      residency_inference_allowed
+               FROM wormhole_systems WHERE lower(j_name)=lower(%s)""",
+            (j_name,),
+        )
+        system = cursor.fetchone()
+        if system is None:
+            raise HTTPException(status_code=404, detail="J-space system not found")
+        system_id = system[0]
+        cursor.execute(
+            """SELECT statics.wormhole_code,types.destination_class
+               FROM wormhole_system_statics AS statics
+               JOIN wormhole_types AS types USING(wormhole_code)
+               WHERE statics.solar_system_id=%s ORDER BY statics.ordinal""",
+            (system_id,),
+        )
+        statics = [
+            {"wormhole_code": code, "destination_class": destination_class}
+            for code, destination_class in cursor.fetchall()
+        ]
+        cursor.execute(
+            """SELECT count(DISTINCT day),min(day),max(day),
+                      count(*) FILTER (WHERE everef_imported),sum(r2z2_count)
+               FROM data_coverage_daily
+               WHERE solar_system_id=%s""",
+            (system_id,),
+        )
+        coverage_days, coverage_start, coverage_end, everef_days, r2z2_events = (
+            cursor.fetchone()
+        )
+        structure_losses, eviction_events = _load_eviction_intelligence(
+            cursor, system_id=system_id
+        )
+        score_rows_by_disposition: dict[str, list[tuple[Any, ...]]] = {}
+        for disposition in (
+            ResidencyDisposition.RESIDENT_CANDIDATE,
+            ResidencyDisposition.POTENTIAL_RESIDENT,
+        ):
+            cursor.execute(
+                """SELECT score.corporation_id,corporation.name,score.score,score.confidence,
+                          score.feature_breakdown,
+                          score.computed_at,corporation.alliance_id,alliance.name
+                   FROM corp_residency_scores AS score
+                   LEFT JOIN corporations AS corporation USING(corporation_id)
+                   LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
+                   WHERE score.solar_system_id=%s
+                     AND score.config_version=%s
+                     AND score.corporation_id >= 2000000
+                     AND score.feature_breakdown->>'disposition'=%s
+                     AND COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
+                   ORDER BY score.score DESC,
+                            COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
+                            COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
+                            COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'local_losses')::integer, 0) DESC,
+                            score.corporation_id
+                   LIMIT %s""",
+                (
+                    system_id,
+                    DEFAULT_RESIDENCY_CONFIG.version,
+                    disposition,
+                    MAX_CANDIDATES_PER_GROUP,
+                ),
+            )
+            score_rows_by_disposition[disposition] = cursor.fetchall()
+        score_as_of = next(
+            (
+                date.fromisoformat(row[4]["as_of"])
+                for rows in score_rows_by_disposition.values()
+                for row in rows
+                if row[4].get("as_of")
+            ),
+            None,
+        )
+        recent_interactions = _load_recent_interactions(
+            cursor, system_id=system_id, as_of=score_as_of
+        )
+        resident_activity_windows = _load_resident_activity_windows(
+            cursor,
+            system_id=system_id,
+            as_of=score_as_of,
+            corporation_ids=[
+                row[0]
+                for row in score_rows_by_disposition[
+                    ResidencyDisposition.RESIDENT_CANDIDATE
+                ]
+            ],
+        )
+        cursor.execute(
+            """SELECT entity_id,valid_from,valid_to,status,confidence,
+                      summary_evidence,config_version
+               FROM residency_history
+               WHERE solar_system_id=%s AND entity_type='corporation'
+                 AND entity_id >= 2000000
+                 AND EXISTS (
+                     SELECT 1 FROM corp_residency_scores AS current_score
+                     WHERE current_score.corporation_id=residency_history.entity_id
+                       AND current_score.solar_system_id=residency_history.solar_system_id
+                       AND current_score.config_version=%s
+                       AND COALESCE((current_score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
+                 )
+               ORDER BY valid_from DESC""",
+            (system_id, DEFAULT_RESIDENCY_CONFIG.version),
+        )
+        historical_residents = [
+            {
+                "corporation_id": row[0],
+                "valid_from": row[1],
+                "valid_to": row[2],
+                "status": row[3],
+                "confidence": row[4],
+                "evidence": row[5],
+                "config_version": row[6],
+            }
+            for row in cursor.fetchall()
+        ]
+
+    candidates_by_disposition = {
+        disposition: [_serialize_score_row(row) for row in rows]
+        for disposition, rows in score_rows_by_disposition.items()
+    }
+    resident_eligible = system[9]
+    current_likely_residents = (
+        [
+            {
+                **candidate,
+                "activity_window": resident_activity_windows.get(
+                    candidate["corporation_id"]
+                ),
+            }
+            for candidate in candidates_by_disposition[
+                ResidencyDisposition.RESIDENT_CANDIDATE
+            ]
+        ]
+        if resident_eligible
+        else []
+    )
+    potential_residents = (
+        candidates_by_disposition[ResidencyDisposition.POTENTIAL_RESIDENT]
+        if resident_eligible
+        else []
+    )
+    latest_computed_at = max(
+        (
+            candidate["computed_at"]
+            for candidates in candidates_by_disposition.values()
+            for candidate in candidates
+            if candidate["computed_at"]
+        ),
+        default=None,
+    )
+    limitations = [
+        "Public killmail observations are incomplete and never prove presence or absence."
+    ]
+    if not resident_eligible:
+        limitations.append(
+            "This shattered/C13 system is residency-ineligible; permanent residents are not inferred."
+        )
+    if not current_likely_residents and not potential_residents and not recent_interactions:
+        limitations.append("No groups met the minimum three-day activity threshold.")
+    return {
+        "system": {
+            "solar_system_id": system_id,
+            "j_name": system[1],
+            "region_id": system[2],
+            "wormhole_class": system[3],
+            "effect": system[4],
+            "statics": statics,
+            "is_shattered": system[6],
+            "can_anchor_structures": system[7],
+            "has_npc_stations": system[8],
+            "residency_inference_allowed": resident_eligible,
+        },
+        "current_likely_residents": current_likely_residents,
+        "potential_residents": potential_residents,
+        "recent_interactions": recent_interactions,
+        "historical_residents": historical_residents,
+        "observed_facts": {
+            "public_structure_loss_count": len(structure_losses),
+            "structure_losses": structure_losses,
+        },
+        "eviction_events": eviction_events,
+        "coverage": {
+            "covered_system_days": coverage_days,
+            "first_day": coverage_start,
+            "last_day": coverage_end,
+            "everef_system_days": everef_days,
+            "r2z2_events": r2z2_events or 0,
+        },
+        "as_of": latest_computed_at,
+        "score_version": DEFAULT_RESIDENCY_CONFIG.version,
+        "empty_state_message": (
+            "No groups met the minimum three-day activity threshold."
+            if not current_likely_residents and not potential_residents and not recent_interactions
+            else None
+        ),
+        "limitations": limitations,
+    }
+
+
+def _load_eviction_intelligence(
+    cursor: Any, *, system_id: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return observed losses separately from inferred event assessments."""
+    cursor.execute(
+        """SELECT loss.killmail_id,loss.occurred_at,loss.owner_corporation_id,
+                  owner.name,loss.structure_type_id,type_classification.type_name,
+                  loss.structure_tier,loss.co_defender_corp_ids,
+                  correlation.affected_corporation_id,affected.name,
+                  correlation.correlation_kind,correlation.eligible_for_assessment,
+                  correlation.rationale
+             FROM structure_loss_events AS loss
+             LEFT JOIN corporations AS owner ON owner.corporation_id=loss.owner_corporation_id
+             LEFT JOIN eve_type_classifications AS type_classification
+               ON type_classification.type_id=loss.structure_type_id
+             LEFT JOIN structure_loss_correlations AS correlation USING(killmail_id)
+             LEFT JOIN corporations AS affected
+               ON affected.corporation_id=correlation.affected_corporation_id
+             WHERE loss.solar_system_id=%s
+             ORDER BY loss.occurred_at DESC,loss.killmail_id DESC""",
+        (system_id,),
+    )
+    losses = [
+        {
+            "killmail_id": row[0], "occurred_at": row[1],
+            "owner_corporation_id": row[2], "owner_corporation_name": row[3],
+            "structure_type_id": row[4], "structure_name": row[5],
+            "structure_tier": row[6], "co_defender_corp_ids": row[7],
+            "affected_corporation_id": row[8], "affected_corporation_name": row[9],
+            "correlation_kind": row[10], "eligible_for_assessment": row[11],
+            "correlation_rationale": row[12],
+        }
+        for row in cursor.fetchall()
+    ]
+    cursor.execute(
+        """SELECT event.event_id,event.affected_corporation_id,corporation.name,
+                  event.first_loss_at,event.last_loss_at,event.status,event.confidence,
+                  event.rationale,event.pre_loss_metrics,event.post_loss_metrics,
+                  event.last_assessed_at,count(link.killmail_id)
+             FROM eviction_events AS event
+             LEFT JOIN corporations AS corporation
+               ON corporation.corporation_id=event.affected_corporation_id
+             LEFT JOIN eviction_event_structure_losses AS link USING(event_id)
+             WHERE event.solar_system_id=%s
+             GROUP BY event.event_id,corporation.name
+             ORDER BY event.last_loss_at DESC,event.event_id DESC""",
+        (system_id,),
+    )
+    events = [
+        {
+            "event_id": str(row[0]), "affected_corporation_id": row[1],
+            "affected_corporation_name": row[2], "first_loss_at": row[3],
+            "last_loss_at": row[4], "status": row[5], "confidence": row[6],
+            "rationale": row[7], "pre_loss_metrics": row[8],
+            "post_loss_metrics": row[9], "last_assessed_at": row[10],
+            "structure_loss_count": row[11],
+        }
+        for row in cursor.fetchall()
+    ]
+    return losses, events
+
+
+def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
+    feature_breakdown = row[4]
+    observed = feature_breakdown["evidence"]["observed_activity"]
+    limitations = feature_breakdown["evidence"]["observation_limitations"]
+    persistence = feature_breakdown["evidence"]["persistence"]
+    conflict = feature_breakdown["evidence"].get("resident_conflict", {})
+    eviction = feature_breakdown["evidence"].get("eviction_assessment", {})
+    return {
+        "corporation_id": row[0],
+        "corporation_name": row[1],
+        "score": row[2],
+        "confidence": row[3],
+        "disposition": feature_breakdown["disposition"],
+        "active_days": observed["active_days"],
+        "active_weeks": observed["active_weeks"],
+        "unique_pilots": observed["unique_pilots"],
+        "local_losses": observed["local_losses"],
+        "coverage": limitations["coverage_ratio"],
+        "persistence": persistence,
+        "resident_conflict": {
+            "opposing_events": conflict.get("opposing_events", 0),
+            "opposing_days": conflict.get("opposing_days", 0),
+            "conflict_share": conflict.get("conflict_share", 0.0),
+            "filter_applied": feature_breakdown["evidence"].get(
+                "resident_conflict_filter_applied", False
+            ),
+        },
+        "eviction_assessment": {
+            "status": eviction.get("status"),
+            "confidence": eviction.get("confidence"),
+            "last_assessed_at": eviction.get("last_assessed_at"),
+        },
+        "limitations": {
+            "coverage_below_recommended": limitations["coverage_below_recommended"],
+            "absence_is_not_evidence_of_absence": limitations["absence_is_not_evidence_of_absence"],
+        },
+        "computed_at": row[5],
+        "alliance": (
+            {"alliance_id": row[6], "alliance_name": row[7]}
+            if row[6] is not None
+            else None
+        ),
+    }
+
+
+def _load_resident_activity_windows(
+    cursor: Any,
+    *,
+    system_id: int,
+    as_of: date | None,
+    corporation_ids: list[int],
+) -> dict[int, dict[str, int | str]]:
+    """Summarize public local combat timing for displayed likely residents."""
+    if as_of is None or not corporation_ids:
+        return {}
+    first_day = as_of - timedelta(days=DEFAULT_RESIDENCY_CONFIG.window_days - 1)
+    cursor.execute(
+        """WITH resident_events AS (
+                 SELECT DISTINCT COALESCE(participant.event_corporation_id,participant.corporation_id) AS corporation_id,
+                        killmail.killmail_id,killmail.occurred_at
+                 FROM killmails AS killmail
+                 JOIN killmail_participants AS participant USING(killmail_id,occurred_at)
+                 WHERE killmail.solar_system_id=%s
+                   AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+                   AND COALESCE(participant.event_corporation_id,participant.corporation_id)=ANY(%s)
+               )
+               SELECT corporation_id,
+                      array_agg(EXTRACT(HOUR FROM occurred_at AT TIME ZONE 'UTC')::integer)
+               FROM resident_events GROUP BY corporation_id""",
+        (system_id, first_day, as_of + timedelta(days=1), corporation_ids),
+    )
+    windows: dict[int, dict[str, int | str]] = {}
+    for corporation_id, hours in cursor.fetchall():
+        window = infer_activity_window(hours)
+        if window is not None:
+            windows[corporation_id] = {
+                "timezone": window.timezone,
+                "start_hour_utc": window.start_hour_utc,
+                "end_hour_utc": window.end_hour_utc,
+                "observed_events": window.observed_events,
+            }
+    return windows
+
+
+def _load_recent_interactions(
+    cursor: Any, *, system_id: int, as_of: date | None
+) -> list[dict[str, Any]]:
+    """Return unscored public combat against current likely residents."""
+    if as_of is None:
+        return []
+    first_day = as_of - timedelta(days=DEFAULT_RESIDENCY_CONFIG.window_days - 1)
+    cursor.execute(
+        """WITH resident_pool AS (
+                 SELECT corporation_id FROM corp_residency_scores
+                 WHERE solar_system_id=%s AND config_version=%s
+                   AND feature_breakdown->>'disposition'='resident_candidate'
+               ), classified_pool AS (
+                 SELECT corporation_id FROM corp_residency_scores
+                 WHERE solar_system_id=%s AND config_version=%s
+                   AND feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident')
+               ), opposing_events AS (
+                 SELECT DISTINCT COALESCE(attacker.event_corporation_id,attacker.corporation_id) AS corporation_id,
+                        killmail.killmail_id,killmail.occurred_at,killmail.occurred_at::date AS day
+                 FROM killmails AS killmail
+                 JOIN killmail_participants AS victim USING(killmail_id,occurred_at)
+                 JOIN killmail_participants AS attacker USING(killmail_id,occurred_at)
+                 JOIN resident_pool AS resident ON resident.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
+                 WHERE killmail.solar_system_id=%s AND victim.role='victim'
+                   AND attacker.role IN ('attacker','final_blow')
+                   AND COALESCE(attacker.event_corporation_id,attacker.corporation_id) >= 2000000
+                   AND COALESCE(attacker.event_corporation_id,attacker.corporation_id)<>resident.corporation_id
+                   AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(attacker.event_corporation_id,attacker.corporation_id))
+                   AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+                 UNION
+                 SELECT DISTINCT COALESCE(victim.event_corporation_id,victim.corporation_id),
+                        killmail.killmail_id,killmail.occurred_at,killmail.occurred_at::date
+                 FROM killmails AS killmail
+                 JOIN killmail_participants AS victim USING(killmail_id,occurred_at)
+                 JOIN killmail_participants AS attacker USING(killmail_id,occurred_at)
+                 JOIN resident_pool AS resident ON resident.corporation_id=COALESCE(attacker.event_corporation_id,attacker.corporation_id)
+                 WHERE killmail.solar_system_id=%s AND victim.role='victim'
+                   AND attacker.role IN ('attacker','final_blow')
+                   AND COALESCE(victim.event_corporation_id,victim.corporation_id) >= 2000000
+                   AND COALESCE(victim.event_corporation_id,victim.corporation_id)<>resident.corporation_id
+                   AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id))
+                   AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+               )
+               SELECT opposing_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name,
+                      count(DISTINCT (opposing_events.killmail_id,opposing_events.occurred_at)),
+                      count(DISTINCT opposing_events.day),max(opposing_events.occurred_at),
+                      array_agg(opposing_events.killmail_id ORDER BY opposing_events.occurred_at DESC),
+                      jsonb_agg(jsonb_build_object(
+                        'killmail_id', opposing_events.killmail_id,
+                        'occurred_at', opposing_events.occurred_at,
+                        'victim_name', COALESCE(victim_character.name, CASE WHEN victim.character_id IS NOT NULL THEN CONCAT('Character ', victim.character_id) END),
+                        'victim_corporation_name', COALESCE(victim_corporation.name, CONCAT('Corporation ', COALESCE(victim.event_corporation_id, victim.corporation_id))),
+                        'ship_name', victim_ship.type_name,
+                        'ship_type_id', victim.ship_type_id,
+                        'final_blow_name', COALESCE(final_blow_character.name, CASE WHEN final_blow.character_id IS NOT NULL THEN CONCAT('Character ', final_blow.character_id) END),
+                        'final_blow_corporation_name', COALESCE(final_blow_corporation.name, CONCAT('Corporation ', COALESCE(final_blow.event_corporation_id, final_blow.corporation_id))),
+                        'final_blow_ship_name', final_blow_ship.type_name,
+                        'total_value', COALESCE(NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric, NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
+                      ) ORDER BY opposing_events.occurred_at DESC)
+               FROM opposing_events
+               JOIN killmails AS killmail ON (killmail.killmail_id,killmail.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at)
+               LEFT JOIN killmail_participants AS victim ON (victim.killmail_id,victim.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at) AND victim.role='victim'
+               LEFT JOIN characters AS victim_character ON victim_character.character_id=victim.character_id
+               LEFT JOIN corporations AS victim_corporation ON victim_corporation.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
+               LEFT JOIN eve_type_classifications AS victim_ship ON victim_ship.type_id=victim.ship_type_id
+               LEFT JOIN LATERAL (
+                 SELECT participant.* FROM killmail_participants AS participant
+                 WHERE (participant.killmail_id,participant.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at)
+                   AND participant.role='final_blow'
+                 LIMIT 1
+               ) AS final_blow ON TRUE
+               LEFT JOIN characters AS final_blow_character ON final_blow_character.character_id=final_blow.character_id
+               LEFT JOIN corporations AS final_blow_corporation ON final_blow_corporation.corporation_id=COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
+               LEFT JOIN eve_type_classifications AS final_blow_ship ON final_blow_ship.type_id=final_blow.ship_type_id
+               LEFT JOIN corporations AS corporation ON corporation.corporation_id=opposing_events.corporation_id
+               LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
+               GROUP BY opposing_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name
+               ORDER BY max(opposing_events.occurred_at) DESC,count(DISTINCT opposing_events.day) DESC,
+                      count(DISTINCT (opposing_events.killmail_id,opposing_events.occurred_at)) DESC,
+                        opposing_events.corporation_id
+               LIMIT %s""",
+        (
+            system_id, DEFAULT_RESIDENCY_CONFIG.version,
+            system_id, DEFAULT_RESIDENCY_CONFIG.version,
+            system_id, first_day, as_of + timedelta(days=1),
+            system_id, first_day, as_of + timedelta(days=1),
+            MAX_CANDIDATES_PER_GROUP,
+        ),
+    )
+    return [
+        {"corporation_id": row[0], "corporation_name": row[1],
+         "alliance": ({"alliance_id": row[2], "alliance_name": row[3]} if row[2] is not None else None),
+         "opposing_killmails": row[4], "interaction_days": row[5],
+         "latest_interaction_at": row[6], "killmail_ids": row[7], "killmails": row[8]}
+        for row in cursor.fetchall()
+    ]

@@ -1,0 +1,209 @@
+import { FormEvent, useState } from "react";
+
+type Alliance = { alliance_id: number; alliance_name: string | null };
+
+type Candidate = {
+  corporation_id: number;
+  corporation_name: string | null;
+  score: number;
+  confidence: number;
+  alliance: Alliance | null;
+  disposition: "resident_candidate" | "potential_resident" | "visitor";
+  active_days: number;
+  active_weeks: number;
+  unique_pilots: number;
+  local_losses: number;
+  coverage: number;
+  persistence: { active_days_required: number; active_weeks_required: number; last_active_day: string | null; days_since_last_active: number; max_inactive_gap_days: number; active_days_last_14: number };
+  resident_conflict: { opposing_events: number; opposing_days: number; conflict_share: number; filter_applied: boolean };
+  eviction_assessment: { status: string | null; confidence: number | null; last_assessed_at: string | null };
+  activity_window?: { timezone: string; start_hour_utc: number; end_hour_utc: number; observed_events: number } | null;
+  limitations: { coverage_below_recommended: boolean; absence_is_not_evidence_of_absence: boolean };
+  computed_at: string;
+};
+
+type RecentInteraction = {
+  corporation_id: number;
+  corporation_name: string | null;
+  alliance: Alliance | null;
+  opposing_killmails: number;
+  interaction_days: number;
+  latest_interaction_at: string;
+  killmail_ids: number[];
+  killmails: KillmailPreview[];
+};
+
+type KillmailPreview = {
+  killmail_id: number;
+  occurred_at: string;
+  victim_name: string | null;
+  victim_corporation_name: string | null;
+  ship_name: string | null;
+  ship_type_id: number | null;
+  final_blow_name: string | null;
+  final_blow_corporation_name: string | null;
+  final_blow_ship_name: string | null;
+  total_value: number | null;
+};
+
+type SystemReport = {
+  system: { solar_system_id: number; j_name: string; wormhole_class: number | null; effect: string | null; statics: { wormhole_code: string; destination_class: string }[]; is_shattered: boolean; can_anchor_structures: boolean; has_npc_stations: boolean; residency_inference_allowed: boolean };
+  current_likely_residents: Candidate[];
+  potential_residents: Candidate[];
+  recent_interactions: RecentInteraction[];
+  historical_residents: { corporation_id: number; valid_from: string; valid_to: string | null; status: string; confidence: number }[];
+  observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
+  eviction_events: EvictionEvent[];
+  coverage: { covered_system_days: number; first_day: string | null; last_day: string | null; everef_system_days: number; r2z2_events: number };
+  as_of: string | null;
+  score_version: string;
+  empty_state_message: string | null;
+  limitations: string[];
+};
+
+type StructureLoss = {
+  killmail_id: number;
+  occurred_at: string;
+  owner_corporation_id: number | null;
+  owner_corporation_name: string | null;
+  structure_name: string | null;
+  structure_tier: "high_residency" | "medium_utility" | "low_poco_pos";
+  affected_corporation_id: number | null;
+  affected_corporation_name: string | null;
+  correlation_kind: string | null;
+  eligible_for_assessment: boolean | null;
+};
+
+type EvictionEvent = {
+  event_id: string;
+  affected_corporation_id: number | null;
+  affected_corporation_name: string | null;
+  first_loss_at: string;
+  last_loss_at: string;
+  status: "structure_lost" | "assessment_pending" | "possible_eviction" | "likely_evicted" | "residency_maintained" | "uncertain";
+  confidence: number;
+  structure_loss_count: number;
+  last_assessed_at: string | null;
+};
+
+const EXAMPLES = ["J231710", "Thera"];
+const RESIDENT_LIMIT = 12;
+const VISITOR_LIMIT = 12;
+
+function normalizeSystem(value: string) {
+  const trimmed = value.trim();
+  if (/^thera$/i.test(trimmed)) return "Thera";
+  const digits = trimmed.replace(/^j/i, "");
+  return /^\d{1,6}$/.test(digits) ? `J${digits}` : trimmed.toUpperCase();
+}
+
+function staticLabel(destinationClass: string) {
+  const normalized = destinationClass.toLowerCase();
+  if (normalized.includes("high")) return "HS";
+  if (normalized.includes("low")) return "LS";
+  if (normalized.includes("null")) return "NS";
+  const wormholeClass = normalized.match(/(?:class|c)[ _-]?(\d)/)?.[1];
+  return wormholeClass ? `C${wormholeClass}` : destinationClass.toUpperCase();
+}
+
+function percent(value: number) { return `${Math.round(value * 100)}%`; }
+
+function relativeTime(value: string) {
+  const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function eveTime(hour: number) { return `${String(hour).padStart(2, "0")}:00`; }
+
+function formatDate(value: string | null, time = false) {
+  if (!value) return "Not yet available";
+  const timestamp = time || value.includes("T") ? value : `${value}T00:00:00Z`;
+  return new Intl.DateTimeFormat(undefined, time ? { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" } : { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
+}
+
+function isk(value: number | null) {
+  return value === null ? "Value unavailable" : `ISK ${Math.round(value).toLocaleString()}`;
+}
+
+function CorporationIdentity({ corporationId, name, alliance }: { corporationId: number; name: string | null; alliance: Alliance | null }) {
+  const displayName = name ?? `Corporation ${corporationId}`;
+  return <div className="corporation-identity"><span className="status-square" aria-hidden="true" /><img className="corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=64`} alt="" /><div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3><p className="entity-id">CORP·{corporationId}</p>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? `Alliance ${alliance.alliance_id}`}</p>}</div></div>;
+}
+
+function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
+  const label = kind === "potential" ? "Potential resident" : kind === "visitor" ? "Observed visitor" : "Resident candidate";
+  return <article className={`candidate-card ${kind}`}>
+    <div className="candidate-heading"><div><p className="candidate-kicker">{label}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /></div><div className="confidence"><strong>{percent(candidate.confidence)}</strong><span>confidence</span></div></div>
+    <dl className="evidence-grid">
+      {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{candidate.eviction_assessment.status && <div><dt>Eviction assessment</dt><dd>{candidate.eviction_assessment.status.replaceAll("_", " ")}</dd></div>}
+    </dl>
+  </article>;
+}
+
+function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
+  const groupName = interaction.corporation_name ?? `Corporation ${interaction.corporation_id}`;
+  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · opposing killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} involving a likely resident in this system.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? `Killmail ${killmail.killmail_id}`} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
+}
+
+function RecentInteractionCard({ interaction }: { interaction: RecentInteraction }) {
+  const [showKillmails, setShowKillmails] = useState(false);
+  return <><article className="candidate-card visitor"><div className="candidate-heading"><div><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /></div></div><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Opposing killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
+}
+
+function evictionLabel(status: EvictionEvent["status"]) {
+  return status.replaceAll("_", " ");
+}
+
+function EvictionIntelligence({ report }: { report: SystemReport }) {
+  const losses = report.observed_facts.structure_losses;
+  const events = report.eviction_events;
+  return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>{losses.length > 0 && <div className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss" key={loss.killmail_id}><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier.replaceAll("_", " ")}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? `Corporation ${loss.owner_corporation_id}` : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? `Corporation ${loss.affected_corporation_id}`}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</article>)}</div>}{events.length > 0 && <div className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status}`} key={event.event_id}><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? `Corporation ${event.affected_corporation_id}` : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></article>)}</div>}{losses.length === 0 && <p className="section-empty">No public player-structure losses are recorded for this system.</p>}</section>;
+}
+
+function App() {
+  const [query, setQuery] = useState("J231710");
+  const [report, setReport] = useState<SystemReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  async function search(value: string) {
+    const system = normalizeSystem(value);
+    if (!/^(J\d{6}|Thera)$/.test(system)) { setReport(null); setError("Enter a six-digit system number, such as 231710, or Thera."); return; }
+    setQuery(system); setError(null); setIsLoading(true);
+    try {
+      const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`);
+      if (response.status === 404) throw new Error("That J-space system is not in the reference data.");
+      if (!response.ok) throw new Error("The system report could not be loaded. Please try again.");
+      setReport(await response.json() as SystemReport);
+    } catch (reason) { setReport(null); setError(reason instanceof Error ? reason.message : "The system report could not be loaded."); }
+    finally { setIsLoading(false); }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void search(query); }
+  const coverageNotice = report && report.coverage.covered_system_days < 30;
+
+  return <main className="app-shell">
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><span className="brand-mark" aria-hidden="true">◫</span>LIMINAL</a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />LIVE · OBSERVATION</div></header>
+    <section className="search-hero">
+      <p className="eyebrow">SYSTEM · RESIDENCY SCAN</p>
+      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><label htmlFor="system-search">J-CODE / NAMED SYSTEM</label><div className="search-controls"><input id="system-search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <div className="system-inline"><span>SYSTEM·LOCK</span><h1>{report.system.j_name}</h1><p>{report.system.effect ? `${report.system.effect} · ` : ""}{report.system.statics.length ? `STATICS ${report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")}` : "NO STATIC DATA"}</p></div>}</div></form>
+      <div className="examples"><span>QUICK·SCAN</span>{EXAMPLES.map((example) => <button type="button" key={example} onClick={() => void search(example)}>{example}</button>)}</div>
+    </section>
+    {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
+    {!report && !error && !isLoading && <section className="empty-state"><span className="reticle" aria-hidden="true">⌖</span><p className="eyebrow">AWAITING TARGET</p><h2>Enter a wormhole system</h2><p>Search a J-code or Thera to inspect public-combat residency candidates, interactions, coverage, and evidence limitations.</p></section>}
+    {report && <div className="report" aria-live="polite">
+      <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>
+      {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
+      {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
+      <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <div className="candidate-list">{report.current_likely_residents.slice(0, RESIDENT_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</div> : <p className="section-empty">{report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
+      {report.potential_residents.length > 0 && <section className="section-block subdued"><div className="section-heading"><div><p className="eyebrow">02 · LOWER CONFIDENCE</p><h2>Potential residents</h2></div><span>{report.potential_residents.length} OBSERVED</span></div><div className="candidate-list">{report.potential_residents.slice(0, VISITOR_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="potential" />)}</div></section>}
+      <section className="section-block visitors"><div className="section-heading"><div><p className="eyebrow">03 · SEPARATE FROM RESIDENCY</p><h2>Recent interactions</h2></div><span>{report.recent_interactions.length > VISITOR_LIMIT ? `TOP ${VISITOR_LIMIT} / ${report.recent_interactions.length}` : `${report.recent_interactions.length} OBSERVED`}</span></div>{report.recent_interactions.length ? <div className="candidate-list compact">{report.recent_interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in this 90-day window.</p>}</section>
+      <EvictionIntelligence report={report} />
+    </div>}
+  </main>;
+}
+
+export { App };

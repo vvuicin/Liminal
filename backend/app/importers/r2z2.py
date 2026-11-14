@@ -1,0 +1,180 @@
+"""Sequential R2Z2 ingestion and EVE Ref catch-up coordination.
+
+The source is deliberately consumed in sequence order.  Payloads are passed to
+the same J-space-only normalizer used for EVE Ref, so the two feeds overlap
+safely at the `(killmail_id, occurred_at)` database constraint.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import date, timedelta
+from typing import Any
+from urllib.request import Request, urlopen
+
+from psycopg2.extensions import connection as Connection
+
+from app.importers.everef import ingest, normalize
+from app.observability.metrics import record_ingestion_result
+
+R2Z2_BASE_URL = "https://r2z2.zkillboard.com/ephemeral"
+EVE_REF_BASE_URL = "https://data.everef.net/killmails"
+
+
+def archive_url(day: date) -> str:
+    return f"{EVE_REF_BASE_URL}/{day.year}/killmails-{day.isoformat()}.tar.bz2"
+
+
+def _get_json(url: str) -> dict[str, Any]:
+    request = Request(url, headers={"User-Agent": "Liminal/0.1"})
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+
+def fetch_sequence(get_json: Callable[[str], dict[str, Any]] = _get_json) -> int:
+    sequence = get_json(f"{R2Z2_BASE_URL}/sequence.json").get("sequence")
+    if not isinstance(sequence, int) or sequence < 0:
+        raise ValueError("R2Z2 sequence response did not contain a non-negative integer")
+    return sequence
+
+
+def unwrap_event(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Convert R2Z2's envelope to the archive/ESI-shaped killmail payload."""
+    payload = envelope.get("esi")
+    if not isinstance(payload, dict):
+        raise TypeError("R2Z2 event did not contain an esi killmail payload")
+    result = dict(payload)
+    # R2Z2 calls this field `hash`, whereas EVE Ref supplies `killmail_hash`.
+    result["killmail_hash"] = str(result.get("killmail_hash") or envelope.get("hash") or "")
+    if not result["killmail_hash"]:
+        raise ValueError("R2Z2 event did not contain a killmail hash")
+    return result
+
+
+def _cursor(connection: Connection) -> int | None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT last_sequence FROM ingestion_cursors WHERE source_name = 'r2z2'")
+        row = cursor.fetchone()
+    return None if row is None else row[0]
+
+
+def _record_cursor(connection: Connection, sequence: int) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO ingestion_cursors(source_name,last_sequence,updated_at)
+               VALUES ('r2z2',%s,now())
+               ON CONFLICT(source_name) DO UPDATE SET last_sequence=EXCLUDED.last_sequence, updated_at=EXCLUDED.updated_at""",
+            (sequence,),
+        )
+    connection.commit()
+
+
+def poll_once(
+    connection: Connection,
+    jspace_ids: set[int],
+    *,
+    get_json: Callable[[str], dict[str, Any]] = _get_json,
+) -> int:
+    """Consume all currently available events once and return J-space events seen."""
+    latest = fetch_sequence(get_json)
+    previous = _cursor(connection)
+    start = latest if previous is None else previous + 1
+    accepted = 0
+    for sequence in range(start, latest + 1):
+        envelope = get_json(f"{R2Z2_BASE_URL}/{sequence}.json")
+        event = normalize(unwrap_event(envelope), jspace_ids)
+        if event:
+            ingest(connection, [event], f"{R2Z2_BASE_URL}/{sequence}.json", source_name="r2z2")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO data_coverage_daily(solar_system_id,day,r2z2_count)
+                       VALUES (%s,%s,1) ON CONFLICT(solar_system_id,day)
+                       DO UPDATE SET r2z2_count=data_coverage_daily.r2z2_count + 1""",
+                    (event.solar_system_id, event.occurred_at.date()),
+                )
+            connection.commit()
+            accepted += 1
+        else:
+            record_ingestion_result(
+                connection,
+                source_name="r2z2",
+                seen=1,
+                rejected=1,
+            )
+            connection.commit()
+        # Advance even for k-space events: they are intentionally out of scope,
+        # not failures to be replayed forever.
+        _record_cursor(connection, sequence)
+    return accepted
+
+
+def missing_archive_days(connection: Connection, *, today: date, lookback_days: int = 7) -> list[date]:
+    """Find every complete UTC day not yet verified by an EVE Ref archive.
+
+    Archive catch-up is the authoritative gap healer.  It must not depend on a
+    prior R2Z2 observation: an outage can leave no live coverage row at all.
+    """
+    first = today - timedelta(days=lookback_days)
+    last = today - timedelta(days=1)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT days.day::date
+               FROM generate_series(%s::date, %s::date, interval '1 day') AS days(day)
+               LEFT JOIN archive_import_runs AS runs
+                 ON runs.day = days.day::date AND runs.status = 'completed'
+               WHERE runs.day IS NULL
+               ORDER BY days.day""",
+            (first, last),
+        )
+        return [row[0] for row in cursor.fetchall()]
+
+
+def mark_archive_completed(connection: Connection, day: date, source_url: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO archive_import_runs(day,source_url,status,completed_at)
+               VALUES (%s,%s,'completed',now())
+               ON CONFLICT(day) DO UPDATE SET source_url=EXCLUDED.source_url,
+                 status='completed', completed_at=EXCLUDED.completed_at, error=NULL""",
+            (day, source_url),
+        )
+        reconcile_archive_coverage(connection, days=(day,), cursor=cursor)
+    connection.commit()
+
+
+def reconcile_archive_coverage(
+    connection: Connection,
+    *,
+    days: tuple[date, ...] | None = None,
+    cursor: Any | None = None,
+) -> None:
+    """Mark every J-system covered by completed archives, including legacy runs."""
+    owns_cursor = cursor is None
+    if cursor is None:
+        cursor = connection.cursor()
+    try:
+        if days is None:
+            cursor.execute(
+                """INSERT INTO data_coverage_daily
+                     (solar_system_id,day,everef_imported,r2z2_count)
+                   SELECT system.solar_system_id,runs.day,TRUE,0
+                   FROM wormhole_systems AS system
+                   CROSS JOIN archive_import_runs AS runs
+                   WHERE runs.status='completed'
+                   ON CONFLICT(solar_system_id,day) DO UPDATE SET
+                     everef_imported=TRUE"""
+            )
+        else:
+            cursor.execute(
+                """INSERT INTO data_coverage_daily
+                     (solar_system_id,day,everef_imported,r2z2_count)
+                   SELECT system.solar_system_id,archive_days.day,TRUE,0
+                   FROM wormhole_systems AS system
+                   CROSS JOIN unnest(%s::date[]) AS archive_days(day)
+                   ON CONFLICT(solar_system_id,day) DO UPDATE SET
+                     everef_imported=TRUE""",
+                (list(days),),
+            )
+    finally:
+        if owns_cursor:
+            cursor.close()
