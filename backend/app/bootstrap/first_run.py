@@ -19,6 +19,7 @@ from app.activity.aggregates import aggregate_day
 from app.cli.run_live_ingestion import import_day
 from app.evictions.materialize import refresh_structure_loss_correlations
 from app.evictions.materialize_events import refresh_eviction_events
+from app.history.bootstrap import HistoricalFoundationConfig, rebuild_historical_foundation
 from app.importers.r2z2 import missing_archive_days, reconcile_archive_coverage
 from app.importers.sde_types import (
     iter_type_classifications,
@@ -51,7 +52,7 @@ class BootstrapSettings:
     anoik_url: str = DEFAULT_ANOIK_URL
     timeout_seconds: int = 30
     retry_limit: int = 3
-    initial_history_lookback_days: int = 90
+    initial_history_lookback_days: int = 365
 
     @classmethod
     def from_environment(cls) -> BootstrapSettings:
@@ -62,7 +63,7 @@ class BootstrapSettings:
             anoik_url=os.getenv("ANOIK_STATIC_URL", DEFAULT_ANOIK_URL),
             timeout_seconds=int(os.getenv("BOOTSTRAP_HTTP_TIMEOUT_SECONDS", "30")),
             retry_limit=int(os.getenv("BOOTSTRAP_HTTP_RETRY_LIMIT", "3")),
-            initial_history_lookback_days=int(os.getenv("INITIAL_HISTORY_LOOKBACK_DAYS", "90")),
+            initial_history_lookback_days=int(os.getenv("INITIAL_HISTORY_LOOKBACK_DAYS", "365")),
         )
 
 
@@ -174,26 +175,11 @@ def bootstrap_initial_intelligence(connection, lookback_days: int) -> None:
     if initial_intelligence_ready(connection, lookback_days):
         logger.info("Initial intelligence bootstrap already complete; skipping history import")
         return
-    today = datetime.now(UTC).date()
-    logger.info("Initial intelligence bootstrap: checking %s days of EVE Ref history", lookback_days)
-    reconcile_archive_coverage(connection)
-    connection.commit()
-    days = missing_archive_days(connection, today=today, lookback_days=lookback_days)
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT solar_system_id FROM wormhole_systems")
-        jspace_ids = {row[0] for row in cursor}
-    for index, day in enumerate(days, start=1):
-        logger.info("Initial intelligence bootstrap: importing archive %s/%s for %s", index, len(days), day)
-        import_day(connection, jspace_ids, day)
-        aggregate_day(connection, day)
-        connection.commit()
-    logger.info("Initial intelligence bootstrap: materializing residency scores")
-    refresh_corporation_residency_scores(connection, as_of=today)
-    logger.info("Initial intelligence bootstrap: correlating structure losses")
-    refresh_structure_loss_correlations(connection)
-    logger.info("Initial intelligence bootstrap: assessing eviction events")
-    refresh_eviction_events(connection)
-    refresh_corporation_residency_scores(connection, as_of=today)
+    logger.info("Initial intelligence bootstrap: rebuilding %s complete EVE Ref days", lookback_days)
+    rebuild_historical_foundation(
+        connection,
+        config=HistoricalFoundationConfig(lookback_days=lookback_days),
+    )
     mark_initial_intelligence_ready(connection, lookback_days)
     logger.info("Initial intelligence bootstrap complete")
 
