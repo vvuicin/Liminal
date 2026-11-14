@@ -48,6 +48,20 @@ def test_high_residency_holding_corp_can_use_co_defender() -> None:
     assert result.affected_corporation_id == 2000002
 
 
+def test_pos_control_tower_holding_corp_can_use_co_defender() -> None:
+    result = correlate_structure_loss(
+        StructureLoss(
+            30, 31000001, 2000100, None, StructureTier.MEDIUM_UTILITY,
+            co_defender_corp_ids=(2000002,),
+        ),
+        (_resident(2000002),),
+    )
+
+    assert result.kind is CorrelationKind.CO_DEFENDER_RESIDENT
+    assert result.affected_corporation_id == 2000002
+    assert result.eligible_for_assessment is True
+
+
 def test_low_poco_and_nonanchorable_system_cannot_start_assessment() -> None:
     poco = correlate_structure_loss(
         StructureLoss(4, 31000001, 2000001, None, StructureTier.LOW_POCO_POS),

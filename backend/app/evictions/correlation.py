@@ -97,7 +97,7 @@ def correlate_structure_loss(
     )
     if alliance:
         return _matched(loss, alliance, CorrelationKind.SAME_ALLIANCE_RESIDENT, common)
-    if loss.tier is StructureTier.HIGH_RESIDENCY:
+    if loss.tier in (StructureTier.HIGH_RESIDENCY, StructureTier.MEDIUM_UTILITY):
         co_defender_ids = set(loss.co_defender_corp_ids)
         defender = _first(ordered, lambda item: item.corporation_id in co_defender_ids)
         if defender:
