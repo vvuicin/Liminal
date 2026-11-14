@@ -1,3 +1,4 @@
+import io
 from datetime import date
 from urllib.error import HTTPError
 
@@ -5,9 +6,12 @@ from app.cli.run_live_ingestion import open_archive_with_rate_limit_retry
 from app.importers.everef import normalize
 from app.importers.r2z2 import (
     R2Z2_BASE_URL,
+    R2Z2RateLimitError,
+    _get_json,
     archive_url,
     fetch_sequence,
     missing_archive_days,
+    poll_once,
     unwrap_event,
 )
 
@@ -76,6 +80,14 @@ class _ArchiveResponse:
         return None
 
 
+class _JsonResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        self.close()
+
+
 def test_archive_open_retries_429_after_server_requested_delay() -> None:
     calls = []
     delays = []
@@ -142,3 +154,30 @@ def test_archive_open_survives_more_than_the_former_three_rate_limit_retries() -
     assert result is response
     assert len(calls) == 5
     assert delays == [2.0, 4.0, 8.0, 16.0]
+
+
+def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
+    calls = []
+    delays = []
+
+    def transport(request, timeout):
+        assert timeout == 30
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "9"}, None)
+        return _JsonResponse(b'{"sequence": 42}')
+
+    assert _get_json(
+        f"{R2Z2_BASE_URL}/sequence.json",
+        transport=transport,
+        sleep=delays.append,
+    ) == {"sequence": 42}
+    assert len(calls) == 2
+    assert delays == [9.0]
+
+
+def test_r2z2_poll_skips_an_exhausted_rate_limit_without_raising() -> None:
+    def rate_limited(_url):
+        raise R2Z2RateLimitError("https://example.test/sequence.json")
+
+    assert poll_once(_Connection(), set(), get_json=rate_limited) == 0
