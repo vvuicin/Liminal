@@ -23,6 +23,21 @@ wormhole space. It is deliberately limited to J-space.
 The frontend is available at `http://localhost:3000`. The database is exposed
 on port `5432` by default.
 
+### Live development
+
+While developing in the shared project folder, run Docker with the development
+override instead:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+The backend and frontend use the files in the project folder directly, so their
+changes refresh automatically in the browser. The worker receives the latest
+source on its next start, but does not restart itself after an edit. Use the
+normal `docker compose up --build` command for a portable, self-contained
+installation on a new machine.
+
 On a new machine, the first startup also downloads the official CCP SDE,
 creates the J-space reference foundation, imports the last 90 days of public
 EVE Ref combat, and calculates the first intelligence snapshot before the
