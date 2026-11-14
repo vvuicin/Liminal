@@ -127,15 +127,8 @@ def system_report(
                FROM residency_history
                WHERE solar_system_id=%s AND entity_type='corporation'
                  AND entity_id >= 2000000
-                 AND EXISTS (
-                     SELECT 1 FROM corp_residency_scores AS current_score
-                     WHERE current_score.corporation_id=residency_history.entity_id
-                       AND current_score.solar_system_id=residency_history.solar_system_id
-                       AND current_score.config_version=%s
-                       AND COALESCE((current_score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
-                 )
                ORDER BY valid_from DESC""",
-            (system_id, DEFAULT_RESIDENCY_CONFIG.version),
+            (system_id,),
         )
         historical_residents = [
             {

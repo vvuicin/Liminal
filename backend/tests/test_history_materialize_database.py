@@ -64,6 +64,13 @@ def test_materializer_writes_separate_corporation_and_character_observations_ide
             (corporation_id, character_id),
         )
         rows = cursor.fetchall()
+        cursor.execute("DELETE FROM residency_observations WHERE entity_id IN (%s,%s)", (corporation_id, character_id))
+        cursor.execute("DELETE FROM residency_history WHERE entity_id IN (%s,%s)", (corporation_id, character_id))
+        cursor.execute("DELETE FROM character_system_daily WHERE character_id=%s", (character_id,))
+        cursor.execute("DELETE FROM corp_system_daily WHERE corporation_id=%s", (corporation_id,))
+        cursor.execute("DELETE FROM data_coverage_daily WHERE solar_system_id IN (%s,%s)", (system_a, system_b))
+        cursor.execute("DELETE FROM corp_residency_scores WHERE corporation_id=%s", (corporation_id,))
+        cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id IN (%s,%s)", (system_a, system_b))
     assert rows == [
         ("character", character_id, system_b, 90, "direct_evidence_conflicts_with_corporation_home"),
         ("corporation", corporation_id, system_a, 90, "corporation_direct"),

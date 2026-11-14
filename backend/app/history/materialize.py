@@ -93,6 +93,7 @@ def materialize_history_as_of(
                 )
                 _ensure_current_history(cursor, "character", character_id, system_id, observed_at, score.confidence, character_config.version)
                 written += 1
+        _close_inactive_history(cursor, as_of)
     connection.commit()
     return HistoryMaterializationResult(as_of, written)
 
@@ -132,17 +133,60 @@ def _upsert_observation(cursor: Any, entity_type: str, entity_id: int, system_id
 def _ensure_current_history(cursor: Any, entity_type: str, entity_id: int, system_id: int,
                             observed_at: datetime, confidence: float, config_version: str) -> None:
     cursor.execute(
-        """UPDATE residency_history SET last_observed_at=%s,confidence=%s
+        """UPDATE residency_history SET last_observed_at=%s,last_evaluated_covered_day=%s,confidence=%s
            WHERE entity_type=%s AND entity_id=%s AND solar_system_id=%s
              AND config_version=%s AND status='current_resident' AND valid_to IS NULL""",
-        (observed_at, confidence, entity_type, entity_id, system_id, config_version),
+        (observed_at, observed_at.date(), confidence, entity_type, entity_id, system_id, config_version),
     )
     if cursor.rowcount:
         return
     cursor.execute(
         """INSERT INTO residency_history
            (entity_type,entity_id,solar_system_id,valid_from,status,confidence,summary_evidence,
-            config_version,first_observed_at,last_observed_at)
-           VALUES (%s,%s,%s,%s,'current_resident',%s,'{}'::jsonb,%s,%s,%s)""",
-        (entity_type, entity_id, system_id, observed_at, confidence, config_version, observed_at, observed_at),
+            config_version,first_observed_at,last_observed_at,last_evaluated_covered_day)
+           VALUES (%s,%s,%s,%s,'current_resident',%s,'{}'::jsonb,%s,%s,%s,%s)""",
+        (entity_type, entity_id, system_id, observed_at, confidence, config_version, observed_at, observed_at, observed_at.date()),
     )
+
+
+def _close_inactive_history(cursor: Any, as_of: date) -> None:
+    """Close only established episodes with 21 completed EVE Ref archive days.
+
+    Archive completion is global coverage evidence. R2Z2 rows are deliberately
+    ignored here: they can create a positive observation, never a quiet day.
+    """
+    cursor.execute(
+        """SELECT history_id,entity_type,entity_id,solar_system_id,last_observed_at
+           FROM residency_history WHERE status='current_resident' AND valid_to IS NULL
+             AND last_observed_at IS NOT NULL"""
+    )
+    for history_id, entity_type, entity_id, system_id, last_observed_at in cursor.fetchall():
+        cursor.execute(
+            """SELECT count(*) FROM archive_import_runs
+               WHERE status='completed' AND day > %s AND day <= %s""",
+            (last_observed_at.date(), as_of),
+        )
+        covered_days = cursor.fetchone()[0]
+        if covered_days < 21:
+            continue
+        likely_evicted = False
+        if entity_type == "corporation":
+            cursor.execute(
+                """SELECT EXISTS(
+                     SELECT 1 FROM eviction_events
+                     WHERE affected_corporation_id=%s AND solar_system_id=%s
+                       AND status='likely_evicted')""",
+                (entity_id, system_id),
+            )
+            likely_evicted = cursor.fetchone()[0]
+        status = "likely_evicted" if likely_evicted else "likely_moved_out"
+        reason = (
+            "eligible_structure_loss_and_inactivity"
+            if likely_evicted else "no_activity_after_covered_window"
+        )
+        cursor.execute(
+            """UPDATE residency_history SET status=%s,valid_to=last_observed_at,
+                 departure_reason=%s,departure_evidence=%s::jsonb,
+                 last_evaluated_covered_day=%s WHERE history_id=%s""",
+            (status, reason, json.dumps({"everef_covered_inactive_days": covered_days}), as_of, history_id),
+        )
