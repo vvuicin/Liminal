@@ -17,6 +17,9 @@ secrets/
 credentials/
 data/
 .worktrees/
+AGENTS.md
+Codex/
+docs/superpowers/
 __pycache__/
 *.py[cod]
 .pytest_cache/
