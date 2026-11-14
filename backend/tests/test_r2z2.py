@@ -1,3 +1,4 @@
+import gzip
 import io
 from datetime import date
 from urllib.error import HTTPError
@@ -22,11 +23,14 @@ class _Cursor:
     def __init__(self) -> None:
         self.params = None
 
-    def execute(self, _query, params) -> None:
+    def execute(self, _query, params=None) -> None:
         self.params = params
 
     def fetchall(self):
         return [(date(2026, 11, 10),), (date(2026, 11, 12),)]
+
+    def fetchone(self):
+        return None
 
     def __enter__(self):
         return self
@@ -83,11 +87,21 @@ class _ArchiveResponse:
 
 
 class _JsonResponse(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.headers = {}
+
     def __enter__(self):
         return self
 
     def __exit__(self, *_args) -> None:
         self.close()
+
+
+class _GzipJsonResponse(_JsonResponse):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.headers = {"Content-Encoding": "gzip"}
 
 
 def test_archive_open_retries_429_after_server_requested_delay() -> None:
@@ -180,6 +194,13 @@ def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
     assert delays == [9.0]
 
 
+def test_r2z2_json_request_decodes_gzip_response() -> None:
+    assert _get_json(
+        f"{R2Z2_BASE_URL}/sequence.json",
+        transport=lambda _request, timeout: _GzipJsonResponse(gzip.compress(b'{"sequence": 42}')),
+    ) == {"sequence": 42}
+
+
 def test_r2z2_pacer_stays_below_the_documented_request_ceiling() -> None:
     current_time = [0.0]
     delays = []
@@ -210,3 +231,12 @@ def test_r2z2_poll_skips_an_exhausted_rate_limit_without_raising() -> None:
         raise R2Z2RateLimitError("https://example.test/sequence.json")
 
     assert poll_once(_Connection(), set(), get_json=rate_limited) == 0
+
+
+def test_r2z2_poll_treats_a_missing_next_sequence_as_caught_up() -> None:
+    def caught_up(url):
+        if url.endswith("sequence.json"):
+            return {"sequence": 42}
+        raise HTTPError(url, 404, "Not Found", {}, None)
+
+    assert poll_once(_Connection(), set(), get_json=caught_up) == 0

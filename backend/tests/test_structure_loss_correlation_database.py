@@ -29,8 +29,8 @@ def test_materializer_records_direct_and_holding_corp_correlations() -> None:
             """INSERT INTO corp_residency_scores
                (corporation_id,solar_system_id,config_version,score,confidence,
                 system_concentration_ratio,feature_breakdown,computed_at)
-               VALUES (%s,%s,'corp-residency-v9',80,.9,1,'{"disposition":"resident_candidate"}',now()),
-                      (%s,%s,'corp-residency-v9',70,.8,1,'{"disposition":"resident_candidate"}',now())""",
+               VALUES (%s,%s,'corp-residency-v11',80,.9,1,'{"disposition":"resident_candidate"}',now()),
+                      (%s,%s,'corp-residency-v11',70,.8,1,'{"disposition":"resident_candidate"}',now())""",
             (direct_corp, system_id, resident_corp, system_id),
         )
         cursor.execute(

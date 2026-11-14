@@ -122,23 +122,32 @@ def refresh_corporation_residency_scores(
                     ),
                 )
                 base_scores[(corporation_id, system_id)] = score
+        established_residents = {
+            pair for pair, score in base_scores.items()
+            if score.disposition is ResidencyDisposition.RESIDENT_CANDIDATE
+            and score.feature_breakdown["active_days"] >= config.conflict_filter_established_minimum_active_days
+            and score.feature_breakdown["active_weeks"] >= config.conflict_filter_established_minimum_active_weeks
+        }
+        conflict_candidates = {
+            pair for pair, score in base_scores.items()
+            if score.disposition in (
+                ResidencyDisposition.RESIDENT_CANDIDATE,
+                ResidencyDisposition.POTENTIAL_RESIDENT,
+            )
+            and pair not in established_residents
+        }
         conflict_by_candidate = _load_potential_conflicts(
             cursor,
-            residents={
-                pair for pair, score in base_scores.items()
-                if score.disposition is ResidencyDisposition.RESIDENT_CANDIDATE
-            },
-            potentials={
-                pair for pair, score in base_scores.items()
-                if score.disposition is ResidencyDisposition.POTENTIAL_RESIDENT
-            },
+            residents=established_residents,
+            potentials=conflict_candidates,
             first_day=first_day,
             as_of=as_of,
+            conflict_window_days=config.conflict_filter_window_days,
         )
         rows: list[tuple[Any, ...]] = []
         for (corporation_id, system_id), base_score in base_scores.items():
             score = base_score
-            if base_score.disposition is ResidencyDisposition.POTENTIAL_RESIDENT:
+            if (corporation_id, system_id) in conflict_candidates:
                 score = score_corporation_system(
                     corporation_id=corporation_id,
                     solar_system_id=system_id,
@@ -228,6 +237,7 @@ def _load_potential_conflicts(
     potentials: set[tuple[int, int]],
     first_day: date,
     as_of: date,
+    conflict_window_days: int,
 ) -> dict[tuple[int, int], ConflictEvidence]:
     """Return de-duplicated candidate-vs-established-resident combat facts."""
     if not residents or not potentials:
@@ -282,15 +292,36 @@ def _load_potential_conflicts(
                   AND potential.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
                  WHERE victim.role='victim' AND attacker.role IN ('attacker','final_blow')
                    AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+               ), weekly_events AS (
+                 SELECT anchor.solar_system_id,anchor.candidate_corporation_id,
+                        anchor.killmail_id,anchor.occurred_at,
+                        count(DISTINCT (windowed.killmail_id,windowed.occurred_at)) AS events_in_week
+                 FROM opposing_events AS anchor
+                 JOIN opposing_events AS windowed
+                   ON windowed.solar_system_id=anchor.solar_system_id
+                  AND windowed.candidate_corporation_id=anchor.candidate_corporation_id
+                  AND windowed.occurred_at >= anchor.occurred_at
+                  AND windowed.occurred_at < anchor.occurred_at + (%s * interval '1 day')
+                 GROUP BY anchor.solar_system_id,anchor.candidate_corporation_id,
+                          anchor.killmail_id,anchor.occurred_at
                )
-               SELECT solar_system_id,candidate_corporation_id,
-                      count(DISTINCT (killmail_id,occurred_at)),count(DISTINCT day),
-                      array_agg(DISTINCT resident_corporation_id ORDER BY resident_corporation_id)
-               FROM opposing_events
-               GROUP BY solar_system_id,candidate_corporation_id""",
-        (first_day, as_of.fromordinal(as_of.toordinal() + 1), first_day, as_of.fromordinal(as_of.toordinal() + 1)),
+               SELECT events.solar_system_id,events.candidate_corporation_id,
+                      count(DISTINCT (events.killmail_id,events.occurred_at)),count(DISTINCT events.day),
+                      array_agg(DISTINCT events.resident_corporation_id ORDER BY events.resident_corporation_id),
+                      max(weekly.events_in_week)
+               FROM opposing_events AS events
+               JOIN weekly_events AS weekly
+                 ON weekly.solar_system_id=events.solar_system_id
+                AND weekly.candidate_corporation_id=events.candidate_corporation_id
+                AND weekly.killmail_id=events.killmail_id AND weekly.occurred_at=events.occurred_at
+               GROUP BY events.solar_system_id,events.candidate_corporation_id""",
+        (
+            first_day, as_of.fromordinal(as_of.toordinal() + 1),
+            first_day, as_of.fromordinal(as_of.toordinal() + 1),
+            conflict_window_days,
+        ),
     )
     return {
-        (row[1], row[0]): ConflictEvidence(row[2], row[3], tuple(row[4]))
+        (row[1], row[0]): ConflictEvidence(row[2], row[3], tuple(row[4]), row[5])
         for row in cursor.fetchall()
     }

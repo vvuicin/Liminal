@@ -38,8 +38,8 @@ def score(observations, *, eligibility=None, as_of=None):
     )
 
 
-def test_default_configuration_is_versioned_v9() -> None:
-    assert DEFAULT_RESIDENCY_CONFIG.version == "corp-residency-v9"
+def test_default_configuration_is_versioned_v11() -> None:
+    assert DEFAULT_RESIDENCY_CONFIG.version == "corp-residency-v11"
     assert DEFAULT_RESIDENCY_CONFIG.window_days == 90
     assert DEFAULT_RESIDENCY_CONFIG.minimum_display_active_days == 3
 
@@ -141,7 +141,7 @@ def test_non_final_eviction_assessments_do_not_suppress_residency() -> None:
         assert result.disposition is ResidencyDisposition.RESIDENT_CANDIDATE
 
 
-def test_repeated_combat_with_established_resident_removes_only_potential_status() -> None:
+def test_six_opposing_kills_in_a_week_remove_a_likely_resident_candidate() -> None:
     start = date(2026, 8, 1)
     observations = [
         activity(start + timedelta(days=offset), losses=2, pilots=(1, 2, 3))
@@ -150,15 +150,20 @@ def test_repeated_combat_with_established_resident_removes_only_potential_status
     suppressed = score_corporation_system(
         corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
         activities=observations, eligibility=eligible_system(), covered_days=90,
-        as_of=start + timedelta(days=73),
-        conflict_evidence=ConflictEvidence(8, 3, (2_100_001,)),
+        as_of=start + timedelta(days=55),
+        conflict_evidence=ConflictEvidence(
+            opposing_events=6,
+            opposing_days=3,
+            resident_corporation_ids=(2_100_001,),
+            maximum_events_in_week=6,
+        ),
     )
     assert suppressed.disposition is ResidencyDisposition.VISITOR
     assert suppressed.evidence["resident_conflict_filter_applied"] is True
-    assert suppressed.evidence["resident_conflict"]["conflict_share"] == 0.5
+    assert suppressed.evidence["resident_conflict"]["maximum_events_in_week"] == 6
 
 
-def test_conflict_filter_needs_events_days_and_majority_of_local_encounters() -> None:
+def test_five_opposing_kills_in_a_week_remove_a_candidate() -> None:
     start = date(2026, 8, 1)
     observations = [
         activity(start + timedelta(days=offset), losses=2, pilots=(1, 2, 3))
@@ -167,28 +172,15 @@ def test_conflict_filter_needs_events_days_and_majority_of_local_encounters() ->
     result = score_corporation_system(
         corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
         activities=observations, eligibility=eligible_system(), covered_days=90,
-        as_of=start + timedelta(days=73),
-        conflict_evidence=ConflictEvidence(7, 3, (2_100_001,)),
+        as_of=start + timedelta(days=55),
+        conflict_evidence=ConflictEvidence(
+            opposing_events=9,
+            opposing_days=5,
+            resident_corporation_ids=(2_100_001,),
+            maximum_events_in_week=5,
+        ),
     )
-    assert result.disposition is ResidencyDisposition.POTENTIAL_RESIDENT
-    insufficient_days = score_corporation_system(
-        corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
-        activities=observations, eligibility=eligible_system(), covered_days=90,
-        as_of=start + timedelta(days=73),
-        conflict_evidence=ConflictEvidence(8, 2, (2_100_001,)),
-    )
-    assert insufficient_days.disposition is ResidencyDisposition.POTENTIAL_RESIDENT
-    too_small_a_share = score_corporation_system(
-        corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
-        activities=[
-            activity(start + timedelta(days=offset), losses=4, pilots=(1, 2, 3))
-            for offset in (0, 7, 14, 21, 28, 35, 42, 49)
-        ],
-        eligibility=eligible_system(), covered_days=90,
-        as_of=start + timedelta(days=73),
-        conflict_evidence=ConflictEvidence(8, 3, (2_100_001,)),
-    )
-    assert too_small_a_share.disposition is ResidencyDisposition.POTENTIAL_RESIDENT
+    assert result.disposition is ResidencyDisposition.VISITOR
 
 
 def test_recency_and_gap_exception_require_recent_reestablishment() -> None:

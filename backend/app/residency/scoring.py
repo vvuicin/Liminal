@@ -30,7 +30,7 @@ class ResidencyDisposition(StrEnum):
 class ResidencyScoringConfig:
     """Versioned, explainable scoring parameters for corporation residency."""
 
-    version: str = "corp-residency-v9"
+    version: str = "corp-residency-v11"
     window_days: int = 90
     minimum_display_active_days: int = 3
     resident_score_threshold: float = 45.0
@@ -40,9 +40,10 @@ class ResidencyScoringConfig:
     max_inactive_gap_days: int = 28
     gap_exception_recent_days: int = 14
     gap_exception_minimum_active_days: int = 2
-    conflict_filter_minimum_events: int = 8
-    conflict_filter_minimum_days: int = 3
-    conflict_filter_minimum_share: float = 0.5
+    conflict_filter_minimum_events: int = 5
+    conflict_filter_window_days: int = 7
+    conflict_filter_established_minimum_active_days: int = 15
+    conflict_filter_established_minimum_active_weeks: int = 8
     minimum_coverage_ratio: float = 0.7
 
     def __post_init__(self) -> None:
@@ -58,11 +59,11 @@ class ResidencyScoringConfig:
             self.gap_exception_recent_days,
             self.gap_exception_minimum_active_days,
             self.conflict_filter_minimum_events,
-            self.conflict_filter_minimum_days,
+            self.conflict_filter_window_days,
+            self.conflict_filter_established_minimum_active_days,
+            self.conflict_filter_established_minimum_active_weeks,
         ) < 1:
             raise ValueError("persistence configuration values must be positive")
-        if not 0 < self.conflict_filter_minimum_share <= 1:
-            raise ValueError("conflict_filter_minimum_share must be within (0, 1]")
         if not 0 <= self.minimum_coverage_ratio <= 1:
             raise ValueError("minimum_coverage_ratio must be within [0, 1]")
 
@@ -130,6 +131,7 @@ class ConflictEvidence:
     opposing_events: int = 0
     opposing_days: int = 0
     resident_corporation_ids: tuple[int, ...] = ()
+    maximum_events_in_week: int = 0
 
 
 @dataclass(frozen=True)
@@ -208,8 +210,10 @@ def score_corporation_system(
         and score >= config.resident_score_threshold
     )
     potential = score_qualified and _persistence_evidence_met(metrics, config)
-    if potential and _conflict_filter_matches(conflict_evidence, metrics, config):
-        potential = False
+    conflict_suppresses_residency = (
+        score_qualified and _conflict_filter_matches(conflict_evidence, metrics, config)
+    )
+    if conflict_suppresses_residency:
         evidence["resident_conflict_filter_applied"] = True
     eviction_suppresses_current_residency = (
         eviction_evidence is not None and eviction_evidence.status == "likely_evicted"
@@ -218,7 +222,7 @@ def score_corporation_system(
         evidence["eviction_assessment"]["suppresses_current_residency"] = True
     disposition = (
         ResidencyDisposition.VISITOR
-        if eviction_suppresses_current_residency
+        if eviction_suppresses_current_residency or conflict_suppresses_residency
         else ResidencyDisposition.RESIDENT_CANDIDATE
         if score_qualified and _persistence_met(metrics, config)
         else ResidencyDisposition.POTENTIAL_RESIDENT if potential
@@ -355,12 +359,7 @@ def _conflict_filter_matches(
 ) -> bool:
     if conflict is None or not metrics["local_encounters"]:
         return False
-    share = conflict.opposing_events / metrics["local_encounters"]
-    return (
-        conflict.opposing_events >= config.conflict_filter_minimum_events
-        and conflict.opposing_days >= config.conflict_filter_minimum_days
-        and share >= config.conflict_filter_minimum_share
-    )
+    return conflict.maximum_events_in_week >= config.conflict_filter_minimum_events
 
 
 def _evidence(
@@ -392,6 +391,7 @@ def _evidence(
         "resident_conflict": {
             "opposing_events": conflict.opposing_events if conflict else 0,
             "opposing_days": conflict.opposing_days if conflict else 0,
+            "maximum_events_in_week": conflict.maximum_events_in_week if conflict else 0,
             "opposing_resident_corporation_ids": list(conflict.resident_corporation_ids) if conflict else [],
             "conflict_share": round(
                 (conflict.opposing_events / metrics["local_encounters"])

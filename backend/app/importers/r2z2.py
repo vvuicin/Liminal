@@ -6,6 +6,7 @@ safely at the `(killmail_id, occurred_at)` database constraint.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -102,7 +103,11 @@ def _get_json(
             if pacer is not None:
                 pacer.wait()
             with transport(request, timeout=30) as response:
-                return json.load(response)
+                payload = response.read()
+                content_encoding = response.headers.get("Content-Encoding", "").lower()
+                if "gzip" in content_encoding:
+                    payload = gzip.decompress(payload)
+                return json.loads(payload)
         except HTTPError as error:
             if error.code != 429 or attempt == retry_limit:
                 if error.code == 429:
@@ -187,7 +192,13 @@ def _poll_once(
     start = latest if previous is None else previous + 1
     accepted = 0
     for sequence in range(start, latest + 1):
-        envelope = get_json(f"{R2Z2_BASE_URL}/{sequence}.json")
+        try:
+            envelope = get_json(f"{R2Z2_BASE_URL}/{sequence}.json")
+        except HTTPError as error:
+            if error.code == 404:
+                logger.info("R2Z2 cursor caught up at sequence %s", sequence)
+                return accepted
+            raise
         event = normalize(unwrap_event(envelope), jspace_ids)
         if event:
             ingest(connection, [event], f"{R2Z2_BASE_URL}/{sequence}.json", source_name="r2z2")

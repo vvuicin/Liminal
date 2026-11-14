@@ -125,7 +125,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
         payload["current_likely_residents"][0]["corporation_id"]
         == resident_corporation_id
     )
-    assert payload["score_version"] == "corp-residency-v9"
+    assert payload["score_version"] == "corp-residency-v11"
     assert payload["coverage"]["covered_system_days"] == 90
     displayed_ids = {
         candidate["corporation_id"]
@@ -192,7 +192,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
             "DELETE FROM killmails WHERE killmail_id BETWEEN 88009991 AND 88009993"
         )
         cursor.execute(
-            "DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v9'"
+            "DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v11'"
         )
         cursor.execute(
             "DELETE FROM corp_system_daily WHERE solar_system_id IN (%s,%s,%s,%s)",

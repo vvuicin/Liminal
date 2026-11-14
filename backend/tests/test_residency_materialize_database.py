@@ -54,7 +54,7 @@ def test_materializer_replaces_one_config_snapshot_without_npc_scores() -> None:
         cursor.execute(
             """SELECT score,feature_breakdown->>'disposition'
                FROM corp_residency_scores
-               WHERE corporation_id=%s AND solar_system_id=%s AND config_version='corp-residency-v9'""",
+               WHERE corporation_id=%s AND solar_system_id=%s AND config_version='corp-residency-v11'""",
             (corporation_id, system_id),
         )
         score, disposition = cursor.fetchone()
@@ -70,7 +70,7 @@ def test_materializer_replaces_one_config_snapshot_without_npc_scores() -> None:
         assert cursor.fetchone()[0] == 0
 
         cursor.execute(
-            "DELETE FROM corp_residency_scores WHERE config_version IN ('corp-residency-v1','corp-residency-v9')"
+            "DELETE FROM corp_residency_scores WHERE config_version IN ('corp-residency-v1','corp-residency-v11')"
         )
         cursor.execute(
             "DELETE FROM corp_system_daily WHERE solar_system_id=%s", (system_id,)
@@ -127,14 +127,14 @@ def test_materializer_hides_a_confirmed_evicted_corporation_from_current_residen
             """SELECT score,feature_breakdown->>'disposition',
                       feature_breakdown->'evidence'->'eviction_assessment'->>'suppresses_current_residency'
                FROM corp_residency_scores
-               WHERE corporation_id=%s AND solar_system_id=%s AND config_version='corp-residency-v9'""",
+               WHERE corporation_id=%s AND solar_system_id=%s AND config_version='corp-residency-v11'""",
             (corporation_id, system_id),
         )
         score, disposition, suppressed = cursor.fetchone()
         assert score == 79
         assert disposition == "visitor"
         assert suppressed == "true"
-        cursor.execute("DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v9'")
+        cursor.execute("DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v11'")
         cursor.execute("DELETE FROM eviction_events WHERE affected_corporation_id=%s", (corporation_id,))
         cursor.execute("DELETE FROM corp_system_daily WHERE solar_system_id=%s", (system_id,))
         cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id=%s", (system_id,))
