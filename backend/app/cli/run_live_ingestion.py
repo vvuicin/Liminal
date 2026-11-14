@@ -24,7 +24,15 @@ from app.importers.r2z2 import (
 from app.observability.metrics import record_ingestion_result
 
 logger = logging.getLogger(__name__)
-EVE_REF_RATE_LIMIT_RETRIES = 3
+DEFAULT_EVE_REF_RATE_LIMIT_RETRIES = 20
+EVE_REF_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
+
+
+def eve_ref_rate_limit_retry_limit() -> int:
+    try:
+        return max(0, int(os.getenv("EVE_REF_RATE_LIMIT_RETRY_LIMIT", str(DEFAULT_EVE_REF_RATE_LIMIT_RETRIES))))
+    except ValueError:
+        return DEFAULT_EVE_REF_RATE_LIMIT_RETRIES
 
 
 def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
@@ -33,18 +41,22 @@ def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
         delay = float(retry_after)
     except (TypeError, ValueError):
         delay = 0.0
-    return delay if delay > 0 else float(2**retry_index)
+    if delay > 0:
+        return delay
+    return float(min(2**retry_index, EVE_REF_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS))
 
 
 def open_archive_with_rate_limit_retry(
     url: str,
     *,
     timeout: int = 120,
-    retry_limit: int = EVE_REF_RATE_LIMIT_RETRIES,
+    retry_limit: int | None = None,
     transport: Callable = urlopen,
     sleep: Callable[[float], None] = time.sleep,
 ):
     """Open an EVE Ref archive, pausing only for temporary rate limits."""
+    if retry_limit is None:
+        retry_limit = eve_ref_rate_limit_retry_limit()
     request = Request(url, headers={"User-Agent": "Liminal/0.1"})
     for attempt in range(retry_limit + 1):
         try:

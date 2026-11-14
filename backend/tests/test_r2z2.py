@@ -119,3 +119,26 @@ def test_archive_open_retries_429_with_exponential_delay_when_header_is_invalid(
     assert result is response
     assert len(calls) == 2
     assert delays == [2.0]
+
+
+def test_archive_open_survives_more_than_the_former_three_rate_limit_retries() -> None:
+    calls = []
+    delays = []
+    response = _ArchiveResponse()
+
+    def transport(request, timeout):
+        assert timeout == 120
+        calls.append(request.full_url)
+        if len(calls) <= 4:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+        return response
+
+    result = open_archive_with_rate_limit_retry(
+        "https://example.test/archive.tar.bz2",
+        transport=transport,
+        sleep=delays.append,
+    )
+
+    assert result is response
+    assert len(calls) == 5
+    assert delays == [2.0, 4.0, 8.0, 16.0]
