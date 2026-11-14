@@ -6,13 +6,16 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg2
 
 from app.activity.aggregates import aggregate_day
+from app.evictions.materialize import refresh_structure_loss_correlations
+from app.evictions.materialize_events import refresh_eviction_events
+from app.history.materialize import materialize_history_as_of
 from app.importers.everef import ArchiveStats, ingest, iter_archive
 from app.importers.r2z2 import (
     archive_url,
@@ -22,10 +25,19 @@ from app.importers.r2z2 import (
     reconcile_archive_coverage,
 )
 from app.observability.metrics import record_ingestion_result
+from app.residency.materialize import refresh_corporation_residency_scores
 
 logger = logging.getLogger(__name__)
 DEFAULT_EVE_REF_RATE_LIMIT_RETRIES = 20
 EVE_REF_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
+
+
+def refresh_history_after_archive_catchup(db: object, *, as_of: date) -> None:
+    """Advance departure state only after a completed EVE Ref reconciliation."""
+    refresh_corporation_residency_scores(db, as_of=as_of)
+    refresh_structure_loss_correlations(db)
+    refresh_eviction_events(db)
+    materialize_history_as_of(db, as_of=as_of)
 
 
 def eve_ref_rate_limit_retry_limit() -> int:
@@ -124,6 +136,9 @@ def main() -> None:
     for day in days:
         print(f"Imported {import_day(db, jspace_ids, day)} J-space EVE Ref events for {day}.")
         aggregate_day(db, day)
+    # R2Z2 live polls intentionally do not call this: only a completed archive
+    # reconciliation can supply the full-day absence coverage required by history.
+    refresh_history_after_archive_catchup(db, as_of=today - timedelta(days=1))
 
 
 if __name__ == "__main__":
