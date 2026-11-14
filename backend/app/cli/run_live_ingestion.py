@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
+import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg2
@@ -19,13 +23,51 @@ from app.importers.r2z2 import (
 )
 from app.observability.metrics import record_ingestion_result
 
+logger = logging.getLogger(__name__)
+EVE_REF_RATE_LIMIT_RETRIES = 3
+
+
+def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
+    retry_after = error.headers.get("Retry-After") if error.headers else None
+    try:
+        delay = float(retry_after)
+    except (TypeError, ValueError):
+        delay = 0.0
+    return delay if delay > 0 else float(2**retry_index)
+
+
+def open_archive_with_rate_limit_retry(
+    url: str,
+    *,
+    timeout: int = 120,
+    retry_limit: int = EVE_REF_RATE_LIMIT_RETRIES,
+    transport: Callable = urlopen,
+    sleep: Callable[[float], None] = time.sleep,
+):
+    """Open an EVE Ref archive, pausing only for temporary rate limits."""
+    request = Request(url, headers={"User-Agent": "Liminal/0.1"})
+    for attempt in range(retry_limit + 1):
+        try:
+            return transport(request, timeout=timeout)
+        except HTTPError as error:
+            if error.code != 429 or attempt == retry_limit:
+                raise
+            delay = _rate_limit_delay(error, attempt + 1)
+            logger.warning(
+                "EVE Ref rate limited archive request; retrying in %.1f seconds (%s/%s)",
+                delay,
+                attempt + 1,
+                retry_limit,
+            )
+            sleep(delay)
+    raise RuntimeError("unreachable")
+
 
 def import_day(db: object, jspace_ids: set[int], day: date) -> int:
     url = archive_url(day)
-    request = Request(url, headers={"User-Agent": "Liminal/0.1"})
     stats = ArchiveStats()
     try:
-        with urlopen(request, timeout=120) as response:
+        with open_archive_with_rate_limit_retry(url) as response:
             count = ingest(db, iter_archive(response, jspace_ids, stats), url)
         record_ingestion_result(
             db,
