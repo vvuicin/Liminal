@@ -47,6 +47,8 @@ If EVE Ref temporarily rate-limits archive downloads, bootstrap waits and
 retries the current day before continuing. By default it allows 20 retries
 (about 15 minutes with fallback waits); set `EVE_REF_RATE_LIMIT_RETRY_LIMIT`
 in `.env` to extend or reduce that window.
+The optional R2Z2 live feed uses the same rate-limit recovery behavior; set
+`R2Z2_RATE_LIMIT_RETRY_LIMIT` in `.env` to adjust its retry window.
 Permanent-static data is an optional Anoik
 enrichment: if it is unavailable, the application still starts and reports
 that static information is unavailable. A Docker database volume is not a

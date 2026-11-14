@@ -7,9 +7,13 @@ safely at the `(killmail_id, occurred_at)` database constraint.
 from __future__ import annotations
 
 import json
+import logging
+import os
+import time
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from psycopg2.extensions import connection as Connection
@@ -19,16 +23,65 @@ from app.observability.metrics import record_ingestion_result
 
 R2Z2_BASE_URL = "https://r2z2.zkillboard.com/ephemeral"
 EVE_REF_BASE_URL = "https://data.everef.net/killmails"
+DEFAULT_R2Z2_RATE_LIMIT_RETRIES = 20
+R2Z2_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
+logger = logging.getLogger(__name__)
+
+
+class R2Z2RateLimitError(RuntimeError):
+    """Raised after the R2Z2 live feed remains rate limited."""
+
+
+def r2z2_rate_limit_retry_limit() -> int:
+    try:
+        return max(0, int(os.getenv("R2Z2_RATE_LIMIT_RETRY_LIMIT", str(DEFAULT_R2Z2_RATE_LIMIT_RETRIES))))
+    except ValueError:
+        return DEFAULT_R2Z2_RATE_LIMIT_RETRIES
+
+
+def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
+    retry_after = error.headers.get("Retry-After") if error.headers else None
+    try:
+        delay = float(retry_after)
+    except (TypeError, ValueError):
+        delay = 0.0
+    if delay > 0:
+        return delay
+    return float(min(2**retry_index, R2Z2_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS))
 
 
 def archive_url(day: date) -> str:
     return f"{EVE_REF_BASE_URL}/{day.year}/killmails-{day.isoformat()}.tar.bz2"
 
 
-def _get_json(url: str) -> dict[str, Any]:
+def _get_json(
+    url: str,
+    *,
+    transport: Callable = urlopen,
+    sleep: Callable[[float], None] = time.sleep,
+    retry_limit: int | None = None,
+) -> dict[str, Any]:
+    if retry_limit is None:
+        retry_limit = r2z2_rate_limit_retry_limit()
     request = Request(url, headers={"User-Agent": "Liminal/0.1"})
-    with urlopen(request, timeout=30) as response:
-        return json.load(response)
+    for attempt in range(retry_limit + 1):
+        try:
+            with transport(request, timeout=30) as response:
+                return json.load(response)
+        except HTTPError as error:
+            if error.code != 429 or attempt == retry_limit:
+                if error.code == 429:
+                    raise R2Z2RateLimitError(url) from error
+                raise
+            delay = _rate_limit_delay(error, attempt + 1)
+            logger.warning(
+                "R2Z2 rate limited live-feed request; retrying in %.1f seconds (%s/%s)",
+                delay,
+                attempt + 1,
+                retry_limit,
+            )
+            sleep(delay)
+    raise RuntimeError("unreachable")
 
 
 def fetch_sequence(get_json: Callable[[str], dict[str, Any]] = _get_json) -> int:
@@ -76,6 +129,19 @@ def poll_once(
     get_json: Callable[[str], dict[str, Any]] = _get_json,
 ) -> int:
     """Consume all currently available events once and return J-space events seen."""
+    try:
+        return _poll_once(connection, jspace_ids, get_json=get_json)
+    except R2Z2RateLimitError as error:
+        logger.warning("R2Z2 remains rate limited; skipping this live poll: %s", error)
+        return 0
+
+
+def _poll_once(
+    connection: Connection,
+    jspace_ids: set[int],
+    *,
+    get_json: Callable[[str], dict[str, Any]],
+) -> int:
     latest = fetch_sequence(get_json)
     previous = _cursor(connection)
     start = latest if previous is None else previous + 1
