@@ -24,6 +24,13 @@ the staged order defined in `IMPLEMENTATION_GUIDE.md`.
 The frontend is available at `http://localhost:3000`. The database is exposed
 on port `5432` by default.
 
+On a new machine, the first startup also downloads the official CCP SDE,
+creates the J-space reference foundation, and imports type classifications.
+It may take several minutes. Permanent-static data is an optional Anoik
+enrichment: if it is unavailable, the application still starts and reports
+that static information is unavailable. A Docker database volume is not a
+backup; restore existing combat history separately with PostgreSQL backups.
+
 ## Project layout
 
 - `backend/` — FastAPI public API and future database migrations.
