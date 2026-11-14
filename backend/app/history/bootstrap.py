@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Callable
+from urllib.error import HTTPError
 
 from psycopg2.extensions import connection as Connection
 
@@ -62,10 +63,20 @@ def rebuild_historical_foundation(
         cursor.execute("SELECT pg_try_advisory_lock(%s)", (HISTORICAL_FOUNDATION_LOCK_ID,))
         if not cursor.fetchone()[0]:
             raise RuntimeError("historical residency foundation is already running")
-        cursor.execute("SELECT status FROM historical_residency_runs WHERE run_key=%s", (config.run_key,))
+        cursor.execute("SELECT status,requested_start_day,requested_end_day FROM historical_residency_runs WHERE run_key=%s", (config.run_key,))
         existing = cursor.fetchone()
         if existing and existing[0] == "failed" and not resume:
             raise RuntimeError("historical foundation previously failed; rerun with --resume")
+        if existing and existing[0] in ("running", "failed", "completed"):
+            if existing[1:] != (days[0], days[-1]):
+                if not resume:
+                    raise RuntimeError("historical foundation range differs; resume the original range with --as-of")
+                days = complete_archive_days(existing[2] + timedelta(days=1), config)
+        cursor.execute(
+            """SELECT day FROM archive_import_runs WHERE status='completed'
+                 AND day BETWEEN %s AND %s""", (days[0], days[-1]),
+        )
+        completed_days = {row[0] for row in cursor.fetchall()}
         cursor.execute(
             """INSERT INTO historical_residency_runs
                (run_key,lookback_days,requested_start_day,requested_end_day,status,started_at,completed_at,failure_summary)
@@ -79,8 +90,19 @@ def rebuild_historical_foundation(
         jspace_ids = {row[0] for row in cursor}
     connection.commit()
     try:
+        missing_days: list[date] = []
         for day in days:
-            import_day_fn(connection, jspace_ids, day)
+            if day in completed_days:
+                continue
+            try:
+                import_day_fn(connection, jspace_ids, day)
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+                # A genuinely absent archive must remain a coverage gap, but
+                # it must not prevent later available days from being built.
+                missing_days.append(day)
+                continue
             aggregate_day_fn(connection, day)
             connection.commit()
         materialized = 0
@@ -97,6 +119,11 @@ def rebuild_historical_foundation(
                 )
                 materialize_fn(connection, as_of=observation_day)
                 materialized += 1
+        if missing_days:
+            raise RuntimeError(
+                "EVE Ref archive unavailable for "
+                + ", ".join(day.isoformat() for day in missing_days)
+            )
         with connection.cursor() as cursor:
             cursor.execute(
                 """UPDATE historical_residency_runs SET status='completed',completed_at=CURRENT_TIMESTAMP,
