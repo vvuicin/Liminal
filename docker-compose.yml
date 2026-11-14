@@ -42,6 +42,7 @@ services:
       ANOIK_STATIC_URL: ${ANOIK_STATIC_URL:-https://anoik.is/static/static.json}
       BOOTSTRAP_HTTP_TIMEOUT_SECONDS: ${BOOTSTRAP_HTTP_TIMEOUT_SECONDS:-30}
       BOOTSTRAP_HTTP_RETRY_LIMIT: ${BOOTSTRAP_HTTP_RETRY_LIMIT:-3}
+      INITIAL_HISTORY_LOOKBACK_DAYS: ${INITIAL_HISTORY_LOOKBACK_DAYS:-90}
     depends_on:
       db:
         condition: service_healthy
