@@ -28,6 +28,8 @@ creates the J-space reference foundation, imports the last 90 days of public
 EVE Ref combat, and calculates the first intelligence snapshot before the
 browser-facing services start. It may take several minutes or longer.
 Follow `docker compose logs -f bootstrap` for archive-day progress.
+If EVE Ref temporarily rate-limits archive downloads, bootstrap waits and
+retries the current day before continuing.
 Permanent-static data is an optional Anoik
 enrichment: if it is unavailable, the application still starts and reports
 that static information is unavailable. A Docker database volume is not a

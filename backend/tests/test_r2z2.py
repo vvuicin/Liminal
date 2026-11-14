@@ -1,5 +1,7 @@
 from datetime import date
+from urllib.error import HTTPError
 
+from app.cli.run_live_ingestion import open_archive_with_rate_limit_retry
 from app.importers.everef import normalize
 from app.importers.r2z2 import (
     R2Z2_BASE_URL,
@@ -64,3 +66,56 @@ def test_archive_catchup_checks_every_day_not_only_live_coverage_days() -> None:
         date(2026, 11, 10), date(2026, 11, 12)
     ]
     assert connection.cursor_instance.params == (date(2026, 11, 10), date(2026, 11, 12))
+
+
+class _ArchiveResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args) -> None:
+        return None
+
+
+def test_archive_open_retries_429_after_server_requested_delay() -> None:
+    calls = []
+    delays = []
+    response = _ArchiveResponse()
+
+    def transport(request, timeout):
+        calls.append((request.full_url, timeout))
+        if len(calls) == 1:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "7"}, None)
+        return response
+
+    result = open_archive_with_rate_limit_retry(
+        "https://example.test/archive.tar.bz2",
+        transport=transport,
+        sleep=delays.append,
+    )
+
+    assert result is response
+    assert len(calls) == 2
+    assert delays == [7.0]
+
+
+def test_archive_open_retries_429_with_exponential_delay_when_header_is_invalid() -> None:
+    calls = []
+    delays = []
+    response = _ArchiveResponse()
+
+    def transport(request, timeout):
+        assert timeout == 120
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "later"}, None)
+        return response
+
+    result = open_archive_with_rate_limit_retry(
+        "https://example.test/archive.tar.bz2",
+        transport=transport,
+        sleep=delays.append,
+    )
+
+    assert result is response
+    assert len(calls) == 2
+    assert delays == [2.0]
