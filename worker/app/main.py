@@ -8,6 +8,7 @@ import time
 from datetime import UTC, datetime
 
 import psycopg2
+from live_poll import LivePollSupervisor
 
 from app.esi.client import EsiCircuitOpen, EsiClient
 from app.identity.resolver import BulkNameResolver, PostgresResolutionRepository
@@ -17,6 +18,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger(__name__)
 running = True
 esi_client = EsiClient()
+live_poll = LivePollSupervisor()
 
 
 def resolve_pending_entities() -> None:
@@ -55,6 +57,7 @@ def stop_worker(_signal: int, _frame: object) -> None:
     global running
     logger.info("Worker shutdown requested")
     running = False
+    live_poll.stop()
 
 
 signal.signal(signal.SIGTERM, stop_worker)
@@ -66,15 +69,17 @@ last_score_slot = None
 logger.info("Liminal worker started")
 while running:
     now = datetime.now(UTC)
-    # The commands are short-lived so a failed source request cannot stop the
-    # scheduler.  R2Z2 cursor state makes repeated live polls safe.
+    # The R2Z2 child can wait for a source-directed rate-limit delay. Keep that
+    # wait independent so name resolution and other worker duties continue.
     if now.minute != last_live_minute:
         last_live_minute = now.minute
-        subprocess.run(
-            ["python", "-m", "app.cli.run_live_ingestion", "live"],
-            check=False,
-            env=os.environ.copy(),
-        )
+        if not live_poll.start_if_idle(
+            lambda: subprocess.Popen(
+                ["python", "-m", "app.cli.run_live_ingestion", "live"],
+                env=os.environ.copy(),
+            )
+        ):
+            logger.info("R2Z2 live poll is still waiting; continuing independent worker work")
         # Resolution is a separate job after ingestion; the ingestion path
         # itself never performs per-entity or bulk ESI calls.
         resolve_pending_entities()

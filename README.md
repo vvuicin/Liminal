@@ -97,8 +97,10 @@ live destination system. It does not ingest combat or Anoik/zKill activity.
 
 ## Ingestion and storage maintenance
 
-The worker polls R2Z2 once per minute, runs EVE Ref catch-up at 02:00 UTC, and
-runs retention maintenance at 03:00 UTC. Maintenance creates current and future
+The worker starts an R2Z2 live poll once per minute when no earlier poll is
+still waiting, runs EVE Ref catch-up at 02:00 UTC, and runs retention
+maintenance at 03:00 UTC. A rate-limited R2Z2 poll never delays name resolution
+or scoring work. Maintenance creates current and future
 monthly partitions, prunes old raw JSON, drops expired combat and aggregate
 partitions, and bounds coverage and maintenance-run records. Permanent
 `residency_history`, `structure_loss_events`, and `eviction_events` records are
