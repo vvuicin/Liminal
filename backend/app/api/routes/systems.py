@@ -51,6 +51,10 @@ def system_report(
             for code, destination_class in cursor.fetchall()
         ]
         cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM reference_imports WHERE source_name='anoik')"
+        )
+        static_data_status = "available" if cursor.fetchone()[0] else "unavailable"
+        cursor.execute(
             """SELECT count(DISTINCT day),min(day),max(day),
                       count(*) FILTER (WHERE everef_imported),sum(r2z2_count)
                FROM data_coverage_daily
@@ -197,6 +201,7 @@ def system_report(
             "wormhole_class": system[3],
             "effect": system[4],
             "statics": statics,
+            "static_data_status": static_data_status,
             "is_shattered": system[6],
             "can_anchor_structures": system[7],
             "has_npc_stations": system[8],
