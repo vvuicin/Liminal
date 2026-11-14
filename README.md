@@ -1,8 +1,7 @@
 # Liminal
 
 Liminal is an explainable, public-combat intelligence service for EVE Online
-wormhole space. It is deliberately limited to J-space and is being built in
-the staged order defined in `IMPLEMENTATION_GUIDE.md`.
+wormhole space. It is deliberately limited to J-space.
 
 ## Local development
 
@@ -39,9 +38,7 @@ backup; restore existing combat history separately with PostgreSQL backups.
 - `backend/` — FastAPI public API and future database migrations.
 - `worker/` — isolated background-job process; no public routes.
 - `frontend/` — React/TypeScript interface.
-- `reports/` — implementation and probe reports.
-- `EVE_INTEL_SPEC.md` — authoritative product and engineering rules.
-- `IMPLEMENTATION_GUIDE.md` — required staged delivery plan.
+- `reports/` — operational reports and probe results.
 
 ## Checks
 
@@ -51,10 +48,9 @@ cd backend && pip install -r requirements-dev.txt && pytest
 
 The current implementation includes J-space metadata, partitioned combat
 storage, historical/live ingestion, asynchronous bulk identity resolution,
-and bounded-storage maintenance. Scoring and user-facing intelligence remain
-in later guide tasks.
+bounded-storage maintenance, and user-facing intelligence reports.
 
-## Wormhole metadata (Step 3)
+## Wormhole metadata
 
 The backend applies Alembic migrations at startup. To atomically import a
 downloaded CCP SDE JSONL archive plus Anoik's versioned bulk static-reference
@@ -78,7 +74,7 @@ validates the complete supplemental snapshot before replacing reference rows,
 records hashes and retrieval provenance, and never treats a static type as a
 live destination system. It does not ingest combat or Anoik/zKill activity.
 
-## Ingestion and storage maintenance (Steps 5–8)
+## Ingestion and storage maintenance
 
 The worker polls R2Z2 once per minute, runs EVE Ref catch-up at 02:00 UTC, and
 runs retention maintenance at 03:00 UTC. Maintenance creates current and future
@@ -100,7 +96,7 @@ totals and deduplication/rejection counters are stored in
 partition sizes, and the current ESI error-budget circuit state without keeping
 an unbounded metrics time series.
 
-## Type classification and daily activity (Step 9)
+## Type classification and daily activity
 
 Import type/group classifications from the same immutable CCP SDE archive used
 for system metadata:
@@ -127,7 +123,7 @@ Daily recomputation replaces that day's corporation and character rows,
 preserves exact sorted pilot-ID sets, excludes NPC corporations from
 corporation aggregates, and retains direct observations for their characters.
 
-## Residency ground-truth CLI (Step 11)
+## Residency verification CLI
 
 The read-only verifier scores a selected public J-system from daily aggregate
 facts and prints candidate evidence, coverage limitations, and the scoring
@@ -143,7 +139,7 @@ Use `--corporation-id <id>` to inspect a specific public candidate and repeat
 shattered-system eligibility metadata and reports observed public combat as
 evidence, never proof of presence or absence.
 
-## System Intelligence API (Step 12)
+## System Intelligence API
 
 The public, read-only System Intelligence report uses materialized score
 snapshots. The worker refreshes the current score configuration every 15
@@ -159,7 +155,7 @@ permanent static destination classes, residents, low-confidence candidates,
 visitors, history when available, coverage, score version, and limitations.
 It never queries Follow data, calls ESI, or computes scores on request.
 
-## Structure-loss correlation (Task 17)
+## Structure-loss correlation
 
 Daily aggregation retains public, tiered structure-loss facts. After each
 residency-score refresh, the worker records an explainable correlation for each
@@ -172,5 +168,5 @@ cannot start an eviction assessment. Refresh this derived public data manually:
 docker compose run --rm backend python -m app.cli.refresh_structure_loss_correlations
 ```
 
-These records are inputs to the Task 18 eviction state machine; they do not
-assert or display an eviction on their own.
+These records can inform the eviction state machine; they do not assert or
+display an eviction on their own.
