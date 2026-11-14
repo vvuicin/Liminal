@@ -48,6 +48,7 @@ def rebuild_historical_foundation(
     import_day_fn: Callable[[Connection, set[int], date], object] = import_day,
     aggregate_day_fn: Callable[[Connection, date], object] = aggregate_day,
     materialize_fn: Callable[..., object] = materialize_history_as_of,
+    resume: bool = False,
 ) -> HistoricalFoundationResult:
     """Import every requested archive day, then atomically mark the run complete.
 
@@ -61,6 +62,10 @@ def rebuild_historical_foundation(
         cursor.execute("SELECT pg_try_advisory_lock(%s)", (HISTORICAL_FOUNDATION_LOCK_ID,))
         if not cursor.fetchone()[0]:
             raise RuntimeError("historical residency foundation is already running")
+        cursor.execute("SELECT status FROM historical_residency_runs WHERE run_key=%s", (config.run_key,))
+        existing = cursor.fetchone()
+        if existing and existing[0] == "failed" and not resume:
+            raise RuntimeError("historical foundation previously failed; rerun with --resume")
         cursor.execute(
             """INSERT INTO historical_residency_runs
                (run_key,lookback_days,requested_start_day,requested_end_day,status,started_at,completed_at,failure_summary)
@@ -78,11 +83,18 @@ def rebuild_historical_foundation(
             import_day_fn(connection, jspace_ids, day)
             aggregate_day_fn(connection, day)
             connection.commit()
-        refresh_structure_loss_correlations(connection)
-        refresh_eviction_events(connection)
         materialized = 0
         for offset, observation_day in enumerate(days, start=1):
             if offset % config.observation_interval_days == 0 or observation_day == days[-1]:
+                # The first pass establishes the date-specific residency score
+                # used to correlate historical losses; the second persists the
+                # resulting eviction conclusion into the episode.
+                materialize_fn(connection, as_of=observation_day)
+                refresh_structure_loss_correlations(connection)
+                refresh_eviction_events(
+                    connection,
+                    as_of=datetime.combine(observation_day, datetime.max.time(), UTC),
+                )
                 materialize_fn(connection, as_of=observation_day)
                 materialized += 1
         with connection.cursor() as cursor:

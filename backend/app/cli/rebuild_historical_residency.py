@@ -20,6 +20,7 @@ def main() -> None:
         result = rebuild_historical_foundation(
             connection, as_of=args.as_of,
             config=HistoricalFoundationConfig(lookback_days=args.lookback_days),
+            resume=args.resume,
         )
     print(f"run={result.run_key} imported_days={result.imported_days} completed={result.completed}")
 

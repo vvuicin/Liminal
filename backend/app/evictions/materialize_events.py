@@ -75,7 +75,6 @@ def refresh_eviction_events(
                 ),
             )
             if assessment.status is EvictionStatus.LIKELY_EVICTED:
-                _close_active_residency(cursor, corp_id, system_id, last_loss_at)
                 likely += 1
             assessed += 1
     connection.commit()
@@ -144,7 +143,7 @@ def _activity_window(
         """WITH coverage AS (
                  SELECT day FROM data_coverage_daily
                  WHERE solar_system_id=%s AND day >= %s AND day < %s
-                   AND (everef_imported OR r2z2_count>0)
+                   AND everef_imported
                ), activity AS (
                  SELECT day,active_pilot_ids,encounters,losses FROM corp_system_daily
                  WHERE corporation_id=%s AND solar_system_id=%s AND day >= %s AND day < %s
@@ -161,10 +160,3 @@ def _activity_window(
     return ActivityWindow((end - start).days, covered, active, pilots, encounters, losses)
 
 
-def _close_active_residency(cursor: object, corporation_id: int, system_id: int, last_loss_at: datetime) -> None:
-    cursor.execute(
-        """UPDATE residency_history SET valid_to=%s,status='former_resident'
-           WHERE entity_type='corporation' AND entity_id=%s AND solar_system_id=%s
-             AND status='current_resident' AND valid_to IS NULL""",
-        (last_loss_at, corporation_id, system_id),
-    )
