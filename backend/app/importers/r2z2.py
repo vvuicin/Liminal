@@ -11,6 +11,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 from urllib.error import HTTPError
@@ -25,6 +26,9 @@ R2Z2_BASE_URL = "https://r2z2.zkillboard.com/ephemeral"
 EVE_REF_BASE_URL = "https://data.everef.net/killmails"
 DEFAULT_R2Z2_RATE_LIMIT_RETRIES = 20
 R2Z2_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
+R2Z2_SOURCE_MAX_REQUESTS_PER_SECOND = 15.0
+DEFAULT_R2Z2_REQUESTS_PER_SECOND = 10.0
+R2Z2_USER_AGENT = "Liminal/0.1 (+https://github.com/victorvuicin/liminal)"
 logger = logging.getLogger(__name__)
 
 
@@ -37,6 +41,34 @@ def r2z2_rate_limit_retry_limit() -> int:
         return max(0, int(os.getenv("R2Z2_RATE_LIMIT_RETRY_LIMIT", str(DEFAULT_R2Z2_RATE_LIMIT_RETRIES))))
     except ValueError:
         return DEFAULT_R2Z2_RATE_LIMIT_RETRIES
+
+
+def r2z2_requests_per_second() -> float:
+    """Return a safe client-side ceiling below R2Z2's documented maximum."""
+    try:
+        configured = float(os.getenv("R2Z2_REQUESTS_PER_SECOND", str(DEFAULT_R2Z2_REQUESTS_PER_SECOND)))
+    except ValueError:
+        configured = DEFAULT_R2Z2_REQUESTS_PER_SECOND
+    return min(R2Z2_SOURCE_MAX_REQUESTS_PER_SECOND, max(0.1, configured))
+
+
+@dataclass
+class R2Z2RequestPacer:
+    """Space requests so a catch-up replay cannot exceed the source limit."""
+
+    requests_per_second: float
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+    last_request_at: float | None = None
+
+    def wait(self) -> None:
+        minimum_interval = 1 / self.requests_per_second
+        now = self.clock()
+        if self.last_request_at is not None:
+            delay = minimum_interval - (now - self.last_request_at)
+            if delay > 0:
+                self.sleep(delay)
+        self.last_request_at = self.clock()
 
 
 def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
@@ -60,12 +92,15 @@ def _get_json(
     transport: Callable = urlopen,
     sleep: Callable[[float], None] = time.sleep,
     retry_limit: int | None = None,
+    pacer: R2Z2RequestPacer | None = None,
 ) -> dict[str, Any]:
     if retry_limit is None:
         retry_limit = r2z2_rate_limit_retry_limit()
-    request = Request(url, headers={"User-Agent": "Liminal/0.1"})
+    request = Request(url, headers={"User-Agent": R2Z2_USER_AGENT, "Accept-Encoding": "gzip"})
     for attempt in range(retry_limit + 1):
         try:
+            if pacer is not None:
+                pacer.wait()
             with transport(request, timeout=30) as response:
                 return json.load(response)
         except HTTPError as error:
@@ -126,9 +161,14 @@ def poll_once(
     connection: Connection,
     jspace_ids: set[int],
     *,
-    get_json: Callable[[str], dict[str, Any]] = _get_json,
+    get_json: Callable[[str], dict[str, Any]] | None = None,
 ) -> int:
     """Consume all currently available events once and return J-space events seen."""
+    if get_json is None:
+        pacer = R2Z2RequestPacer(r2z2_requests_per_second())
+
+        def get_json(url: str) -> dict[str, Any]:
+            return _get_json(url, pacer=pacer)
     try:
         return _poll_once(connection, jspace_ids, get_json=get_json)
     except R2Z2RateLimitError as error:

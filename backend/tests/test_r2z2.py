@@ -7,11 +7,13 @@ from app.importers.everef import normalize
 from app.importers.r2z2 import (
     R2Z2_BASE_URL,
     R2Z2RateLimitError,
+    R2Z2RequestPacer,
     _get_json,
     archive_url,
     fetch_sequence,
     missing_archive_days,
     poll_once,
+    r2z2_requests_per_second,
     unwrap_event,
 )
 
@@ -162,6 +164,8 @@ def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
 
     def transport(request, timeout):
         assert timeout == 30
+        assert request.headers["User-agent"] == "Liminal/0.1 (+https://github.com/victorvuicin/liminal)"
+        assert request.headers["Accept-encoding"] == "gzip"
         calls.append(request.full_url)
         if len(calls) == 1:
             raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "9"}, None)
@@ -174,6 +178,31 @@ def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
     ) == {"sequence": 42}
     assert len(calls) == 2
     assert delays == [9.0]
+
+
+def test_r2z2_pacer_stays_below_the_documented_request_ceiling() -> None:
+    current_time = [0.0]
+    delays = []
+
+    def sleep(delay: float) -> None:
+        delays.append(delay)
+        current_time[0] += delay
+
+    pacer = R2Z2RequestPacer(
+        requests_per_second=10.0,
+        clock=lambda: current_time[0],
+        sleep=sleep,
+    )
+
+    pacer.wait()
+    pacer.wait()
+
+    assert delays == [0.1]
+
+
+def test_r2z2_request_rate_is_capped_at_the_source_limit(monkeypatch) -> None:
+    monkeypatch.setenv("R2Z2_REQUESTS_PER_SECOND", "99")
+    assert r2z2_requests_per_second() == 15.0
 
 
 def test_r2z2_poll_skips_an_exhausted_rate_limit_without_raising() -> None:
