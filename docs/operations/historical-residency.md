@@ -12,6 +12,8 @@ DATABASE_URL=... python -m app.cli.rebuild_historical_residency --lookback-days 
 
 It acquires a database advisory lock. A failed run is stored in `historical_residency_runs` with `status=failed` and an error summary. Re-run the same command with `--resume`; imports and aggregates are idempotent, so the fixed range is replayed safely. Do not mark the run complete manually.
 
+If an EVE Ref daily archive returns 404, the rebuild continues importing later days and reconstructs the available history, but it does not mark the foundation complete. The rebuild command checks missing archive URLs hourly and resumes the fixed range automatically when they appear. The `archive_import_runs` table identifies the missing day. Keep the background rebuild process running; a permanent upstream gap requires operator investigation and must never be represented as a covered day.
+
 ## Evidence and limitations
 
 Only a completed EVE Ref-covered day contributes to the 21-day inactivity window. R2Z2 can add current positive activity, but never proves a quiet day. `likely_evicted` requires established residency, a qualifying Tier 1 Upwell or Tier 2 POS Control Tower loss correlated to the resident, and covered inactivity. Tier 3 POCOs and secondary POS modules cannot start an eviction conclusion.
