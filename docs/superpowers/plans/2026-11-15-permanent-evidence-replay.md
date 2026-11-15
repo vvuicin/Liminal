@@ -1,10 +1,10 @@
-# Permanent Evidence Replay Implementation Plan
+# Tuning Evidence Replay Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Retain replayable J-space evidence and automatically rebuild a consistent historical residency and eviction view when rule parameters change.
+**Goal:** Maintain a rolling 365-archive residency and eviction picture, with replayable source evidence and automatic recalculation during rule tuning.
 
-**Architecture:** Keep normalized killmail and participant partitions plus a permanent archive-day ledger. Derive versioned history and eviction projections into a candidate ruleset, then promote a single active pointer after verification and catch-up. Preserve the previous projection during rebuild and for rollback.
+**Architecture:** Keep the newest 365 completed archive days of normalized combat and participant evidence during tuning, while pruning raw JSON after 14 days. Derive versioned history and eviction projections, promote a single active pointer after verification, and prune source and conclusions outside the one-year logical window. After tuning, retain only the recent 90-day combat detail needed by live scoring, while one-year daily aggregates and derived history continue to roll forward.
 
 **Tech Stack:** Python 3.12, PostgreSQL 16, Alembic, FastAPI, React/TypeScript, Docker Compose, pytest.
 
@@ -13,10 +13,10 @@
 ## Global Constraints
 
 - Only public J-space combat facts enter replay; no private Follow data or per-entity ESI during ingestion.
-- `raw_json` remains short lived (14 days); normalized event and participant facts and completed EVE Ref archive status have no fixed expiry.
+- `raw_json` remains short lived (14 days). During tuning retain normalized event and participant facts through the oldest of the newest 365 completed archives; afterward keep detailed combat for 90 days. Daily aggregates, archive coverage, and derived history roll over the newest 365 completed archives (which may span more than 365 calendar days when EVE Ref has gaps).
 - Only completed EVE Ref archive days support covered inactivity. R2Z2 adds positive evidence, never a quiet day.
 - Keep the last verified view available during later rebuilds, and change the active view in one transaction.
-- Amend `EVE_INTEL_SPEC.md` and `AGENTS.md` where their old bounded combat retention rules conflict with this approved design.
+- Document the temporary tuning-mode exception in `EVE_INTEL_SPEC.md` and `AGENTS.md`; do not remove the normal bounded-storage invariant.
 - Run against isolated PostgreSQL and staging; leave `main` and its Docker project untouched.
 
 ## Review Focus
@@ -25,19 +25,19 @@
 2. A late R2Z2 event on an already imported day is replayed before promotion (Task 4 test).
 3. A loss during resident A's tenure is not assigned to later resident B (Task 3 test).
 4. Interrupted rebuild resumes without changing the active view or duplicating derived rows (Task 4 test).
-5. Retention after 180 days preserves normalized replay facts and archive-day status (Task 1 test).
+5. Tuning-mode retention preserves replay facts through the oldest selected archive; final-mode retention keeps 90-day combat and one-year daily/history (Tasks 1 and 5 tests).
 
 ---
 
-### Task 1: Permanent source facts and authoritative spec
+### Task 1: Tuning-mode source retention and authoritative spec
 
-**Files:** `backend/app/maintenance/retention.py`, `backend/app/core/config.py`, `backend/tests/test_retention.py`, `backend/migrations/versions/0014_permanent_replay.py`, `EVE_INTEL_SPEC.md`, `AGENTS.md`, `docs/operations/historical-residency.md`.
+**Files:** `backend/app/maintenance/retention.py`, `backend/app/core/config.py`, `backend/app/cli/run_maintenance.py`, `backend/tests/test_retention.py`, `backend/tests/test_retention_database.py`, `backend/migrations/versions/0014_tuning_source_revisions.py`, `docker-compose.yml`, `EVE_INTEL_SPEC.md`, `AGENTS.md`, `docs/operations/historical-residency.md`.
 
-**Interfaces:** Existing `run_retention(connection, config=RetentionConfig())`; new `source_fact_revisions(day, kind, changed_at)` ledger populated by ingestion and classification paths in Task 2.
+**Interfaces:** Existing `run_retention(connection, config=RetentionConfig())`; new `RetentionConfig(tuning_mode: bool=True, archive_window_days: int=365)` switch; `source_fact_revisions(day, kind, changed_at)` ledger populated by ingestion and classification paths in Task 2.
 
-- [ ] Write a PostgreSQL retention test that creates old killmail, participant, daily, and archive rows, runs retention beyond 180 days, and asserts combat and completed-archive rows survive while raw JSON is pruned.
-- [ ] Run that test and confirm it fails because combat partitions and archive rows are dropped.
-- [ ] Add migration for source revision ledger and indexes; change retention to preserve normalized combat and archive ledger, with daily aggregates rebuildable; amend authoritative spec and operator docs with linear disk growth and capacity check.
+- [ ] Write a PostgreSQL retention test with 366 completed archive dates and an isolated missing day. Assert tuning mode preserves the newest 365 available dates (including the older replacement), prunes anything older, and strips 14-day raw JSON. Assert final mode keeps 90-day combat detail but one-year daily/coverage facts after a verified active history exists.
+- [ ] Run the tuning-mode test and confirm it fails because combat partitions and archive rows are dropped.
+- [ ] Add migration for source revision ledger and indexes; add rolling-window retention and verified-history guard, with tuning/final combat detail limits. Amend authoritative spec and operator docs with measured disk use and the eventual tuning exit.
 - [ ] Run the focused and complete backend suites; commit.
 
 ### Task 2: Replay input and coverage correctness
@@ -70,7 +70,17 @@
 - [ ] Run red; implement candidate scheduler, resumable ordered replay, dirty-day invalidation and catch-up, verification, transactional promotion, rollback command, and operator progress fields.
 - [ ] Run focused/full backend tests and a disposable database replay; commit.
 
-### Task 5: UI and release verification
+### Task 5: Rolling historical picture and daily advancement
+
+**Files:** `backend/app/maintenance/retention.py`, `backend/app/history/materialize.py`, `backend/app/cli/run_live_ingestion.py`, `backend/app/api/routes/residency_history.py`, `backend/app/api/routes/systems.py`, `backend/tests/test_rolling_history_database.py`.
+
+**Interfaces:** `archive_window_start(connection, count: int=365) -> date` provides the oldest completed available date. `prune_history_window(connection, cutoff: date, ruleset_id: str) -> None` removes out-of-window observations and ended episodes, clips spanning episodes, and expires old structure/eviction results only after the daily refresh has incorporated the new archive.
+
+- [ ] Write database tests for 365th available archive cutoff across a gap, a newly completed day advancing the cutoff, an ended eviction aging out, an ongoing resident clipped to “at least a year,” and API queries excluding older conclusions.
+- [ ] Run red; implement rolling derived pruning and call it after daily EVE Ref reconciliation, with retention aligned to the same cutoff.
+- [ ] Run focused/full backend tests; commit.
+
+### Task 6: UI and release verification
 
 **Files:** `frontend/src/App.tsx`, `frontend/src/styles.css`, `frontend/src/types.ts` (if present), `frontend/src/*.test.*` (existing style), `README.md`, `docs/operations/historical-residency.md`.
 
@@ -78,7 +88,7 @@
 
 - [ ] Add a UI test that starts with an active ruleset and a running candidate, confirms search remains available, and shows update status; add a first-install gated case.
 - [ ] Run red; implement the status banner, build/recovery messages, and docs for tuning/rebuild/rollback/disk monitoring.
-- [ ] Run frontend build and complete backend suite. In isolated staging verify import coverage, representative historical results, late-data catch-up, active-pointer switch, worker continuation, and browser behavior; commit.
+- [ ] Run frontend build and complete backend suite. In isolated staging verify import coverage, representative historical results, the rolling cutoff, late-data catch-up, active-pointer switch, worker continuation, and browser behavior; commit.
 
 ## Release gate
 

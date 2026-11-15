@@ -11,10 +11,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://liminal:liminal@db:5432/liminal"
     raw_json_retention_days: int = 14
     combat_retention_days: int = 90
-    daily_retention_days: int = 180
-    coverage_retention_days: int = 180
+    daily_retention_days: int = 365
+    coverage_retention_days: int = 365
     maintenance_run_retention_days: int = 30
     future_partition_months: int = 2
+    history_tuning_mode: bool = True
 
     @property
     def debug(self) -> bool:

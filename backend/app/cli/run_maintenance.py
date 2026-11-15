@@ -18,6 +18,7 @@ def main() -> None:
         coverage_days=settings.coverage_retention_days,
         maintenance_run_days=settings.maintenance_run_retention_days,
         future_months=settings.future_partition_months,
+        tuning_mode=settings.history_tuning_mode,
     )
     with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
         result = run_retention(connection, config=config)

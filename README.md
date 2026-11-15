@@ -117,10 +117,12 @@ The worker checks the R2Z2 live feed every six seconds when no earlier poll is
 still waiting, runs EVE Ref catch-up at 02:00 UTC, and runs retention
 maintenance at 03:00 UTC. A rate-limited R2Z2 poll never delays name resolution
 or scoring work. Maintenance creates current and future
-monthly partitions, prunes old raw JSON, drops expired combat and aggregate
-partitions, and bounds coverage and maintenance-run records. Permanent
-`residency_history`, `structure_loss_events`, and `eviction_events` records are
-not linked to raw partitions and are preserved.
+monthly partitions and prunes raw JSON after 14 days. During algorithm tuning,
+`HISTORY_TUNING_MODE=true` keeps normalized combat facts for the newest 365
+completed available archive days. Daily aggregates and archive coverage also
+follow that rolling window. After tuning, setting the flag to `false` returns
+detailed combat to 90-day retention. Historical residency and eviction results
+are intended to expire as they leave the one-year picture.
 
 Run maintenance manually inside the worker container with:
 

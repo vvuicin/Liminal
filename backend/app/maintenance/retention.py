@@ -7,6 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 from psycopg2 import sql
 from psycopg2.extensions import connection as Connection
 
+from app.history.window import archive_window_start
+
 PARTITION_PARENTS = {
     "killmail_participants": "combat",
     "killmails": "combat",
@@ -23,6 +25,8 @@ class RetentionConfig:
     coverage_days: int = 180
     maintenance_run_days: int = 30
     future_months: int = 2
+    tuning_mode: bool = False
+    archive_window_days: int = 365
 
     def __post_init__(self) -> None:
         if min(
@@ -31,6 +35,7 @@ class RetentionConfig:
             self.daily_days,
             self.coverage_days,
             self.maintenance_run_days,
+            self.archive_window_days,
         ) < 1:
             raise ValueError("retention windows must be positive")
         if self.future_months < 1 or self.future_months > 12:
@@ -54,6 +59,8 @@ def expired_partition_names(
     now: datetime,
     combat_days: int,
     daily_days: int,
+    tuning_mode: bool = False,
+    source_cutoff: date | None = None,
 ) -> list[str]:
     expired: list[str] = []
     for parent, child in rows:
@@ -64,8 +71,11 @@ def expired_partition_names(
             month = datetime.strptime(child.removeprefix(prefix), "%Y_%m").date().replace(day=1)
         except ValueError:
             continue
-        retention = combat_days if PARTITION_PARENTS[parent] == "combat" else daily_days
-        cutoff = (now - timedelta(days=retention)).date()
+        if source_cutoff is not None and (tuning_mode or PARTITION_PARENTS[parent] == "daily"):
+            cutoff = source_cutoff
+        else:
+            retention = combat_days if PARTITION_PARENTS[parent] == "combat" else daily_days
+            cutoff = (now - timedelta(days=retention)).date()
         if add_months(month, 1) <= cutoff:
             expired.append(child)
     return expired
@@ -102,6 +112,15 @@ def run_retention(
         run_id = cursor.fetchone()[0]
     connection.commit()
     try:
+        source_cutoff = archive_window_start(connection, config.archive_window_days)
+        if not config.tuning_mode:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT EXISTS(SELECT 1 FROM historical_residency_runs
+                       WHERE run_key='historical_residency_foundation' AND status='completed')"""
+                )
+                if not cursor.fetchone()[0]:
+                    raise RuntimeError("source retention requires a completed historical foundation")
         ensure_future_partitions(
             connection,
             now=observed_at,
@@ -113,9 +132,8 @@ def run_retention(
                 (observed_at - timedelta(days=config.raw_json_days),),
             )
             pruned = cursor.rowcount
-            coverage_cutoff = observed_at.date() - timedelta(days=config.coverage_days)
-            cursor.execute("DELETE FROM data_coverage_daily WHERE day < %s", (coverage_cutoff,))
-            cursor.execute("DELETE FROM archive_import_runs WHERE day < %s", (coverage_cutoff,))
+            cursor.execute("DELETE FROM data_coverage_daily WHERE day < %s", (source_cutoff,))
+            cursor.execute("DELETE FROM archive_import_runs WHERE day < %s", (source_cutoff,))
             cursor.execute(
                 "DELETE FROM maintenance_runs WHERE started_at < %s AND run_id <> %s",
                 (observed_at - timedelta(days=config.maintenance_run_days), run_id),
@@ -132,6 +150,8 @@ def run_retention(
                 now=observed_at,
                 combat_days=config.combat_days,
                 daily_days=config.daily_days,
+                tuning_mode=config.tuning_mode,
+                source_cutoff=source_cutoff,
             )
             # Child participants go before killmails. Names are selected from
             # pg_catalog and safely quoted, never accepted from user input.

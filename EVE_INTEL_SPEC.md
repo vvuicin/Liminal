@@ -45,6 +45,7 @@ The product uses transparent statistical and rule-based inference. It must prese
 7. NPC corporations (`corporation_id < 2000000`, e.g., starter corps like `Hedion University`, `Center for Advanced Studies`, `Doomheim`, and Sleeper/Drifter NPC entities) can **never** be scored as resident or visitor corporations or used for `corp_inferred_resident`. Characters in NPC corporations are evaluated strictly on direct character evidence.
 8. Killmail ingestion never performs individual per-character or per-corporation ESI HTTP calls.
 9. High-volume combat and daily aggregate tables operate on a rolling retention window using PostgreSQL table partitioning so disk usage remains bounded over time, while compact historical summaries (`residency_history`, `eviction_events`, `structure_loss_events`) are retained long-term without foreign keys pointing back to partitioned raw tables.
+10. **Historical residency extension:** The current approved product picture is the newest 365 completed available EVE Ref archive days. During rule tuning, normalized J-space combat and participant facts remain replayable within that rolling window; after tuning, detailed combat returns to 90-day retention while daily aggregates, archive coverage, residency, and eviction conclusions continue to roll for 365 completed archive days. Raw JSON is pruned after 14 days. No conclusion older than the rolling window is permanently retained.
 
 ## 3. Users and user journeys
 
@@ -138,6 +139,8 @@ Logical backend modules:
 PostgreSQL is the source of truth. Use UUID/internal IDs where useful, EVE numeric IDs as unique external keys, UTC timestamps, and migration-managed DDL (Alembic).
 
 ### 6.1 Core observations (Rolling Retention via Monthly Partitions)
+
+The historical residency extension in invariant 10 overrides the older 90/180-day values in the tables below for the rolling one-year picture. During tuning, detailed combat is kept through the oldest of the newest 365 completed available archive days; afterward its 90-day cleanup resumes.
 
 | Table | Required columns / intent | Retention Policy |
 |---|---|---|
@@ -423,7 +426,7 @@ Coding agents must implement the system incrementally and pass each phase’s ve
 
 Keep all scoring and retention parameters in a versioned configuration file/table so they can be tuned without schema changes:
 
-- **Rolling retention windows:** `raw_json` payload pruning = `14 days`; `killmails` & `killmail_participants` partitions = `90 days` (configurable up to `120 days`); `character_system_daily` & `corp_system_daily` partitions = `180 days`; `residency_history`, `structure_loss_events`, and `eviction_events` = `indefinite`.
+- **Rolling retention windows for the historical residency extension:** `raw_json` payload pruning = `14 days`; normalized combat and participants = newest `365` completed available archive days while tuning, then `90 days`; daily aggregates, archive coverage, and derived residency/eviction conclusions = newest `365` completed available archive days. Monthly partitions can temporarily retain extra physical days, but public history is clipped to the logical window.
 - **Residency trailing window:** `90 days` primary window (with `30 day` recent activity check); minimum `2` distinct active weeks required for `likely_resident`; NPC corporation threshold `corporation_id >= 2000000`.
 - **Eviction windows:** pre-loss baseline = `60 days` (min `30 days`); immediate hold = `0–7 days`; short-term = `8–14 days`; potential-eviction observation = `15–20 days`; eviction confirmation = `21+ days` with zero observed local activity; post-loss observation cap = `30 days`; structure grouping gap = `14 days`; co-defender battle window = `±6 hours`.
 - **ESI & Follow parameters:** pause background ESI requests when `X-ESI-Error-Limit-Remain < 20`; bulk `/universe/names/` batch size = `1,000 IDs` (with binary-split fallback on 400/404); Follow poll interval = `5–6 seconds` (aligned with ESI `Expires` header); Follow client heartbeat lease TTL = `90 seconds`.
