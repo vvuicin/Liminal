@@ -46,6 +46,8 @@ class _Cursor:
         return (0,)
 
     def fetchall(self):
+        if "SELECT DISTINCT config_version" in self.connection.last_sql:
+            return [(version,) for version in self.connection.stale_versions]
         if "status='completed'" in self.connection.last_sql:
             return [(day,) for day in self.connection.completed_days]
         if "status='failed'" in self.connection.last_sql:
@@ -63,11 +65,12 @@ class _Cursor:
 
 
 class _Connection:
-    def __init__(self, locked=True, existing=None, completed_days=(), missing_days=()):
+    def __init__(self, locked=True, existing=None, completed_days=(), missing_days=(), stale_versions=()):
         self.locked = locked
         self.existing = existing
         self.completed_days = completed_days
         self.missing_days = missing_days
+        self.stale_versions = stale_versions
         self.executed = []
         self.last_sql = ""
         self.commits = 0
@@ -149,6 +152,7 @@ def test_resume_skips_known_missing_day_and_extends_saved_range(monkeypatch) -> 
         existing=("failed", date(2026, 11, 11), date(2026, 11, 13)),
         completed_days=(date(2026, 11, 11), date(2026, 11, 13)),
         missing_days=(date(2026, 11, 12),),
+        stale_versions=("corp-residency-v9",),
     )
     imported = []
     monkeypatch.setattr("app.history.bootstrap.refresh_structure_loss_correlations", lambda _: None)
@@ -170,6 +174,8 @@ def test_resume_skips_known_missing_day_and_extends_saved_range(monkeypatch) -> 
                for sql, _ in connection.executed)
     assert any("DELETE FROM residency_history WHERE config_version" in sql
                for sql, _ in connection.executed)
+    assert any("corp-residency-v9" in params[0] for sql, params in connection.executed
+               if "DELETE FROM residency_history WHERE config_version" in sql)
     assert any("requested_start_day=%s" in sql and params[0] == date(2026, 11, 10)
                for sql, params in connection.executed if params)
 

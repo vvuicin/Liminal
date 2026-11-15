@@ -127,10 +127,17 @@ def rebuild_historical_foundation(
         # A failed or interrupted run may already have written later episodes.
         # Replay must begin from a clean lineage or early dates can move an
         # existing episode's last-observed timestamp backwards.
-        versions = (DEFAULT_RESIDENCY_CONFIG.version, DEFAULT_CHARACTER_HISTORY_CONFIG.version)
+        versions = {DEFAULT_RESIDENCY_CONFIG.version, DEFAULT_CHARACTER_HISTORY_CONFIG.version}
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM residency_observations WHERE config_version IN (%s,%s)", versions)
-            cursor.execute("DELETE FROM residency_history WHERE config_version IN (%s,%s)", versions)
+            cursor.execute(
+                """SELECT DISTINCT config_version FROM residency_observations
+                     WHERE observed_at::date BETWEEN %s AND %s""",
+                (days[0], days[-1]),
+            )
+            versions.update(row[0] for row in cursor.fetchall())
+            lineage = sorted(versions)
+            cursor.execute("DELETE FROM residency_observations WHERE config_version = ANY(%s)", (lineage,))
+            cursor.execute("DELETE FROM residency_history WHERE config_version = ANY(%s)", (lineage,))
         connection.commit()
         materialized = 0
         for offset, observation_day in enumerate(days, start=1):
