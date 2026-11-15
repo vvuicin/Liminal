@@ -377,13 +377,19 @@ function staticLabel(destinationClass: string) {
 
 function SystemIdentity({ system }: { system: SystemReport["system"] }) {
   const hasMap = projectCelestialLayout(system.celestial_layout) !== null;
+  const systemDetails = [
+    system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN",
+    system.effect ?? "NO EFFECT",
+    system.statics.length
+      ? `${system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")} Statics`
+      : "NO STATIC DATA",
+  ].join(" · ");
   return <div className={`system-inline${hasMap ? " has-map" : ""}`}>
-    <div className="system-inline-copy">
-      <span>SYSTEM·LOCK</span>
-      <h1>{system.j_name}</h1>
-      <p>{system.effect ? `${system.effect} · ` : ""}{system.statics.length ? `STATICS ${system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")}` : "NO STATIC DATA"}</p>
-    </div>
     {hasMap && <SolarSystemMap bodies={system.celestial_layout} />}
+    <div className="system-inline-copy">
+      <h1>{system.j_name}</h1>
+    </div>
+    <p className="system-inline-details">{systemDetails}</p>
   </div>;
 }
 

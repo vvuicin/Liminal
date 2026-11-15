@@ -351,9 +351,13 @@ test("system identity places the real system map beside the J-code when data exi
     },
   }));
 
-  assert.match(html, /J231710/);
-  assert.match(html, /Magnetar/);
-  assert.match(html, /STATICS C3 \/ C5/);
+  const mapIndex = html.indexOf('aria-label="Solar system layout"');
+  const systemIndex = html.indexOf("J231710");
+  const detailsIndex = html.indexOf("C4 · Magnetar · C3 / C5 Statics");
+
+  assert.ok(mapIndex < systemIndex && systemIndex < detailsIndex);
+  assert.match(html, /C4 · Magnetar · C3 \/ C5 Statics/);
+  assert.doesNotMatch(html, /SYSTEM·LOCK/);
   assert.match(html, /aria-label="Solar system layout"/);
   assert.match(styles, /\.system-inline\.has-map\s*\{[^}]*min-width:\s*398px/);
 });
