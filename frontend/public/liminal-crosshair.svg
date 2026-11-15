@@ -1,0 +1,8 @@
+<svg viewBox="0 0 144 144" fill="none" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges">
+  <style>
+    .frame { fill: #F5F1E8; }
+    @media (prefers-color-scheme: light) { .frame { fill: #101010; } }
+  </style>
+  <path class="frame" d="M17.1189 98.6853V126.881H45.3147V144H0V98.6853H17.1189ZM144 144H102.713V126.881H126.881V98.6853H144V144ZM144 41.2867H126.881V17.1189H102.713V0H144V41.2867ZM45.3147 17.1189H17.1189V41.2867H0V0H45.3147V17.1189Z"/>
+  <rect x="60.4196" y="60.4196" width="23.1608" height="23.1608" fill="#E9E100"/>
+</svg>

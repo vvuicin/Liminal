@@ -18,8 +18,8 @@ new Function("require", "module", "exports", compiled.code)(
   require, componentModule, componentModule.exports
 );
 const {
-  App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
-  ReferenceSection, SolarSystemMap, SystemIdentity, projectCelestialLayout,
+  App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
+  RecentInteractionsSection, ReferenceSection, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
@@ -34,6 +34,20 @@ function celestial(overrides) {
   };
 }
 
+function candidate(overrides = {}) {
+  return {
+    corporation_id: 98648714, corporation_name: "The Order of Omerta", score: 88,
+    confidence: .91, alliance: null, disposition: "resident_candidate",
+    active_days: 8, active_weeks: 5, unique_pilots: 12, local_losses: 4, coverage: .95,
+    persistence: { active_days_required: 6, active_weeks_required: 5, last_active_day: "2026-11-14", days_since_last_active: 1, max_inactive_gap_days: 7, active_days_last_14: 4 },
+    resident_conflict: { opposing_events: 0, opposing_days: 0, conflict_share: 0, filter_applied: false },
+    eviction_assessment: { status: null, confidence: null, last_assessed_at: null },
+    limitations: { coverage_below_recommended: false, absence_is_not_evidence_of_absence: true },
+    computed_at: "2026-11-15T12:00:00Z", activity_window: null,
+    ...overrides,
+  };
+}
+
 test("recent kill times retain minute precision", () => {
   const now = Date.parse("2026-11-15T12:00:00Z");
   assert.equal(relativeTime("2026-11-15T11:13:00Z", now), "47 minutes ago");
@@ -44,6 +58,17 @@ test("first installation hides search while database setup runs", () => {
   const html = renderToStaticMarkup(React.createElement(App));
   assert.match(html, /Preparing database/);
   assert.doesNotMatch(html, /system-search/);
+});
+
+test("browser tab uses the Liminal crosshair instead of a letter favicon", async () => {
+  const index = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(index, /<link rel="icon" type="image\/svg\+xml" href="\/liminal-crosshair\.svg"/);
+
+  const favicon = await readFile(new URL("../public/liminal-crosshair.svg", import.meta.url), "utf8");
+  assert.match(favicon, /viewBox="0 0 144 144"/);
+  assert.match(favicon, /M17\.1189 98\.6853V126\.881/);
+  assert.match(favicon, /fill="#E9E100"/);
+  assert.doesNotMatch(favicon, /<text|>L</);
 });
 
 test("a later rebuild shows progress and keeps search available", () => {
@@ -66,6 +91,73 @@ test("resolved corporations show names without numeric ID subtitles", () => {
   }));
   assert.match(html, /The Order of Omerta/);
   assert.doesNotMatch(html, /CORP·\d+/);
+});
+
+test("result grid exposes long collections as labeled potential scroll regions", () => {
+  const html = renderToStaticMarkup(React.createElement(ResultGrid, {
+    count: 7, label: "Likely residents", className: "test-grid",
+    children: Array.from({ length: 7 }, (_, index) => React.createElement("article", { key: index }, `Card ${index + 1}`)),
+  }));
+
+  assert.match(html, /class="result-grid test-grid is-scrollable"/);
+  assert.match(html, /role="region"/);
+  assert.match(html, /aria-label="Likely residents"/);
+  assert.match(html, /tabindex="0"/);
+});
+
+test("result grid keeps short collections out of scroll-region semantics", () => {
+  const html = renderToStaticMarkup(React.createElement(ResultGrid, {
+    count: 2, label: "Potential residents",
+    children: [React.createElement("article", { key: 1 }, "One"), React.createElement("article", { key: 2 }, "Two")],
+  }));
+
+  assert.match(html, /class="result-grid"/);
+  assert.doesNotMatch(html, /is-scrollable|role="region"|aria-label=|tabindex=/);
+});
+
+test("result card places corporation picture in the right-side media rail", () => {
+  const html = renderToStaticMarkup(React.createElement(CandidateCard, {
+    candidate: candidate(), kind: "resident",
+  }));
+
+  assert.match(html, /class="candidate-card resident result-card"/);
+  assert.match(html, /class="result-card-content"[\s\S]*The Order of Omerta[\s\S]*class="result-card-media"[\s\S]*class="result-card-image corporation-logo"/);
+  assert.match(html, /class="result-card-image corporation-logo"[^>]*alt=""/);
+  assert.doesNotMatch(html, /<aside/);
+  assert.match(html, /Last active in system/);
+});
+
+test("dense result cards retain every evidence field with compact focus-safe styling", () => {
+  const html = renderToStaticMarkup(React.createElement(CandidateCard, {
+    candidate: candidate({
+      activity_window: { timezone: "EUTZ", start_hour_utc: 17, end_hour_utc: 23, observed_events: 12 },
+      resident_conflict: { opposing_events: 4, opposing_days: 2, conflict_share: .2, filter_applied: true },
+      eviction_assessment: { status: "structure_lost", confidence: .7, last_assessed_at: "2026-11-15T12:00:00Z" },
+    }),
+    kind: "resident",
+  }));
+
+  for (const label of ["Timezone", "Typical activity", "Last active in system", "Resident conflict", "Eviction assessment"]) {
+    assert.match(html, new RegExp(label));
+  }
+  assert.equal((html.match(/<dt>/g) ?? []).length, 5);
+  assert.match(styles, /\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(styles, /\.result-card a:focus-visible,\s*\.result-card button:focus-visible\s*\{[^}]*outline-offset:\s*-2px/s);
+  assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+});
+
+test("three-column result layout limits collections to two themed scroll rows", () => {
+  assert.match(styles, /--result-card-height:\s*184px/);
+  assert.match(styles, /\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(styles, /\.result-grid\.is-scrollable\s*\{[^}]*max-height:\s*calc\(var\(--result-card-height\)\s*\*\s*2\s*\+\s*var\(--result-gap\)\)[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-color:\s*var\(--hud-accent\)\s*var\(--hud-bg-deep\)/s);
+  assert.match(styles, /\.result-card\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
+  assert.match(styles, /\.result-card-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+84px/s);
+  assert.match(styles, /\.result-card-media\s*\{[^}]*display:\s*flex/s);
+  assert.match(styles, /\.result-card-media\s*\{[^}]*border-left:/s);
+  assert.match(styles, /\.result-card-content\s*>\s*p[^}]*-webkit-line-clamp:\s*3/s);
+  assert.match(styles, /\.report\s*>\s*\*\s*\{[^}]*min-width:\s*0/s);
+  assert.match(styles, /@media\s*\(max-width:\s*1100px\)[\s\S]*?\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.result-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
 });
 
 test("celestial layout preserves a linear AU scale around the star", () => {
@@ -251,7 +343,7 @@ test("system reference shows stable Anoik details and labels schematic informati
   assert.match(html, /not an observed exit/);
 });
 
-test("recent interactions render individual public kills as a live feed", () => {
+test("right-side media keeps individual public kill pictures after their content", () => {
   const html = renderToStaticMarkup(React.createElement(RecentInteractionsSection, {
     asOf: "2026-10-30T18:00:00Z",
     systemName: "J135703", regionName: "B-R00005",
@@ -276,7 +368,56 @@ test("recent interactions render individual public kills as a live feed", () => 
   assert.match(html, /lost their Drake in J135703 \(B-R00005\)/);
   assert.match(html, /Final blow by Visitor Pilot \(Visitor Corp\) flying a Loki/);
   assert.match(html, /Total value: ISK 240,681,764/);
-  assert.match(html, /class="live-kill-image"[^>]*><div class="killmail-preview-copy"/);
+  assert.match(html, /class="result-grid live-feed-list"/);
+  assert.match(html, /class="killmail-preview-copy result-card-content"[\s\S]*class="result-card-media"[\s\S]*class="result-card-image live-kill-image"/);
+});
+
+test("result sections give structure losses and assessments right-side media", () => {
+  const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+    report: {
+      observed_facts: { structure_losses: [{
+        killmail_id: 99001, occurred_at: "2026-11-10T22:42:42Z",
+        owner_corporation_id: 98615900, owner_corporation_name: "Structure Owner",
+        structure_type_id: 35835, structure_name: "Athanor", structure_tier: "high_residency",
+        affected_corporation_id: 98648714, affected_corporation_name: "The Order of Omerta",
+        correlation_kind: "direct_owner", eligible_for_assessment: true,
+      }] },
+      eviction_events: [{
+        event_id: "event-1", affected_corporation_id: 98648714,
+        affected_corporation_name: "The Order of Omerta", first_loss_at: "2026-11-10T22:42:42Z",
+        last_loss_at: "2026-11-10T22:42:42Z", status: "possible_eviction",
+        confidence: .7, structure_loss_count: 1, last_assessed_at: "2026-11-15T12:00:00Z",
+      }],
+    },
+  }));
+
+  assert.match(html, /class="result-grid eviction-grid"/);
+  assert.match(html, /class="result-card-content"[\s\S]*Athanor[\s\S]*class="result-card-media"[\s\S]*types\/35835\/render/);
+  assert.match(html, /class="result-grid eviction-events"/);
+  assert.match(html, /class="result-card-content"[\s\S]*The Order of Omerta[\s\S]*class="result-card-media"[\s\S]*corporations\/98648714\/logo/);
+  assert.doesNotMatch(html, /<aside/);
+});
+
+test("result sections keep a right-side placeholder when media IDs are missing", () => {
+  const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+    report: {
+      observed_facts: { structure_losses: [{
+        killmail_id: 99002, occurred_at: "2026-11-10T22:42:42Z",
+        owner_corporation_id: null, owner_corporation_name: null,
+        structure_type_id: null, structure_name: null, structure_tier: "medium_utility",
+        affected_corporation_id: null, affected_corporation_name: null,
+        correlation_kind: null, eligible_for_assessment: false,
+      }] },
+      eviction_events: [{
+        event_id: "event-2", affected_corporation_id: null, affected_corporation_name: null,
+        first_loss_at: "2026-11-10T22:42:42Z", last_loss_at: "2026-11-10T22:42:42Z",
+        status: "uncertain", confidence: .2, structure_loss_count: 1, last_assessed_at: null,
+      }],
+    },
+  }));
+
+  assert.equal((html.match(/class="result-card-placeholder"/g) ?? []).length, 2);
+  assert.match(html, /class="result-card-placeholder" aria-hidden="true">◇<\/div>/);
 });
 
 test("an open system polls its kill feed every ten seconds", async () => {
