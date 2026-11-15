@@ -292,6 +292,12 @@ def _load_potential_conflicts(
                   AND potential.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
                  WHERE victim.role='victim' AND attacker.role IN ('attacker','final_blow')
                    AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+                   AND NOT EXISTS (
+                     SELECT 1 FROM structure_loss_events AS own_structure
+                     WHERE own_structure.killmail_id=killmail.killmail_id
+                       AND own_structure.solar_system_id=killmail.solar_system_id
+                       AND own_structure.owner_corporation_id=potential.corporation_id
+                   )
                ), weekly_events AS (
                  SELECT anchor.solar_system_id,anchor.candidate_corporation_id,
                         anchor.killmail_id,anchor.occurred_at,
