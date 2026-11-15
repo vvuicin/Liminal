@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
+import { inflateSync } from "node:zlib";
 
 import esbuild from "esbuild";
 import React from "react";
@@ -63,7 +64,7 @@ test("first installation hides search while database setup runs", () => {
 test("browser tab uses the Liminal crosshair instead of a letter favicon", async () => {
   const index = await readFile(new URL("../index.html", import.meta.url), "utf8");
   assert.match(index, /<link rel="icon" type="image\/svg\+xml" href="\/liminal-crosshair\.svg\?v=2"/);
-  assert.match(index, /<link rel="icon" type="image\/png" sizes="32x32" href="\/liminal-crosshair-32\.png\?v=2"/);
+  assert.match(index, /<link rel="icon" type="image\/png" sizes="32x32" href="\/liminal-crosshair-32\.png\?v=3"/);
 
   const favicon = await readFile(new URL("../public/liminal-crosshair.svg", import.meta.url), "utf8");
   assert.match(favicon, /viewBox="0 0 144 144"/);
@@ -75,6 +76,15 @@ test("browser tab uses the Liminal crosshair instead of a letter favicon", async
   assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   assert.equal(png.readUInt32BE(16), 32);
   assert.equal(png.readUInt32BE(20), 32);
+  const idat = [];
+  for (let offset = 8; offset < png.length;) {
+    const length = png.readUInt32BE(offset);
+    const type = png.subarray(offset + 4, offset + 8).toString("ascii");
+    if (type === "IDAT") idat.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+  }
+  const pixels = inflateSync(Buffer.concat(idat));
+  assert.equal(pixels[1 + 16 * 4 + 3], 0, "favicon background must be transparent");
 });
 
 test("a later rebuild shows progress and keeps search available", () => {
