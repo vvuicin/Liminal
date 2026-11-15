@@ -339,8 +339,10 @@ test("system identity places the real system map beside the J-code when data exi
     system: {
       solar_system_id: 31002317, j_name: "J231710", wormhole_class: 4,
       effect: "Magnetar", statics: [
-        { wormhole_code: "C247", destination_class: "c3" },
         { wormhole_code: "H900", destination_class: "c5" },
+        { wormhole_code: "J244", destination_class: "c1" },
+        { wormhole_code: "N110", destination_class: "hs" },
+        { wormhole_code: "C247", destination_class: "c3" },
       ],
       is_shattered: false, can_anchor_structures: true, has_npc_stations: false,
       residency_inference_allowed: true,
@@ -351,12 +353,13 @@ test("system identity places the real system map beside the J-code when data exi
     },
   }));
 
+  const systemIndex = html.indexOf("<h1>J231710</h1>");
   const mapIndex = html.indexOf('aria-label="Solar system layout"');
-  const systemIndex = html.indexOf("J231710");
-  const detailsIndex = html.indexOf("C4 · Magnetar · C3 / C5 Statics");
+  const detailsIndex = html.indexOf("C4 · Magnetar · C1 / C3 / C5 / HS Statics");
 
-  assert.ok(mapIndex < systemIndex && systemIndex < detailsIndex);
-  assert.match(html, /C4 · Magnetar · C3 \/ C5 Statics/);
+  assert.ok(systemIndex < mapIndex && mapIndex < detailsIndex);
+  assert.match(html, /C4 · Magnetar · C1 \/ C3 \/ C5 \/ HS Statics/);
+  assert.doesNotMatch(html, /C5 \/ C1/);
   assert.doesNotMatch(html, /SYSTEM·LOCK/);
   assert.match(html, /aria-label="Solar system layout"/);
   assert.match(styles, /\.system-inline\.has-map\s*\{[^}]*min-width:\s*398px/);

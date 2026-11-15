@@ -375,20 +375,33 @@ function staticLabel(destinationClass: string) {
   return wormholeClass ? `C${wormholeClass}` : destinationClass.toUpperCase();
 }
 
+function staticDisplayRank(destinationClass: string) {
+  const label = staticLabel(destinationClass);
+  const wormholeClass = label.match(/^C(\d)$/)?.[1];
+  if (wormholeClass) return Number(wormholeClass);
+  if (label === "HS") return 100;
+  if (label === "LS") return 101;
+  if (label === "NS") return 102;
+  return 50;
+}
+
 function SystemIdentity({ system }: { system: SystemReport["system"] }) {
   const hasMap = projectCelestialLayout(system.celestial_layout) !== null;
+  const sortedStatics = [...system.statics].sort((left, right) => {
+    const rank = staticDisplayRank(left.destination_class) - staticDisplayRank(right.destination_class);
+    return rank || staticLabel(left.destination_class).localeCompare(staticLabel(right.destination_class));
+  });
   const systemDetails = [
     system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN",
     system.effect ?? "VANILLA",
-    system.statics.length
-      ? `${system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")} Statics`
+    sortedStatics.length
+      ? `${sortedStatics.map((entry) => staticLabel(entry.destination_class)).join(" / ")} Statics`
       : "NO STATIC DATA",
   ].join(" · ");
   return <div className={`system-inline${hasMap ? " has-map" : ""}`}>
-    {hasMap && <SolarSystemMap bodies={system.celestial_layout} />}
-    <div className="system-inline-copy">
+    <div className="system-primary"><div className="system-inline-copy">
       <h1>{system.j_name}</h1>
-    </div>
+    </div>{hasMap && <SolarSystemMap bodies={system.celestial_layout} />}</div>
     <p className="system-inline-details">{systemDetails}</p>
   </div>;
 }
