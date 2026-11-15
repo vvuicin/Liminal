@@ -1,4 +1,56 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+
+type SetupStatus = {
+  phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
+  message: string;
+  completed_days: number;
+  required_days: number;
+};
+
+function App() {
+  const [setup, setSetup] = useState<SetupStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/v1/setup-status", { cache: "no-store" });
+        if (!response.ok) throw new Error("Setup status is temporarily unavailable");
+        const status = await response.json() as SetupStatus;
+        if (active) setSetup(status);
+      } catch {
+        if (active) setSetup(null);
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  if (setup?.phase === "ready") return <IntelligenceApp />;
+
+  const completed = setup?.completed_days ?? 0;
+  const required = setup?.required_days ?? 365;
+  const percentComplete = Math.min(100, Math.floor(completed / required * 100));
+  const heading = setup?.phase === "waiting_for_archive" ? "Filling archive gap"
+    : setup?.phase === "building_history" ? "Building residency history"
+    : setup?.phase === "downloading_archives" ? "Downloading combat history"
+    : setup?.phase === "needs_attention" ? "Setup needs attention"
+    : "Preparing database";
+  const detail = setup?.message ?? "Starting database and reference data. This page will update automatically.";
+
+  return <main className="app-shell setup-shell">
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><span className="brand-mark" aria-hidden="true">◫</span>LIMINAL</a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />BUILDING DATABASE</div></header>
+    <section className="setup-panel" aria-live="polite">
+      <p className="eyebrow">FIRST RUN · DATABASE FOUNDATION</p>
+      <h1>{heading}</h1>
+      <p className="setup-detail">{detail}</p>
+      <div className="setup-progress-label"><span>Historical archive days</span><strong>{completed} / {required}</strong></div>
+      <progress max={required} value={completed} aria-label="Historical archive days processed" />
+      <p className="setup-footnote">{percentComplete}% of archive days processed. Residency and eviction history may take longer to build. Search will appear here when setup is complete.</p>
+    </section>
+  </main>;
+}
 
 type Alliance = { alliance_id: number; alliance_name: string | null };
 
@@ -165,7 +217,7 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
   return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>{losses.length > 0 && <div className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss" key={loss.killmail_id}><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier.replaceAll("_", " ")}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? `Corporation ${loss.owner_corporation_id}` : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? `Corporation ${loss.affected_corporation_id}`}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</article>)}</div>}{events.length > 0 && <div className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status}`} key={event.event_id}><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? `Corporation ${event.affected_corporation_id}` : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></article>)}</div>}{losses.length === 0 && <p className="section-empty">No public player-structure losses are recorded for this system.</p>}</section>;
 }
 
-function App() {
+function IntelligenceApp() {
   const [query, setQuery] = useState("J231710");
   const [report, setReport] = useState<SystemReport | null>(null);
   const [error, setError] = useState<string | null>(null);

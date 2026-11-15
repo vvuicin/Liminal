@@ -38,12 +38,26 @@ source on its next start, but does not restart itself after an edit. Use the
 normal `docker compose up --build` command for a portable, self-contained
 installation on a new machine.
 
-On a new machine, the first startup also downloads the official CCP SDE,
-creates the J-space reference foundation, imports the last 90 days of public
-EVE Ref combat, and calculates the first intelligence snapshot before the
-browser-facing services start. It may take several minutes or longer.
-Follow `docker compose logs -f bootstrap` for archive-day progress.
-If EVE Ref temporarily rate-limits archive downloads, bootstrap waits and
+On a new machine, the browser opens at `http://localhost:3000` as soon as the
+frontend starts. It shows database setup progress while the official CCP SDE
+and the newest 365 available complete UTC days of EVE Ref combat are imported and
+historical residency and eviction records are built. Search appears
+automatically once the historical foundation completes. The first build can
+take hours. The progress count covers downloaded archive days; processing the
+residency history continues after all days are downloaded.
+
+Follow `docker compose logs -f bootstrap foundation` for setup details. If an
+EVE Ref archive day is missing (404), the foundation leaves that day uncovered
+and imports the next older available archive instead. It keeps walking backward
+until 365 actual archives have been imported, then builds the history. It
+never treats a missing day as evidence of inactivity. The search screen remains
+unavailable until the historical build completes. Other failures are shown as
+needing attention. Re-running `docker compose up --build` resumes the same
+database volume and archive selection. The importer stops with an explicit
+error if it cannot find 365 archives within 730 calendar days; adjust
+`--max-calendar-span-days` for a manual rebuild if needed.
+
+If EVE Ref temporarily rate-limits archive downloads, the importer waits and
 retries the current day before continuing. By default it allows 20 retries
 (about 15 minutes with fallback waits); set `EVE_REF_RATE_LIMIT_RETRY_LIMIT`
 in `.env` to extend or reduce that window.
@@ -73,7 +87,7 @@ bounded-storage maintenance, and user-facing intelligence reports.
 
 ## Wormhole metadata
 
-The backend applies Alembic migrations at startup. To atomically import a
+The bootstrap service applies Alembic migrations during first-run setup. To atomically import a
 downloaded CCP SDE JSONL archive plus Anoik's versioned bulk static-reference
 JSON, run this from `backend/` with a database URL appropriate for the process
 (use `localhost` when running on the host):

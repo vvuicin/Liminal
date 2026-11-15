@@ -2,7 +2,7 @@
 
 ## Foundation rebuild
 
-The initial foundation imports the preceding 365 complete UTC EVE Ref archive days, then materializes public corporation and character residency observations. It is deliberately not complete until every requested archive import and every scheduled materialization succeeds.
+The initial foundation imports the newest 365 **available** complete UTC EVE Ref archive days, then materializes public corporation and character residency observations. It is deliberately not complete until 365 actual archives and every scheduled materialization succeed. `docker compose up --build` starts the browser immediately, runs schema and reference setup in `bootstrap`, runs the historical build in `foundation`, and starts the live `worker` only after `foundation` completes. The frontend checks `/api/v1/setup-status` every five seconds and hides search until the run is marked complete.
 
 Run it against the intended database only after a backup:
 
@@ -10,9 +10,9 @@ Run it against the intended database only after a backup:
 DATABASE_URL=... python -m app.cli.rebuild_historical_residency --lookback-days 365
 ```
 
-It acquires a database advisory lock. A failed run is stored in `historical_residency_runs` with `status=failed` and an error summary. Re-run the same command with `--resume`; imports and aggregates are idempotent, so the fixed range is replayed safely. Do not mark the run complete manually.
+It acquires a database advisory lock. A failed run is stored in `historical_residency_runs` with `status=failed` and an error summary. Re-run the same command with `--resume`; completed archive days are skipped and the saved end date is preserved. Do not mark the run complete manually. The completed run row is the durable readiness marker because routine retention later removes old archive tracking rows.
 
-If an EVE Ref daily archive returns 404, the rebuild continues importing later days and reconstructs the available history, but it does not mark the foundation complete. The rebuild command checks missing archive URLs hourly and resumes the fixed range automatically when they appear. The `archive_import_runs` table identifies the missing day. Keep the background rebuild process running; a permanent upstream gap requires operator investigation and must never be represented as a covered day.
+If an EVE Ref daily archive returns 404, the rebuild leaves that date uncovered, imports the next older available archive, and continues until it has 365 completed archive entries. For example, if 2026-07-13 is absent from a window ending 2026-11-13, the builder can add 2025-11-13. This extends the calendar span to 366 days while keeping 365 covered days. The missing date remains recorded as failed in `archive_import_runs` until retention removes it; it never counts toward the 21-day inactivity rule. The safety limit is 730 calendar days by default (`--max-calendar-span-days`). Check `docker compose logs -f foundation` and `docker compose ps` for non-404 failures. Restarting the Compose project resumes from the same persisted database volume.
 
 ## Evidence and limitations
 

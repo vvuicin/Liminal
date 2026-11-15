@@ -29,12 +29,13 @@ services:
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
-      bootstrap:
-        condition: service_completed_successfully
+      db:
+        condition: service_healthy
 
   bootstrap:
     build: ./backend
-    command: ["sh", "-c", "alembic upgrade head && python -m app.bootstrap.first_run"]
+    command: ["sh", "-c", "alembic upgrade head && python -m app.bootstrap.first_run --reference-only"]
+    restart: on-failure
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
       CCP_SDE_METADATA_URL: ${CCP_SDE_METADATA_URL:-https://developers.eveonline.com/static-data/tranquility/latest.jsonl}
@@ -47,6 +48,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+  foundation:
+    build: ./backend
+    command: ["python", "-m", "app.cli.rebuild_historical_residency", "--lookback-days", "365"]
+    restart: on-failure
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
+      EVE_REF_RATE_LIMIT_RETRY_LIMIT: ${EVE_REF_RATE_LIMIT_RETRY_LIMIT:-20}
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
 
   worker:
     build:
@@ -63,15 +75,13 @@ services:
       FUTURE_PARTITION_MONTHS: ${FUTURE_PARTITION_MONTHS:-2}
       R2Z2_RATE_LIMIT_RETRY_LIMIT: ${R2Z2_RATE_LIMIT_RETRY_LIMIT:-20}
     depends_on:
-      bootstrap:
+      foundation:
         condition: service_completed_successfully
 
   frontend:
     build: ./frontend
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
-    depends_on:
-      - backend
 
 volumes:
   postgres_data:

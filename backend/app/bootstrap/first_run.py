@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import argparse
 import json
 import logging
 import os
@@ -188,7 +189,7 @@ def _ccp_provenance(artifact: DownloadedArtifact) -> SourceProvenance:
     return SourceProvenance("ccp_sde", artifact.version, artifact.source_url, artifact.sha256, artifact.retrieved_at, artifact.etag, artifact.last_modified)
 
 
-def bootstrap_database(settings: BootstrapSettings) -> BootstrapResult:
+def bootstrap_database(settings: BootstrapSettings, *, reference_only: bool = False) -> BootstrapResult:
     with psycopg2.connect(settings.database_url) as connection:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_lock(%s)", (BOOTSTRAP_LOCK_ID,))
@@ -211,7 +212,8 @@ def bootstrap_database(settings: BootstrapSettings) -> BootstrapResult:
                     except (BootstrapError, OSError, ValueError, psycopg2.Error) as exc:
                         connection.rollback()
                         logger.warning("Optional Anoik enrichment unavailable: %s", exc)
-            bootstrap_initial_intelligence(connection, settings.initial_history_lookback_days)
+            if not reference_only:
+                bootstrap_initial_intelligence(connection, settings.initial_history_lookback_days)
             return BootstrapResult(True, anoik_status)
         finally:
             with connection.cursor() as cursor:
@@ -225,8 +227,11 @@ def _anoik_ready(connection) -> bool:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reference-only", action="store_true")
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    result = bootstrap_database(BootstrapSettings.from_environment())
+    result = bootstrap_database(BootstrapSettings.from_environment(), reference_only=args.reference_only)
     logger.info("Reference bootstrap complete: ccp_ready=%s anoik_status=%s", result.ccp_ready, result.anoik_status)
 
 

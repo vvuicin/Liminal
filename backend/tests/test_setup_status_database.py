@@ -16,18 +16,23 @@ def test_setup_status_reports_fresh_running_failed_and_ready_foundation() -> Non
         with connection.cursor() as cursor:
             cursor.execute("""INSERT INTO historical_residency_runs
                 (run_key,lookback_days,requested_start_day,requested_end_day,status)
-                VALUES ('setup-test',365,'2025-11-14','2026-11-13','running')""")
+                VALUES ('historical_residency_foundation',365,'2025-11-14','2026-11-13','running')""")
         connection.commit()
         status = load_setup_status(connection)
         assert status.phase == "downloading_archives"
         assert status.required_days == 365
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE historical_residency_runs SET status='failed',failure_summary='archive unavailable' WHERE run_key='setup-test'")
+            cursor.execute("UPDATE historical_residency_runs SET status='failed',failure_summary='archive unavailable' WHERE run_key='historical_residency_foundation'")
         connection.commit()
         assert load_setup_status(connection).phase == "needs_attention"
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE historical_residency_runs SET status='completed',completed_at=now() WHERE run_key='setup-test'")
+            cursor.execute("UPDATE historical_residency_runs SET failure_summary='EVE Ref archive unavailable for 2026-07-13' WHERE run_key='historical_residency_foundation'")
+        connection.commit()
+        assert load_setup_status(connection).phase == "waiting_for_archive"
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE historical_residency_runs SET status='completed',completed_at=now() WHERE run_key='historical_residency_foundation'")
         connection.commit()
         assert load_setup_status(connection).phase == "ready"
+        assert load_setup_status(connection).completed_days == 365
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM historical_residency_runs WHERE run_key='setup-test'")
+            cursor.execute("DELETE FROM historical_residency_runs WHERE run_key='historical_residency_foundation'")
