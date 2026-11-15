@@ -609,7 +609,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const displayedPotentialResidents = report?.potential_residents.slice(0, VISITOR_LIMIT) ?? [];
 
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>
     {setup.candidate_ruleset && <section className={`history-update ${setup.history_phase === "failed" ? "history-update-error" : ""}`} role="status" aria-live="polite">
       <strong>{setup.history_phase === "failed" ? "History update needs attention" : "Updating history"}</strong>
       <span>{setup.history_phase === "failed"
@@ -618,9 +618,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
           ? "Checking the rebuilt history before switching to it. Search uses the last completed results."
           : `${setup.completed_checkpoints} of ${setup.total_checkpoints} history checkpoints complete. Search uses the last completed results.`}</span>
     </section>}
-    <section className="search-hero">
-      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <SystemIdentity system={report.system} />}</div></form>
-    </section>
+    {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
       <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>

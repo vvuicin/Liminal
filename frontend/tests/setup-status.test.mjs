@@ -121,6 +121,23 @@ test("system reports omit the extended system reference section", () => {
   assert.doesNotMatch(source, /<ReferenceSection reference=\{report\.reference\} \/>/);
 });
 
+test("search controls sit in the masthead beside the logo", () => {
+  const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+    setup: {
+      phase: "ready", message: "Database ready", completed_days: 365,
+      required_days: 365, active_ruleset: "history-current",
+      candidate_ruleset: null, history_phase: "ready",
+      completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
+    },
+  }));
+  const mastheadStart = html.indexOf('class="masthead"');
+  const searchControl = html.indexOf('id="system-search"');
+  const mastheadEnd = html.indexOf("</header>");
+
+  assert.ok(mastheadStart < searchControl && searchControl < mastheadEnd);
+  assert.doesNotMatch(html, /class="search-hero"/);
+});
+
 test("resolved corporations show names without numeric ID subtitles", () => {
   const html = renderToStaticMarkup(React.createElement(CorporationIdentity, {
     corporationId: 98648714, name: "The Order of Omerta", alliance: null,
