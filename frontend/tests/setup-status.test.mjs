@@ -373,7 +373,9 @@ test("system identity keeps the J-code and hides an unavailable map", () => {
   }));
 
   assert.match(html, /J231710/);
+  assert.match(html, /VANILLA/);
   assert.match(html, /NO STATIC DATA/);
+  assert.doesNotMatch(html, /NO EFFECT/);
   assert.doesNotMatch(html, /aria-label="Solar system layout"/);
 });
 

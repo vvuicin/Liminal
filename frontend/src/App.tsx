@@ -379,7 +379,7 @@ function SystemIdentity({ system }: { system: SystemReport["system"] }) {
   const hasMap = projectCelestialLayout(system.celestial_layout) !== null;
   const systemDetails = [
     system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN",
-    system.effect ?? "NO EFFECT",
+    system.effect ?? "VANILLA",
     system.statics.length
       ? `${system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")} Statics`
       : "NO STATIC DATA",
