@@ -1,5 +1,5 @@
 {
-  "version": "corp-residency-v9",
+  "version": "corp-residency-v11",
   "window_days": 90,
   "minimum_display_active_days": 3,
   "resident_score_threshold": 45.0,
@@ -9,8 +9,9 @@
   "max_inactive_gap_days": 28,
   "gap_exception_recent_days": 14,
   "gap_exception_minimum_active_days": 2,
-  "conflict_filter_minimum_events": 8,
-  "conflict_filter_minimum_days": 3,
-  "conflict_filter_minimum_share": 0.5,
+  "conflict_filter_minimum_events": 5,
+  "conflict_filter_window_days": 7,
+  "conflict_filter_established_minimum_active_days": 15,
+  "conflict_filter_established_minimum_active_weeks": 8,
   "minimum_coverage_ratio": 0.7
 }

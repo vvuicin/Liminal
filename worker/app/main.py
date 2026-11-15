@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 running = True
 esi_client = EsiClient()
 live_poll = LivePollSupervisor()
+LIVE_POLL_INTERVAL_SECONDS = 6.0
 
 
 def resolve_pending_entities() -> None:
@@ -62,17 +63,20 @@ def stop_worker(_signal: int, _frame: object) -> None:
 
 signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
-last_live_minute: int | None = None
+next_live_poll_at = 0.0
+last_housekeeping_minute: int | None = None
 last_catchup_day = None
 last_maintenance_day = None
 last_score_slot = None
 logger.info("Liminal worker started")
 while running:
     now = datetime.now(UTC)
-    # The R2Z2 child can wait for a source-directed rate-limit delay. Keep that
-    # wait independent so name resolution and other worker duties continue.
-    if now.minute != last_live_minute:
-        last_live_minute = now.minute
+    monotonic_now = time.monotonic()
+    # R2Z2 requires at least six seconds after an unavailable next item. The
+    # child also applies a shared 10 requests/second request pacer while it
+    # catches up, so this frequent check stays below the source's ceiling.
+    if monotonic_now >= next_live_poll_at:
+        next_live_poll_at = monotonic_now + LIVE_POLL_INTERVAL_SECONDS
         if not live_poll.start_if_idle(
             lambda: subprocess.Popen(
                 ["python", "-m", "app.cli.run_live_ingestion", "live"],
@@ -80,6 +84,8 @@ while running:
             )
         ):
             logger.info("R2Z2 live poll is still waiting; continuing independent worker work")
+    if now.minute != last_housekeeping_minute:
+        last_housekeeping_minute = now.minute
         # Resolution is a separate job after ingestion; the ingestion path
         # itself never performs per-entity or bulk ESI calls.
         resolve_pending_entities()

@@ -1,3 +1,4 @@
+import gzip
 import io
 from datetime import date
 from urllib.error import HTTPError
@@ -7,11 +8,13 @@ from app.importers.everef import normalize
 from app.importers.r2z2 import (
     R2Z2_BASE_URL,
     R2Z2RateLimitError,
+    R2Z2RequestPacer,
     _get_json,
     archive_url,
     fetch_sequence,
     missing_archive_days,
     poll_once,
+    r2z2_requests_per_second,
     unwrap_event,
 )
 
@@ -20,11 +23,14 @@ class _Cursor:
     def __init__(self) -> None:
         self.params = None
 
-    def execute(self, _query, params) -> None:
+    def execute(self, _query, params=None) -> None:
         self.params = params
 
     def fetchall(self):
         return [(date(2026, 11, 10),), (date(2026, 11, 12),)]
+
+    def fetchone(self):
+        return None
 
     def __enter__(self):
         return self
@@ -81,11 +87,21 @@ class _ArchiveResponse:
 
 
 class _JsonResponse(io.BytesIO):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.headers = {}
+
     def __enter__(self):
         return self
 
     def __exit__(self, *_args) -> None:
         self.close()
+
+
+class _GzipJsonResponse(_JsonResponse):
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.headers = {"Content-Encoding": "gzip"}
 
 
 def test_archive_open_retries_429_after_server_requested_delay() -> None:
@@ -162,6 +178,8 @@ def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
 
     def transport(request, timeout):
         assert timeout == 30
+        assert request.headers["User-agent"] == "Liminal/0.1 (+https://github.com/victorvuicin/liminal)"
+        assert request.headers["Accept-encoding"] == "gzip"
         calls.append(request.full_url)
         if len(calls) == 1:
             raise HTTPError(request.full_url, 429, "Too Many Requests", {"Retry-After": "9"}, None)
@@ -176,8 +194,49 @@ def test_r2z2_json_request_retries_429_after_server_requested_delay() -> None:
     assert delays == [9.0]
 
 
+def test_r2z2_json_request_decodes_gzip_response() -> None:
+    assert _get_json(
+        f"{R2Z2_BASE_URL}/sequence.json",
+        transport=lambda _request, timeout: _GzipJsonResponse(gzip.compress(b'{"sequence": 42}')),
+    ) == {"sequence": 42}
+
+
+def test_r2z2_pacer_stays_below_the_documented_request_ceiling() -> None:
+    current_time = [0.0]
+    delays = []
+
+    def sleep(delay: float) -> None:
+        delays.append(delay)
+        current_time[0] += delay
+
+    pacer = R2Z2RequestPacer(
+        requests_per_second=10.0,
+        clock=lambda: current_time[0],
+        sleep=sleep,
+    )
+
+    pacer.wait()
+    pacer.wait()
+
+    assert delays == [0.1]
+
+
+def test_r2z2_request_rate_is_capped_at_the_source_limit(monkeypatch) -> None:
+    monkeypatch.setenv("R2Z2_REQUESTS_PER_SECOND", "99")
+    assert r2z2_requests_per_second() == 15.0
+
+
 def test_r2z2_poll_skips_an_exhausted_rate_limit_without_raising() -> None:
     def rate_limited(_url):
         raise R2Z2RateLimitError("https://example.test/sequence.json")
 
     assert poll_once(_Connection(), set(), get_json=rate_limited) == 0
+
+
+def test_r2z2_poll_treats_a_missing_next_sequence_as_caught_up() -> None:
+    def caught_up(url):
+        if url.endswith("sequence.json"):
+            return {"sequence": 42}
+        raise HTTPError(url, 404, "Not Found", {}, None)
+
+    assert poll_once(_Connection(), set(), get_json=caught_up) == 0

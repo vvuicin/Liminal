@@ -60,8 +60,11 @@ If EVE Ref temporarily rate-limits archive downloads, the importer waits and
 retries the current day before continuing. By default it allows 20 retries
 (about 15 minutes with fallback waits); set `EVE_REF_RATE_LIMIT_RETRY_LIMIT`
 in `.env` to extend or reduce that window.
-The optional R2Z2 live feed uses the same rate-limit recovery behavior; set
-`R2Z2_RATE_LIMIT_RETRY_LIMIT` in `.env` to adjust its retry window.
+The R2Z2 live feed sends a descriptive user agent, requests gzip compression,
+and paces numbered-feed requests at 10 per second by default (below the
+source's 15-per-second ceiling). Set `R2Z2_REQUESTS_PER_SECOND` only to lower
+that ceiling; rate-limit recovery remains configurable through
+`R2Z2_RATE_LIMIT_RETRY_LIMIT`.
 Permanent-static data is an optional Anoik
 enrichment: if it is unavailable, the application still starts and reports
 that static information is unavailable. A Docker database volume is not a
@@ -110,7 +113,7 @@ live destination system. It does not ingest combat or Anoik/zKill activity.
 
 ## Ingestion and storage maintenance
 
-The worker starts an R2Z2 live poll once per minute when no earlier poll is
+The worker checks the R2Z2 live feed every six seconds when no earlier poll is
 still waiting, runs EVE Ref catch-up at 02:00 UTC, and runs retention
 maintenance at 03:00 UTC. A rate-limited R2Z2 poll never delays name resolution
 or scoring work. Maintenance creates current and future

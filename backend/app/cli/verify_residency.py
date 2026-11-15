@@ -149,9 +149,8 @@ def format_verification(report: SystemVerification, *, limit: int) -> str:
         (
             "Potential-resident conflict filter: suppress when repeated combat with "
             "established residents reaches "
-            f"{report.config.conflict_filter_minimum_events} events across "
-            f"{report.config.conflict_filter_minimum_days} days and "
-            f"{report.config.conflict_filter_minimum_share:.0%} of local encounters."
+            f"{report.config.conflict_filter_minimum_events} events within any "
+            f"{report.config.conflict_filter_window_days}-day window."
         ),
     ]
     if not report.scores:
