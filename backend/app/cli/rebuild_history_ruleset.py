@@ -11,9 +11,12 @@ import time
 import psycopg2
 
 from app.history.replay import (
-    ReplayResult, rebuild_candidate, retire_obsolete_rulesets, rollback_ruleset,
+    ReplayResult,
+    rebuild_candidate,
+    retire_obsolete_rulesets,
+    rollback_ruleset,
 )
-from app.history.ruleset import current_ruleset_id
+from app.history.ruleset import target_ruleset_id
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -26,7 +29,7 @@ def _stop(_signal: int, _frame: object) -> None:
 
 
 def run_once(connection, *, archive_count: int = 365) -> ReplayResult:
-    target = current_ruleset_id()
+    target = target_ruleset_id(connection)
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT ruleset_id,automation_paused FROM active_history_ruleset WHERE singleton=true"

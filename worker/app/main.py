@@ -62,9 +62,26 @@ signal.signal(signal.SIGINT, stop_worker)
 last_housekeeping_minute: int | None = None
 last_catchup_day = None
 last_maintenance_day = None
+last_reference_day = None
+reference_process: subprocess.Popen | None = None
+value_process: subprocess.Popen | None = None
+last_value_minute: tuple | None = None
 next_maintenance_attempt_at = 0.0
 last_score_slot = None
 logger.info("Liminal worker started")
+
+
+def reference_checked_today(day) -> bool:
+    with psycopg2.connect(os.environ["DATABASE_URL"]) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT count(*) FROM reference_refresh_state
+               WHERE source_name IN ('anoik','ccp_sde')
+                 AND (last_attempt_at AT TIME ZONE 'UTC')::date=%s""",
+            (day,),
+        )
+        return cursor.fetchone()[0] == 2
+
+
 while running:
     now = datetime.now(UTC)
     monotonic_now = time.monotonic()
@@ -74,6 +91,13 @@ while running:
         # itself never performs per-entity or bulk ESI calls.
         resolve_pending_entities()
         refresh_operational_metrics()
+    value_slot = (now.date(), now.hour, now.minute)
+    if value_slot != last_value_minute and (value_process is None or value_process.poll() is not None):
+        last_value_minute = value_slot
+        value_process = subprocess.Popen(
+            ["python", "-m", "app.cli.backfill_recent_kill_values", "--max-systems", "30"],
+            env=os.environ.copy(),
+        )
     if now.hour == 2 and last_catchup_day != now.date():
         last_catchup_day = now.date()
         subprocess.run(
@@ -81,6 +105,17 @@ while running:
             check=False,
             env=os.environ.copy(),
         )
+    if now.hour >= 4 and last_reference_day != now.date() and (reference_process is None or reference_process.poll() is not None):
+        last_reference_day = now.date()
+        try:
+            if not reference_checked_today(now.date()):
+                reference_process = subprocess.Popen(
+                    ["python", "-m", "app.cli.refresh_reference"],
+                    env=os.environ.copy(),
+                )
+        except Exception:
+            logger.exception("Could not check reference refresh schedule")
+            last_reference_day = None
     if now.hour >= 3 and last_maintenance_day != now.date() and monotonic_now >= next_maintenance_attempt_at:
         maintenance = subprocess.run(
             ["python", "-m", "app.cli.run_maintenance"],

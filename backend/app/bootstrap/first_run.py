@@ -1,12 +1,11 @@
 """Build the required CCP reference foundation for a fresh installation."""
 from __future__ import annotations
 
-import hashlib
 import argparse
+import hashlib
 import json
 import logging
 import os
-import tempfile
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,22 +15,14 @@ from urllib.request import Request, urlopen
 
 import psycopg2
 
-from app.activity.aggregates import aggregate_day
-from app.cli.run_live_ingestion import import_day
-from app.evictions.materialize import refresh_structure_loss_correlations
-from app.evictions.materialize_events import refresh_eviction_events
-from app.history.bootstrap import HistoricalFoundationConfig, rebuild_historical_foundation
-from app.importers.r2z2 import missing_archive_days, reconcile_archive_coverage
-from app.importers.sde_types import (
-    iter_type_classifications,
-    upsert_type_classifications,
+from app.history.bootstrap import (
+    HistoricalFoundationConfig,
+    rebuild_historical_foundation,
 )
 from app.importers.wormhole_reference import (
     SourceProvenance,
-    import_anoik_enrichment,
-    import_ccp_reference,
 )
-from app.residency.materialize import refresh_corporation_residency_scores
+from app.reference_data.importer import import_bundled_reference
 
 logger = logging.getLogger(__name__)
 EXPECTED_SYSTEM_COUNT = 2604
@@ -146,9 +137,9 @@ def ccp_foundation_ready(connection) -> bool:
         systems = cursor.fetchone()[0]
         cursor.execute("SELECT EXISTS (SELECT 1 FROM reference_imports WHERE source_name='ccp_sde')")
         provenance = cursor.fetchone()[0]
-        cursor.execute("SELECT EXISTS (SELECT 1 FROM eve_type_classifications)")
+        cursor.execute("SELECT count(*) FROM eve_type_classifications")
         classifications = cursor.fetchone()[0]
-    return systems == EXPECTED_SYSTEM_COUNT and provenance and classifications
+    return systems == EXPECTED_SYSTEM_COUNT and bool(provenance) and classifications >= 50_000
 
 
 def initial_intelligence_ready(connection, lookback_days: int) -> bool:
@@ -194,24 +185,26 @@ def bootstrap_database(settings: BootstrapSettings, *, reference_only: bool = Fa
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_lock(%s)", (BOOTSTRAP_LOCK_ID,))
         try:
-            anoik_status = "available" if _anoik_ready(connection) else "unavailable"
-            if not ccp_foundation_ready(connection):
-                with tempfile.TemporaryDirectory(prefix="liminal-bootstrap-") as temp:
-                    directory = Path(temp)
-                    ccp = fetch_ccp_sde(settings, directory)
-                    import_ccp_reference(connection, ccp.path, _ccp_provenance(ccp))
-                    upsert_type_classifications(
-                        connection, iter_type_classifications(ccp.path), source_version=ccp.version
-                    )
+            if not ccp_foundation_ready(connection) or not _anoik_ready(connection):
+                try:
+                    import_bundled_reference(connection)
+                except Exception as error:
+                    connection.rollback()
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """INSERT INTO reference_refresh_state
+                               (source_name,last_attempt_at,last_status,last_error)
+                               VALUES ('bundled',now(),'failed',%s)
+                               ON CONFLICT(source_name) DO UPDATE SET
+                                 last_attempt_at=now(),last_status='failed',last_error=EXCLUDED.last_error""",
+                            (str(error)[:1000],),
+                        )
                     connection.commit()
-                    try:
-                        anoik = fetch_anoik(settings, directory)
-                        import_anoik_enrichment(connection, anoik.path, SourceProvenance("anoik", anoik.version, anoik.source_url, anoik.sha256, anoik.retrieved_at, anoik.etag, anoik.last_modified))
-                        connection.commit()
-                        anoik_status = "available"
-                    except (BootstrapError, OSError, ValueError, psycopg2.Error) as exc:
-                        connection.rollback()
-                        logger.warning("Optional Anoik enrichment unavailable: %s", exc)
+                    raise
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM reference_refresh_state WHERE source_name='bundled'")
+            connection.commit()
+            anoik_status = "available" if _anoik_ready(connection) else "unavailable"
             if not reference_only:
                 bootstrap_initial_intelligence(connection, settings.initial_history_lookback_days)
             return BootstrapResult(True, anoik_status)
@@ -222,8 +215,8 @@ def bootstrap_database(settings: BootstrapSettings, *, reference_only: bool = Fa
 
 def _anoik_ready(connection) -> bool:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT EXISTS (SELECT 1 FROM reference_imports WHERE source_name='anoik')")
-        return cursor.fetchone()[0]
+        cursor.execute("SELECT count(*) FROM wormhole_system_reference")
+        return cursor.fetchone()[0] == EXPECTED_SYSTEM_COUNT
 
 
 def main() -> None:

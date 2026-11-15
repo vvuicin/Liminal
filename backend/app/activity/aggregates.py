@@ -18,7 +18,7 @@ class AggregationResult:
     coverage_rows: int
 
 
-def aggregate_day(connection: Connection, day: date) -> AggregationResult:
+def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> AggregationResult:
     next_day = day + timedelta(days=1)
     with connection.cursor() as cursor:
         cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
@@ -231,7 +231,8 @@ def aggregate_day(connection: Connection, day: date) -> AggregationResult:
     # A manual aggregate rebuild changes replay inputs even when combat rows
     # and archive completion do not change.
     record_source_change(connection, day, "daily_aggregates")
-    connection.commit()
+    if commit:
+        connection.commit()
     return AggregationResult(
         day,
         character_rows,

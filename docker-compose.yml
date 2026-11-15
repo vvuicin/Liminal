@@ -109,6 +109,9 @@ services:
       MAINTENANCE_RUN_RETENTION_DAYS: ${MAINTENANCE_RUN_RETENTION_DAYS:-30}
       FUTURE_PARTITION_MONTHS: ${FUTURE_PARTITION_MONTHS:-2}
       HISTORY_TUNING_MODE: ${HISTORY_TUNING_MODE:-true}
+      CCP_SDE_METADATA_URL: ${CCP_SDE_METADATA_URL:-https://developers.eveonline.com/static-data/tranquility/latest.jsonl}
+      CCP_SDE_ARCHIVE_TEMPLATE: ${CCP_SDE_ARCHIVE_TEMPLATE:-https://developers.eveonline.com/static-data/tranquility/eve-online-static-data-{build}-jsonl.zip}
+      ANOIK_STATIC_URL: ${ANOIK_STATIC_URL:-https://anoik.is/static/static.json}
     depends_on:
       foundation:
         condition: service_completed_successfully

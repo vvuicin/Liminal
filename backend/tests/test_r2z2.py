@@ -65,6 +65,21 @@ def test_r2z2_contract_unwraps_to_shared_normalizer_payload() -> None:
     assert event.killmail_hash == "contract-hash"
 
 
+def test_r2z2_preserves_public_kill_value_for_live_feed() -> None:
+    payload = unwrap_event({
+        "hash": "contract-hash",
+        "zkb": {"totalValue": 240_680_000},
+        "esi": {
+            "killmail_id": 1,
+            "killmail_time": "2026-11-13T01:12:55Z",
+            "solar_system_id": 1,
+            "victim": {"ship_type_id": 33468},
+            "attackers": [],
+        },
+    })
+    assert normalize(payload, {1}).raw_json["zkb"]["totalValue"] == 240_680_000
+
+
 def test_r2z2_sequence_and_daily_archive_urls_are_stable() -> None:
     assert fetch_sequence(lambda url: {"sequence": 42} if url == f"{R2Z2_BASE_URL}/sequence.json" else {}) == 42
     assert archive_url(date(2026, 11, 10)).endswith("/2026/killmails-2026-11-10.tar.bz2")

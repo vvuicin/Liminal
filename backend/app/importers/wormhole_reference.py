@@ -266,9 +266,23 @@ def import_complete_reference(
     anoik_provenance: SourceProvenance,
     require_complete_universe: bool = True,
 ) -> ReferenceImportResult:
-    """Validate both snapshots first, then replace reference rows in one transaction."""
+    """Install a complete operator-provided foundation before history begins."""
+    from app.importers.sde_types import (
+        iter_type_classifications,
+        upsert_type_classifications,
+    )
+    from app.reference_data.importer import import_anoik_catalog
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT EXISTS(SELECT 1 FROM historical_residency_runs)
+               OR EXISTS(SELECT 1 FROM killmails)"""
+        )
+        if cursor.fetchone()[0]:
+            raise RuntimeError("Manual full reference replacement requires an empty history; use the background refresh")
     systems = list(iter_wormhole_systems(sde_path))
     celestials = load_wormhole_celestials(sde_path)
+    classifications = list(iter_type_classifications(sde_path))
     anoik = load_anoik_payload(anoik_path)
     if str(anoik["version"]) != anoik_provenance.source_version:
         raise ValueError("Anoik payload version does not match declared provenance")
@@ -278,6 +292,8 @@ def import_complete_reference(
         anoik,
         require_complete_universe=require_complete_universe,
     )
+    if require_complete_universe and len(classifications) < 50_000:
+        raise ValueError("CCP type classification catalog is incomplete")
 
     try:
         with connection.cursor() as cursor:
@@ -285,15 +301,6 @@ def import_complete_reference(
                 cursor,
                 sde_provenance,
                 {"systems": len(systems), "celestials": len(celestials)},
-            )
-            anoik_import_id = _record_import(
-                cursor,
-                anoik_provenance,
-                {
-                    "systems": len(anoik["systems"]),
-                    "wormhole_types": len(anoik["wormholes"]),
-                    "effects": len(anoik["effects"]),
-                },
             )
         upsert_wormhole_systems(
             connection,
@@ -305,9 +312,11 @@ def import_complete_reference(
         )
         with connection.cursor() as cursor:
             _import_celestials(cursor, celestials, ccp_import_id)
-            wormhole_type_count, static_count, effect_count = _import_anoik(
-                cursor, anoik, anoik_import_id
-            )
+        upsert_type_classifications(
+            connection, iter(classifications), source_version=sde_provenance.source_version,
+            commit=False,
+        )
+        import_anoik_catalog(connection, anoik, anoik_provenance, commit=False)
         connection.commit()
     except Exception:
         connection.rollback()
@@ -316,9 +325,9 @@ def import_complete_reference(
     return ReferenceImportResult(
         systems=len(systems),
         celestials=len(celestials),
-        wormhole_types=wormhole_type_count,
-        static_assignments=static_count,
-        effects=effect_count,
+        wormhole_types=len(anoik["wormholes"]),
+        static_assignments=sum(len(item["statics"]) for item in anoik["systems"].values()),
+        effects=len(anoik["effects"]),
     )
 
 
@@ -326,6 +335,8 @@ def import_ccp_reference(
     connection: Connection,
     sde_path: Path,
     provenance: SourceProvenance,
+    *,
+    commit: bool = True,
 ) -> tuple[int, int]:
     """Atomically replace the official CCP reference foundation only."""
     systems = list(iter_wormhole_systems(sde_path))
@@ -334,13 +345,18 @@ def import_ccp_reference(
     # definitions are intentionally not required during first-run bootstrap.
     if len(systems) != EXPECTED_SYSTEM_COUNT:
         raise ValueError(f"Expected {EXPECTED_SYSTEM_COUNT} J-space systems, got {len(systems)}")
+    if (len(celestials) < 100_000 or
+            sum(item.kind == "star" for item in celestials) != EXPECTED_SYSTEM_COUNT or
+            len({item.solar_system_id for item in celestials}) != EXPECTED_SYSTEM_COUNT):
+        raise ValueError("CCP celestial layout is incomplete")
     try:
         with connection.cursor() as cursor:
             reference_id = _record_import(cursor, provenance, {"systems": len(systems), "celestials": len(celestials)})
         upsert_wormhole_systems(connection, iter(systems), provenance.source_version, provenance.source_url, reference_import_id=reference_id, commit=False)
         with connection.cursor() as cursor:
             _import_celestials(cursor, celestials, reference_id)
-        connection.commit()
+        if commit:
+            connection.commit()
     except Exception:
         connection.rollback()
         raise
@@ -352,27 +368,15 @@ def import_anoik_enrichment(
     anoik_path: Path,
     provenance: SourceProvenance,
 ) -> tuple[int, int, int]:
-    """Atomically add optional static definitions to an existing CCP foundation."""
+    """Atomically replace the complete Anoik catalog on an existing foundation."""
+    from app.reference_data.importer import import_anoik_catalog
+
     anoik = load_anoik_payload(anoik_path)
     if str(anoik["version"]) != provenance.source_version:
         raise ValueError("Anoik payload version does not match declared provenance")
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute("""SELECT solar_system_id,j_name,region_id,wormhole_class,effect,
-                                     is_shattered,can_anchor_structures,has_npc_stations,
-                                     residency_inference_allowed,constellation_id,star_id,
-                                     position_x,position_y,position_z,radius,security_status,
-                                     effect_type_id
-                              FROM wormhole_systems""")
-            systems = [WormholeSystem(*row) for row in cursor.fetchall()]
-            cursor.execute("SELECT celestial_id,solar_system_id,kind,type_id,type_name,orbit_id,celestial_index,orbit_index,position_x,position_y,position_z,radius,attributes,statistics FROM wormhole_celestials")
-            celestials = [WormholeCelestial(*row) for row in cursor.fetchall()]
-        validate_reference_payload(systems, celestials, anoik)
-        with connection.cursor() as cursor:
-            reference_id = _record_import(cursor, provenance, {"systems": len(anoik["systems"]), "wormhole_types": len(anoik["wormholes"]), "effects": len(anoik["effects"])})
-            counts = _import_anoik(cursor, anoik, reference_id)
-        connection.commit()
-        return counts
-    except Exception:
-        connection.rollback()
-        raise
+    import_anoik_catalog(connection, anoik, provenance)
+    return (
+        len(anoik["wormholes"]),
+        sum(len(item["statics"]) for item in anoik["systems"].values()),
+        len(anoik["effects"]),
+    )

@@ -20,8 +20,8 @@ from urllib.request import Request, urlopen
 
 from psycopg2.extensions import connection as Connection
 
-from app.importers.everef import ingest, normalize
 from app.history.source_revisions import record_source_change
+from app.importers.everef import ingest, normalize
 from app.observability.metrics import record_ingestion_result
 
 R2Z2_BASE_URL = "https://r2z2.zkillboard.com/ephemeral"
@@ -138,6 +138,9 @@ def unwrap_event(envelope: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise TypeError("R2Z2 event did not contain an esi killmail payload")
     result = dict(payload)
+    zkb = envelope.get("zkb")
+    if isinstance(zkb, dict) and isinstance(zkb.get("totalValue"), (int, float)):
+        result["zkb"] = {"totalValue": zkb["totalValue"]}
     # R2Z2 calls this field `hash`, whereas EVE Ref supplies `killmail_hash`.
     result["killmail_hash"] = str(result.get("killmail_hash") or envelope.get("hash") or "")
     if not result["killmail_hash"]:

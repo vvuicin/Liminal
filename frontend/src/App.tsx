@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, Fragment, useEffect, useState } from "react";
 
 type SetupStatus = {
   phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
@@ -46,7 +46,7 @@ function App() {
   const detail = setup?.message ?? "Starting database and reference data. This page will update automatically.";
 
   return <main className="app-shell setup-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><span className="brand-mark" aria-hidden="true">◫</span>LIMINAL</a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />BUILDING DATABASE</div></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />BUILDING DATABASE</div></header>
     <section className="setup-panel" aria-live="polite">
       <p className="eyebrow">FIRST RUN · DATABASE FOUNDATION</p>
       <h1>{heading}</h1>
@@ -104,8 +104,37 @@ type KillmailPreview = {
   total_value: number | null;
 };
 
+type CelestialBody = {
+  celestial_id: number;
+  kind: "star" | "planet" | "moon";
+  type_name: string | null;
+  orbit_id: number | null;
+  celestial_index: number | null;
+  orbit_index: number | null;
+  position_x: number;
+  position_y: number;
+  position_z: number;
+};
+
+type ProjectedCelestial = {
+  body: CelestialBody;
+  xAu: number;
+  yAu: number;
+  distanceAu: number;
+  withinDscan: boolean;
+};
+
+type ProjectedCelestialLayout = {
+  points: ProjectedCelestial[];
+  extentAu: number;
+  dscanRangeAu: number;
+  coveredPlanets: number;
+  totalPlanets: number;
+};
+
 type SystemReport = {
-  system: { solar_system_id: number; j_name: string; wormhole_class: number | null; effect: string | null; statics: { wormhole_code: string; destination_class: string }[]; is_shattered: boolean; can_anchor_structures: boolean; has_npc_stations: boolean; residency_inference_allowed: boolean };
+  system: { solar_system_id: number; j_name: string; wormhole_class: number | null; effect: string | null; statics: { wormhole_code: string; destination_class: string }[]; is_shattered: boolean; can_anchor_structures: boolean; has_npc_stations: boolean; residency_inference_allowed: boolean; celestial_layout: CelestialBody[] };
+  reference: SystemReference | null;
   current_likely_residents: Candidate[];
   potential_residents: Candidate[];
   recent_interactions: RecentInteraction[];
@@ -119,6 +148,20 @@ type SystemReport = {
   score_version: string;
   empty_state_message: string | null;
   limitations: string[];
+};
+
+type ConnectionType = { code: string; destination_class: string; source_classes: string[]; lifetime_hours: number | null; max_jump_mass_kg: number | null; total_mass_kg: number | null; mass_regeneration_kg: number | null };
+type SystemReference = {
+  system_name: string; region_name: string; constellation_name: string;
+  class_code: string; class_title: string; effect_name: string | null;
+  effect_modifiers: Record<string, string>; statics: ConnectionType[];
+  possible_wanderers: ConnectionType[]; wanderer_basis: string;
+  star: { type_id: number; type_name: string | null } | null;
+  planets: { orbit: number; type_id: number; type_name: string; moon_count: number }[];
+  planet_count: number; moon_count: number; map_precision: "schematic";
+  exact_celestials: { celestial_id: number; kind: string; type_name: string | null; orbit_id: number | null; celestial_index: number | null; orbit_index: number | null; position: { x: number | null; y: number | null; z: number | null } }[];
+  refresh_status?: { source_name: string; status: string; last_attempt_at: string | null; last_success_at: string | null; last_error: string | null }[];
+  source: { name: string; version: string; url: string; retrieved_at: string; imported_at: string };
 };
 
 type StructureLoss = {
@@ -150,6 +193,171 @@ const EXAMPLES = ["J231710", "Thera"];
 const RESIDENT_LIMIT = 12;
 const VISITOR_LIMIT = 12;
 const LIVE_FEED_LIMIT = 24;
+const AU_METERS = 149_597_870_700;
+
+type Vector3 = [number, number, number];
+
+function vectorLength(vector: Vector3) {
+  return Math.hypot(vector[0], vector[1], vector[2]);
+}
+
+function dot(left: Vector3, right: Vector3) {
+  return left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+}
+
+function normalize(vector: Vector3): Vector3 {
+  const length = vectorLength(vector);
+  return length > 0
+    ? [vector[0] / length, vector[1] / length, vector[2] / length]
+    : [1, 0, 0];
+}
+
+function perpendicularBasis(primary: Vector3, vectors: Vector3[]): Vector3 {
+  let best: Vector3 | null = null;
+  let bestLength = 0;
+  for (const vector of vectors) {
+    const projection = dot(vector, primary);
+    const residual: Vector3 = [
+      vector[0] - projection * primary[0],
+      vector[1] - projection * primary[1],
+      vector[2] - projection * primary[2],
+    ];
+    const length = vectorLength(residual);
+    if (length > bestLength) {
+      best = residual;
+      bestLength = length;
+    }
+  }
+  if (best && bestLength > 1e-9) return normalize(best);
+  const fallback = ([1, 0, 0] as Vector3);
+  const alternate = Math.abs(dot(primary, fallback)) < .9
+    ? fallback
+    : ([0, 1, 0] as Vector3);
+  const projection = dot(alternate, primary);
+  return normalize([
+    alternate[0] - projection * primary[0],
+    alternate[1] - projection * primary[1],
+    alternate[2] - projection * primary[2],
+  ]);
+}
+
+function projectCelestialLayout(
+  bodies: CelestialBody[], dscanRangeAu = 14.3,
+): ProjectedCelestialLayout | null {
+  const usable = bodies.filter((body) =>
+    [body.position_x, body.position_y, body.position_z].every(Number.isFinite)
+  );
+  const star = usable.find((body) => body.kind === "star");
+  if (!star || usable.length < 2) return null;
+  const origin: Vector3 = [star.position_x, star.position_y, star.position_z];
+  const vectors = usable.map((body): Vector3 => [
+    (body.position_x - origin[0]) / AU_METERS,
+    (body.position_y - origin[1]) / AU_METERS,
+    (body.position_z - origin[2]) / AU_METERS,
+  ]);
+  const furthest = vectors.reduce((current, vector) =>
+    vectorLength(vector) > vectorLength(current) ? vector : current,
+    ([0, 0, 0] as Vector3),
+  );
+  const primary = normalize(furthest);
+  const secondary = perpendicularBasis(primary, vectors);
+  const points = usable.map((body, index): ProjectedCelestial => {
+    const vector = vectors[index];
+    const distanceAu = vectorLength(vector);
+    return {
+      body,
+      xAu: dot(vector, primary),
+      yAu: dot(vector, secondary),
+      distanceAu,
+      withinDscan: distanceAu <= dscanRangeAu,
+    };
+  });
+  const planets = points.filter((point) => point.body.kind === "planet");
+  const maxDistance = points.reduce((maximum, point) => Math.max(maximum, point.distanceAu), 0);
+  return {
+    points,
+    extentAu: Math.max(dscanRangeAu, maxDistance) * 1.08,
+    dscanRangeAu,
+    coveredPlanets: planets.filter((point) => point.withinDscan).length,
+    totalPlanets: planets.length,
+  };
+}
+
+function celestialIdentity(body: CelestialBody) {
+  const type = body.type_name ?? body.kind;
+  if (body.kind === "star") return `STAR · ${type}`;
+  if (body.kind === "moon") return `PLANET ${body.celestial_index ?? "?"} · MOON ${body.orbit_index ?? "?"} · ${type}`;
+  return `PLANET ${body.celestial_index ?? "?"} · ${type}`;
+}
+
+function celestialLabel(point: ProjectedCelestial) {
+  const coverage = point.withinDscan ? "inside D-scan" : "outside D-scan";
+  return `${celestialIdentity(point.body)} · ${point.distanceAu.toFixed(1)} AU · ${coverage}`;
+}
+
+function SolarSystemMap({ bodies }: { bodies: CelestialBody[] }) {
+  const layout = projectCelestialLayout(bodies);
+  if (!layout) return null;
+  const glyphScale = layout.extentAu;
+  const tooltipWidth = layout.extentAu * 3.2;
+  const tooltipHeight = layout.extentAu * .5;
+  const tooltipPadding = layout.extentAu * .12;
+  const tooltipFontSize = layout.extentAu * .16;
+  const clamp = (value: number, minimum: number, maximum: number) => Math.min(maximum, Math.max(minimum, value));
+  return <figure className="solar-system-map" aria-label="Solar system layout">
+    <figcaption><span>D-SCAN · {layout.dscanRangeAu.toFixed(1)} AU</span><strong>{layout.coveredPlanets}/{layout.totalPlanets} PLANETS</strong></figcaption>
+    <svg
+      viewBox={`${-layout.extentAu * 2} ${-layout.extentAu} ${layout.extentAu * 4} ${layout.extentAu * 2}`}
+      role="group"
+      aria-label={`Sun-centered system layout. ${layout.coveredPlanets} of ${layout.totalPlanets} planets are within ${layout.dscanRangeAu.toFixed(1)} AU.`}
+    >
+      <circle className="dscan-range" cx="0" cy="0" r={layout.dscanRangeAu} />
+      <line className="system-axis" x1={-layout.extentAu * 2} x2={layout.extentAu * 2} y1="0" y2="0" />
+      <line className="system-axis" x1="0" x2="0" y1={-layout.extentAu} y2={layout.extentAu} />
+      {layout.points.map((point) => {
+        const pointY = -point.yAu;
+        const preferredY = pointY - tooltipHeight - tooltipPadding;
+        const tooltipY = clamp(
+          preferredY < -layout.extentAu + tooltipPadding ? pointY + tooltipPadding : preferredY,
+          -layout.extentAu + tooltipPadding,
+          layout.extentAu - tooltipHeight - tooltipPadding,
+        );
+        const tooltipX = clamp(
+          point.xAu - tooltipWidth / 2,
+          -layout.extentAu * 2 + tooltipPadding,
+          layout.extentAu * 2 - tooltipWidth - tooltipPadding,
+        );
+        const label = celestialLabel(point);
+        const coverage = `${point.distanceAu.toFixed(1)} AU · ${point.withinDscan ? "INSIDE D-SCAN" : "OUTSIDE D-SCAN"}`;
+        return <Fragment key={point.body.celestial_id}>
+          <g
+            className={`celestial-point ${point.body.kind} ${point.withinDscan ? "inside" : "outside"}`}
+            transform={`translate(${point.xAu} ${pointY})`}
+            tabIndex={0}
+            role="img"
+            aria-label={label}
+          >
+            <title>{label}</title>
+            {point.body.kind === "star"
+              ? <rect x={-glyphScale * .024} y={-glyphScale * .024} width={glyphScale * .048} height={glyphScale * .048} />
+              : <circle r={glyphScale * (point.body.kind === "planet" ? .016 : .009)} />}
+          </g>
+          <g className="celestial-tooltip" aria-hidden="true" transform={`translate(${tooltipX} ${tooltipY})`}>
+            <rect width={tooltipWidth} height={tooltipHeight} />
+            <text x={tooltipPadding} y={tooltipFontSize} fontSize={tooltipFontSize}>
+              <tspan x={tooltipPadding}>{celestialIdentity(point.body)}</tspan>
+              <tspan x={tooltipPadding} dy={tooltipFontSize * 1.35}>{coverage}</tspan>
+            </text>
+          </g>
+        </Fragment>;
+      })}
+      <g className="system-scale" aria-label="5 AU scale">
+        <line x1={-layout.extentAu + 1} x2={-layout.extentAu + 6} y1={layout.extentAu - 1.25} y2={layout.extentAu - 1.25} />
+        <text x={-layout.extentAu + 3.5} y={layout.extentAu - 1.8} textAnchor="middle" fontSize={layout.extentAu * .16}>5 AU</text>
+      </g>
+    </svg>
+  </figure>;
+}
 
 function normalizeSystem(value: string) {
   const trimmed = value.trim();
@@ -167,14 +375,26 @@ function staticLabel(destinationClass: string) {
   return wormholeClass ? `C${wormholeClass}` : destinationClass.toUpperCase();
 }
 
+function SystemIdentity({ system }: { system: SystemReport["system"] }) {
+  const hasMap = projectCelestialLayout(system.celestial_layout) !== null;
+  return <div className={`system-inline${hasMap ? " has-map" : ""}`}>
+    <div className="system-inline-copy">
+      <span>SYSTEM·LOCK</span>
+      <h1>{system.j_name}</h1>
+      <p>{system.effect ? `${system.effect} · ` : ""}{system.statics.length ? `STATICS ${system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")}` : "NO STATIC DATA"}</p>
+    </div>
+    {hasMap && <SolarSystemMap bodies={system.celestial_layout} />}
+  </div>;
+}
+
 function percent(value: number) { return `${Math.round(value * 100)}%`; }
 
-function relativeTime(value: string) {
-  const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
+function relativeTime(value: string, now = Date.now()) {
+  const seconds = Math.max(0, Math.floor((now - new Date(value).getTime()) / 1000));
   if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
-  return `${Math.floor(seconds / 86400)}d ago`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} minute${Math.floor(seconds / 60) === 1 ? "" : "s"} ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m ago`;
+  return `${Math.floor(seconds / 86400)}d ${Math.floor(seconds % 86400 / 3600)}h ago`;
 }
 
 function eveTime(hour: number) { return `${String(hour).padStart(2, "0")}:00`; }
@@ -220,12 +440,12 @@ function PossiblePastResidentCard({ resident }: { resident: SystemReport["possib
 
 function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
   const groupName = interaction.corporation_name ?? "Corporation name pending";
-  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · opposing killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} involving a likely resident in this system.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? "Unknown pilot"} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
+  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · public killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} in this system during the last 24 hours.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? "Unknown pilot"} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
 }
 
 function RecentInteractionCard({ interaction }: { interaction: RecentInteraction }) {
   const [showKillmails, setShowKillmails] = useState(false);
-  return <><article className="candidate-card visitor"><div className="candidate-heading"><div><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /></div></div><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Opposing killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
+  return <><article className="candidate-card visitor"><div className="candidate-heading"><div><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /></div></div><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Public killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
 }
 
 function evictionLabel(status: EvictionEvent["status"]) {
@@ -240,7 +460,12 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
   return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>{losses.length > 0 && <div className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss" key={loss.killmail_id}><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier === "high_residency" ? "UPWELL" : "POS CONTROL TOWER"}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? "Corporation name pending" : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? "Corporation name pending"}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</article>)}</div>}{events.length > 0 && <div className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status}`} key={event.event_id}><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? "Corporation name pending" : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></article>)}</div>}{losses.length === 0 && <p className="section-empty">No public Upwell or POS Control Tower losses are recorded for this system.</p>}</section>;
 }
 
-function RecentInteractionsSection({ interactions, asOf }: { interactions: RecentInteraction[]; asOf: string }) {
+function RecentInteractionsSection({ interactions, asOf, systemName, regionName }: { interactions: RecentInteraction[]; asOf: string; systemName?: string; regionName?: string | null }) {
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const uniqueKills = new Map<number, { killmail: KillmailPreview; opponentName: string }>();
   for (const interaction of interactions) {
     for (const killmail of interaction.killmails) {
@@ -258,13 +483,36 @@ function RecentInteractionsSection({ interactions, asOf }: { interactions: Recen
   return <section className="section-block visitors">
     <div className="section-heading"><div><p className="eyebrow">03 · LIVE KILL FEED</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
     <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
-    {kills.length ? <div className="killmail-preview-list live-feed-list">{kills.slice(0, LIVE_FEED_LIMIT).map(({ killmail, opponentName }) =>
+    {kills.length ? <div className="killmail-preview-list live-feed-list">{kills.slice(0, LIVE_FEED_LIMIT).map(({ killmail }) =>
       <a className="killmail-preview live-kill" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}>
-        <div className="killmail-preview-copy"><p className="eyebrow">OPPOSING GROUP · {opponentName}</p><h3>{killmail.victim_name ?? "Unknown pilot"} · {killmail.ship_name ?? "Killmail"}</h3><p>{killmail.victim_corporation_name ?? "Unknown corporation"} lost a ship in this system{killmail.final_blow_name ? `; final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}` : ""}. {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} UTC · Killmail {killmail.killmail_id} ↗</span></div>
-        {killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}
+        {killmail.ship_type_id ? <img className="live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} /> : <div className="live-kill-image-placeholder" aria-hidden="true">◇</div>}
+        <div className="killmail-preview-copy">
+          <h3>{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
+          <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
+          <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
+        </div>
       </a>
-    )}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in the last 24 hours.</p>}
+    )}</div> : <p className="section-empty">No public kills were observed in this system in the last 24 hours.</p>}
     {interactions.length > 0 && <details className="interaction-groups"><summary>View by corporation</summary><div className="candidate-list compact">{interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div></details>}
+  </section>;
+}
+
+function massLabel(value: number | null) {
+  return value === null ? "Unknown" : `${(value / 1_000_000).toLocaleString()} million kg`;
+}
+
+function ReferenceSection({ reference }: { reference: SystemReference | null }) {
+  if (!reference) return <section className="section-block system-reference"><div className="section-heading"><div><p className="eyebrow">SYSTEM · REFERENCE</p><h2>Wormhole details</h2></div></div><p className="section-empty">Local system details are being prepared.</p></section>;
+  return <section className="section-block system-reference" aria-label="Wormhole system reference">
+    <div className="section-heading"><div><p className="eyebrow">SYSTEM · REFERENCE</p><h2>Wormhole details</h2></div><span>ANOIK STATIC DATA · V{reference.source.version}</span></div>
+    {reference.refresh_status?.some((item) => item.status === "failed") && <p className="reference-warning" role="status">A reference update is unavailable. These details use the last verified local copy.</p>}
+    <div className="reference-location"><span>{reference.class_title}</span><span>Region {reference.region_name}</span><span>Constellation {reference.constellation_name}</span></div>
+    {reference.effect_name && <div className="reference-panel"><h3>{reference.effect_name} effect</h3><dl className="reference-modifiers">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></div>}
+    <div className="reference-grid"><div className="reference-panel"><h3>Permanent statics</h3><div className="reference-connections">{reference.statics.map((type) => <article key={type.code}><strong>{type.code} · {staticLabel(type.destination_class)}</strong><span>{type.lifetime_hours ?? "?"}h lifetime · {massLabel(type.max_jump_mass_kg)} per jump · {massLabel(type.total_mass_kg)} total</span></article>)}</div></div>
+      <div className="reference-panel"><h3>Possible wandering types</h3><p className="reference-note">{reference.wanderer_basis}</p><div className="reference-connections">{reference.possible_wanderers.length ? reference.possible_wanderers.map((type) => <article key={type.code}><strong>{type.code} · {staticLabel(type.destination_class)}</strong><span>{type.lifetime_hours ?? "?"}h lifetime · {massLabel(type.max_jump_mass_kg)} per jump</span></article>) : <p>No class-specific wandering types listed.</p>}</div></div></div>
+    <div className="reference-panel"><div className="reference-map-heading"><h3>Star and planets</h3><span>{reference.planet_count} planets · {reference.moon_count} moons</span></div><p className="reference-note">Schematic by orbit. Planet positions and distances are not shown to scale.</p><div className="reference-orbits"><div className="reference-star"><span aria-hidden="true">✦</span><strong>{reference.star?.type_name ?? "Star type unavailable"}</strong></div>{reference.planets.map((planet) => <div className="reference-planet" key={planet.orbit}><span>PLANET {planet.orbit}</span><strong>{planet.type_name}</strong><small>{planet.moon_count} {planet.moon_count === 1 ? "moon" : "moons"}</small></div>)}</div></div>
+    {reference.exact_celestials.length > 0 && <details className="reference-exact"><summary>CCP celestial records ({reference.exact_celestials.length})</summary><div>{reference.exact_celestials.map((celestial) => <p key={celestial.celestial_id}>{celestial.kind} {celestial.celestial_index ?? ""}{celestial.orbit_index ? `-${celestial.orbit_index}` : ""} · {celestial.type_name ?? "Unknown type"} · ID {celestial.celestial_id}</p>)}</div></details>}
+    <p className="reference-provenance">Static reference from Anoik v{reference.source.version}. Connection types describe possibilities, not live exits. CCP celestial records appear when available.</p>
   </section>;
 }
 
@@ -342,7 +590,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
   async function search(value: string) {
     const system = normalizeSystem(value);
-    if (!/^(J\d{6}|Thera)$/.test(system)) { setReport(null); setError("Enter a six-digit system number, such as 231710, or Thera."); return; }
+    if (!/^(J\d{6}|J1226-0|Thera|[A-Z]+ [A-Z]+)$/.test(system)) { setReport(null); setError("Enter a J-code, Thera, or a named wormhole system."); return; }
     setQuery(system); setError(null); setIsLoading(true);
     try {
       const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`, { cache: "no-store" });
@@ -357,7 +605,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const coverageNotice = report && report.coverage.covered_system_days < 30;
 
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><span className="brand-mark" aria-hidden="true">◫</span>LIMINAL</a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />LIVE · OBSERVATION</div></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />LIVE · OBSERVATION</div></header>
     {setup.candidate_ruleset && <section className={`history-update ${setup.history_phase === "failed" ? "history-update-error" : ""}`} role="status" aria-live="polite">
       <strong>{setup.history_phase === "failed" ? "History update needs attention" : "Updating history"}</strong>
       <span>{setup.history_phase === "failed"
@@ -368,23 +616,27 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     </section>}
     <section className="search-hero">
       <p className="eyebrow">SYSTEM · RESIDENCY SCAN</p>
-      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><label htmlFor="system-search">J-CODE / NAMED SYSTEM</label><div className="search-controls"><input id="system-search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <div className="system-inline"><span>SYSTEM·LOCK</span><h1>{report.system.j_name}</h1><p>{report.system.effect ? `${report.system.effect} · ` : ""}{report.system.statics.length ? `STATICS ${report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")}` : "NO STATIC DATA"}</p></div>}</div></form>
+      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><label htmlFor="system-search">J-CODE / NAMED SYSTEM</label><div className="search-controls"><input id="system-search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <SystemIdentity system={report.system} />}</div></form>
       <div className="examples"><span>QUICK·SCAN</span>{EXAMPLES.map((example) => <button type="button" key={example} onClick={() => void search(example)}>{example}</button>)}</div>
     </section>
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
-    {!report && !error && !isLoading && <section className="empty-state"><span className="reticle" aria-hidden="true">⌖</span><p className="eyebrow">AWAITING TARGET</p><h2>Enter a wormhole system</h2><p>Search a J-code or Thera to inspect public-combat residency candidates, interactions, coverage, and evidence limitations.</p></section>}
+    {!report && !error && !isLoading && <section className="empty-state"><span className="reticle" aria-hidden="true">⌖</span><p className="eyebrow">AWAITING TARGET</p><h2>Enter a wormhole system</h2><p>Search a J-code, Thera, or a named Drifter system to inspect public-combat residency candidates, interactions, coverage, and evidence limitations.</p></section>}
     {report && <div className="report" aria-live="polite">
       <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>
+      <ReferenceSection reference={report.reference} />
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
       <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <div className="candidate-list">{report.current_likely_residents.slice(0, RESIDENT_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</div> : <p className="section-empty">{report.historical_residents.length ? "No current resident meets the recent-activity threshold. Past residency appears below." : report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
       {report.historical_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">RESIDENCY TIMELINE</p><h2>Recorded residents</h2></div><span>{report.historical_residents.length} RECORDED</span></div><div className="candidate-list">{report.historical_residents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</div></section>}
       {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">STRUCTURE EVIDENCE</p><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><div className="candidate-list">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</div></section>}
       {report.potential_residents.length > 0 && <section className="section-block subdued"><div className="section-heading"><div><p className="eyebrow">02 · LOWER CONFIDENCE</p><h2>Potential residents</h2></div><span>{report.potential_residents.length} OBSERVED</span></div><div className="candidate-list">{report.potential_residents.slice(0, VISITOR_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="potential" />)}</div></section>}
-      <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} />
+      <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
       <EvictionIntelligence report={report} />
     </div>}
   </main>;
 }
 
-export { App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, startRecentFeedPolling };
+export {
+  App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
+  ReferenceSection, SolarSystemMap, SystemIdentity, projectCelestialLayout, startRecentFeedPolling, relativeTime,
+};

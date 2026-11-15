@@ -3,8 +3,27 @@ import os
 import psycopg2
 import pytest
 
-from app.setup.status import load_setup_status
 from app.history.ruleset import current_ruleset_id
+from app.setup.status import load_setup_status
+
+
+@pytest.mark.integration
+def test_setup_status_reports_bundled_reference_failure() -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO reference_refresh_state
+               (source_name,last_status,last_error)
+               VALUES ('bundled','failed','Bundled reference SHA-256 mismatch')"""
+        )
+        connection.commit()
+        status = load_setup_status(connection)
+        assert status.phase == "needs_attention"
+        assert "SHA-256 mismatch" in status.message
+        cursor.execute("DELETE FROM reference_refresh_state WHERE source_name='bundled'")
+        connection.commit()
 
 
 @pytest.mark.integration

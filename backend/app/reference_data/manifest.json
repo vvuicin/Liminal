@@ -1,0 +1,19 @@
+{
+  "anoik": {
+    "file": "anoik_static_v11.json",
+    "sha256": "3fd4f37d417d614cb6e878ed7ac703e6c1f31f45fe9a34d76811a60baf54697c",
+    "source_name": "anoik",
+    "source_version": "11",
+    "source_url": "https://anoik.is/static/static.json",
+    "retrieved_at": "2026-11-13T09:52:00Z"
+  },
+  "ccp": {
+    "file": "ccp_minimal_3693310.json.gz",
+    "sha256": "24062e49cc445cc69622f3b9ecb3976d9ba824bc3f747174009c80b20d10ac27",
+    "source_name": "ccp_sde",
+    "source_version": "3693310",
+    "source_url": "https://developers.eveonline.com/static-data/tranquility/eve-online-static-data-3693310-jsonl.zip",
+    "source_archive_sha256": "bed2099bc845ab9393a1ed58df6044c874c049ad667e59ad34796b5e72c4eb80",
+    "retrieved_at": "2026-11-13T09:52:00Z"
+  }
+}

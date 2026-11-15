@@ -118,6 +118,7 @@ def upsert_type_classifications(
     classifications: Iterator[TypeClassification],
     *,
     source_version: str,
+    commit: bool = True,
 ) -> int:
     rows = [
         (
@@ -194,5 +195,6 @@ def upsert_type_classifications(
             )
             for (day,) in cursor.fetchall():
                 record_source_change(connection, day, "classification")
-    connection.commit()
+    if commit:
+        connection.commit()
     return len(rows)

@@ -11,6 +11,98 @@ from app.residency.materialize import refresh_corporation_residency_scores
 
 
 @pytest.mark.integration
+def test_recent_feed_includes_structure_kill_without_scored_resident_corporation() -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    system_id = 31009993
+    killmail_id = 88009980
+    occurred_at = datetime(2026, 11, 15, 9, 34, tzinfo=UTC)
+    observed_at = occurred_at + timedelta(hours=2)
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (occurred_at.date(),))
+        cursor.execute(
+            """INSERT INTO wormhole_systems
+               (solar_system_id,j_name,region_id,can_anchor_structures,has_npc_stations,
+                residency_inference_allowed,source_name,source_version,source_url)
+               VALUES (%s,'J135703',11000001,true,false,true,'test','test','test')""",
+            (system_id,),
+        )
+        cursor.execute(
+            """INSERT INTO killmails
+               (killmail_id,occurred_at,solar_system_id,killmail_hash,source_name,payload_hash,normalized_version)
+               VALUES (%s,%s,%s,'test','r2z2','test','test')""",
+            (killmail_id, occurred_at, system_id),
+        )
+        cursor.execute(
+            """INSERT INTO killmail_participants
+               (killmail_id,occurred_at,participant_index,role,corporation_id,ship_type_id)
+               VALUES (%s,%s,0,'victim',98413921,33468),
+                      (%s,%s,1,'final_blow',98804568,35833)""",
+            (killmail_id, occurred_at, killmail_id, occurred_at),
+        )
+        connection.commit()
+        try:
+            interactions = systems_routes._load_recent_interactions(
+                cursor, system_id=system_id, observed_at=observed_at,
+            )
+            assert [preview["killmail_id"] for group in interactions
+                    for preview in group["killmails"]] == [killmail_id]
+            assert interactions[0]["corporation_id"] == 98804568
+            assert interactions[0]["killmails"][0]["ship_type_id"] == 33468
+        finally:
+            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id=%s", (killmail_id,))
+            cursor.execute("DELETE FROM killmails WHERE killmail_id=%s", (killmail_id,))
+            cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id=%s", (system_id,))
+            connection.commit()
+
+
+@pytest.mark.integration
+def test_recent_feed_does_not_drop_a_twenty_fifth_corporation() -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    system_id = 31009992
+    occurred_at = datetime(2026, 11, 15, 9, 34, tzinfo=UTC)
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (occurred_at.date(),))
+        cursor.execute(
+            """INSERT INTO wormhole_systems
+               (solar_system_id,j_name,region_id,can_anchor_structures,has_npc_stations,
+                residency_inference_allowed,source_name,source_version,source_url)
+               VALUES (%s,'J135704',11000001,true,false,true,'test','test','test')""",
+            (system_id,),
+        )
+        cursor.execute(
+            """INSERT INTO killmails
+               (killmail_id,occurred_at,solar_system_id,killmail_hash,source_name,
+                payload_hash,normalized_version)
+               SELECT 88010000+g,%s,%s,'test','r2z2','test','test'
+               FROM generate_series(1,25) AS g""",
+            (occurred_at, system_id),
+        )
+        cursor.execute(
+            """INSERT INTO killmail_participants
+               (killmail_id,occurred_at,participant_index,role,corporation_id)
+               SELECT 88010000+g,%s,0,'final_blow',21010000+g
+               FROM generate_series(1,25) AS g""",
+            (occurred_at,),
+        )
+        connection.commit()
+        try:
+            interactions = systems_routes._load_recent_interactions(
+                cursor, system_id=system_id, observed_at=occurred_at + timedelta(hours=2),
+            )
+            assert len(interactions) == 25
+            assert sum(item["opposing_killmails"] for item in interactions) == 25
+        finally:
+            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id BETWEEN 88010001 AND 88010025")
+            cursor.execute("DELETE FROM killmails WHERE killmail_id BETWEEN 88010001 AND 88010025")
+            cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id=%s", (system_id,))
+            connection.commit()
+
+
+@pytest.mark.integration
 def test_system_api_uses_materialized_scores_and_honors_eligibility(
     monkeypatch,
 ) -> None:
@@ -55,6 +147,35 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
                  has_npc_stations=EXCLUDED.has_npc_stations,
                  residency_inference_allowed=EXCLUDED.residency_inference_allowed""",
             (thera_system_id,),
+        )
+        cursor.execute(
+            """INSERT INTO reference_imports
+               (source_name,source_version,source_url,payload_sha256,retrieved_at)
+               VALUES ('test-map','test','test','test-map',%s)
+               RETURNING reference_import_id""",
+            (report_time,),
+        )
+        map_reference_id = cursor.fetchone()[0]
+        cursor.execute(
+            """INSERT INTO wormhole_celestials
+               (celestial_id,solar_system_id,kind,type_id,type_name,orbit_id,
+                celestial_index,orbit_index,position_x,position_y,position_z,
+                reference_import_id)
+               VALUES
+                 (40009991,%s,'star',45041,'Sun A0 (Blue Small)',NULL,NULL,NULL,
+                  10,20,30,%s),
+                 (40009992,%s,'planet',2016,'Planet (Barren)',40009991,1,NULL,
+                  149597870710,20,30,%s),
+                 (40009993,%s,'moon',14,'Moon',40009992,1,1,
+                  149697870710,20,30,%s),
+                 (40009994,%s,'planet',2016,'Planet without a position',40009991,2,NULL,
+                  NULL,20,30,%s)""",
+            (
+                resident_system_id, map_reference_id,
+                resident_system_id, map_reference_id,
+                resident_system_id, map_reference_id,
+                resident_system_id, map_reference_id,
+            ),
         )
         for month in (date(2026, 8, 1), date(2026, 9, 1), date(2026, 10, 1)):
             cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (month,))
@@ -126,6 +247,41 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     payload = response.json()
     assert payload["recent_interactions_as_of"] == "2026-10-30T18:00:00Z"
     assert payload["system"]["j_name"] == "J123456"
+    assert payload["system"]["celestial_layout"] == [
+        {
+            "celestial_id": 40009991,
+            "kind": "star",
+            "type_name": "Sun A0 (Blue Small)",
+            "orbit_id": None,
+            "celestial_index": None,
+            "orbit_index": None,
+            "position_x": 10.0,
+            "position_y": 20.0,
+            "position_z": 30.0,
+        },
+        {
+            "celestial_id": 40009992,
+            "kind": "planet",
+            "type_name": "Planet (Barren)",
+            "orbit_id": 40009991,
+            "celestial_index": 1,
+            "orbit_index": None,
+            "position_x": 149597870710.0,
+            "position_y": 20.0,
+            "position_z": 30.0,
+        },
+        {
+            "celestial_id": 40009993,
+            "kind": "moon",
+            "type_name": "Moon",
+            "orbit_id": 40009992,
+            "celestial_index": 1,
+            "orbit_index": 1,
+            "position_x": 149697870710.0,
+            "position_y": 20.0,
+            "position_z": 30.0,
+        },
+    ]
     assert (
         payload["current_likely_residents"][0]["corporation_id"]
         == resident_corporation_id
@@ -173,6 +329,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     empty_payload = empty_response.json()
     assert empty_payload["current_likely_residents"] == []
     assert empty_payload["recent_interactions"] == []
+    assert empty_payload["system"]["celestial_layout"] == []
     assert empty_payload["empty_state_message"] == "No groups met the minimum three-day activity threshold."
 
     thera_response = client.get("/api/v1/systems/Thera")
@@ -217,4 +374,8 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
         cursor.execute(
             "DELETE FROM wormhole_systems WHERE solar_system_id IN (%s,%s,%s)",
             (resident_system_id, shattered_system_id, empty_system_id),
+        )
+        cursor.execute(
+            "DELETE FROM reference_imports WHERE reference_import_id=%s",
+            (map_reference_id,),
         )

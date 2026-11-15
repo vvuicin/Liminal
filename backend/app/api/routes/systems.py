@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from math import isfinite
 from typing import Annotated, Any
 
 import psycopg2
@@ -11,10 +12,11 @@ from fastapi import APIRouter, HTTPException, Path, Response
 from app.activity.time_windows import infer_activity_window
 from app.core.config import settings
 from app.history.window import public_history_cutoff
+from app.reference_data.report import load_system_reference, load_wormhole_type
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyDisposition
 
 router = APIRouter()
-J_SYSTEM_PATTERN = r"^(?:[Jj]\d{6}|[Tt]hera)$"
+J_SYSTEM_PATTERN = r"^(?:[Jj]\d{6}|[Jj]1226-0|[Tt]hera|[A-Za-z]+ [A-Za-z]+)$"
 MAX_CANDIDATES_PER_GROUP = 24
 
 
@@ -27,18 +29,51 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _serialize_celestial_layout(
+    rows: list[tuple[Any, ...]],
+) -> list[dict[str, Any]]:
+    """Return positioned permanent bodies suitable for the public system map."""
+    layout = []
+    for row in rows:
+        if row[1] not in {"star", "planet", "moon"}:
+            continue
+        coordinates = row[6:9]
+        if row[1] == "star" and all(value is None for value in coordinates):
+            coordinates = (0.0, 0.0, 0.0)
+        if any(value is None or not isfinite(float(value)) for value in coordinates):
+            continue
+        layout.append(
+            {
+                "celestial_id": row[0],
+                "kind": row[1],
+                "type_name": row[2],
+                "orbit_id": row[3],
+                "celestial_index": row[4],
+                "orbit_index": row[5],
+                "position_x": float(coordinates[0]),
+                "position_y": float(coordinates[1]),
+                "position_z": float(coordinates[2]),
+            }
+        )
+    return layout
+
+
 @router.get("/systems/{j_name}")
 def system_report(
     j_name: Annotated[str, Path(pattern=J_SYSTEM_PATTERN)],
 ) -> dict[str, Any]:
     """Return public, precomputed intelligence for one J-system or Thera."""
     with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         cursor.execute(
             """SELECT solar_system_id,j_name,region_id,wormhole_class,effect,statics,
                       is_shattered,can_anchor_structures,has_npc_stations,
                       residency_inference_allowed
-               FROM wormhole_systems WHERE lower(j_name)=lower(%s)""",
-            (j_name,),
+               FROM wormhole_systems AS system
+               LEFT JOIN wormhole_system_reference AS reference USING(solar_system_id)
+               WHERE lower(system.j_name)=lower(%s) OR lower(reference.anoik_name)=lower(%s)
+               ORDER BY (lower(system.j_name)=lower(%s)) DESC LIMIT 1""",
+            (j_name, j_name, j_name),
         )
         system = cursor.fetchone()
         if system is None:
@@ -62,6 +97,18 @@ def system_report(
             "SELECT EXISTS (SELECT 1 FROM reference_imports WHERE source_name='anoik')"
         )
         static_data_status = "available" if cursor.fetchone()[0] else "unavailable"
+        reference = load_system_reference(cursor, system_id)
+        cursor.execute(
+            """SELECT celestial_id,kind,type_name,orbit_id,celestial_index,orbit_index,
+                      position_x,position_y,position_z
+               FROM wormhole_celestials
+               WHERE solar_system_id=%s AND kind IN ('star','planet','moon')
+               ORDER BY CASE kind WHEN 'star' THEN 0 WHEN 'planet' THEN 1 ELSE 2 END,
+                        celestial_index NULLS FIRST,orbit_id NULLS FIRST,
+                        orbit_index NULLS FIRST,celestial_id""",
+            (system_id,),
+        )
+        celestial_layout = _serialize_celestial_layout(cursor.fetchall())
         cursor.execute(
             """SELECT count(DISTINCT day),min(day),max(day),
                       count(*) FILTER (WHERE everef_imported),sum(r2z2_count)
@@ -121,7 +168,6 @@ def system_report(
         recent_interactions_as_of = _utc_now()
         recent_interactions = _load_recent_interactions(
             cursor, system_id=system_id, observed_at=recent_interactions_as_of,
-            ruleset_id=ruleset_id,
         )
         resident_activity_windows = _load_resident_activity_windows(
             cursor,
@@ -226,7 +272,9 @@ def system_report(
             "can_anchor_structures": system[7],
             "has_npc_stations": system[8],
             "residency_inference_allowed": resident_eligible,
+            "celestial_layout": celestial_layout,
         },
+        "reference": reference,
         "current_likely_residents": current_likely_residents,
         "potential_residents": potential_residents,
         "recent_interactions": recent_interactions,
@@ -256,6 +304,16 @@ def system_report(
     }
 
 
+@router.get("/wormholes/{code}")
+def wormhole_type_detail(code: Annotated[str, Path(pattern=r"^[A-Za-z][0-9]{3}$")]) -> dict[str, Any]:
+    """Look up one locally stored wormhole connection type."""
+    with connect_database() as connection, connection.cursor() as cursor:
+        detail = load_wormhole_type(cursor, code)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Wormhole type not found")
+    return detail
+
+
 @router.get("/systems/{j_name}/recent-interactions")
 def recent_interactions_feed(
     j_name: Annotated[str, Path(pattern=J_SYSTEM_PATTERN)], response: Response,
@@ -269,12 +327,9 @@ def recent_interactions_feed(
         system = cursor.fetchone()
         if system is None:
             raise HTTPException(status_code=404, detail="J-space system not found")
-        cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
-        ruleset_id = cursor.fetchone()[0]
         observed_at = _utc_now()
         interactions = _load_recent_interactions(
             cursor, system_id=system[0], observed_at=observed_at,
-            ruleset_id=ruleset_id,
         )
     response.headers["Cache-Control"] = "no-store"
     return {
@@ -492,53 +547,40 @@ def _load_resident_activity_windows(
 
 
 def _load_recent_interactions(
-    cursor: Any, *, system_id: int, observed_at: datetime, ruleset_id: str
+    cursor: Any, *, system_id: int, observed_at: datetime
 ) -> list[dict[str, Any]]:
-    """Return public opposing combat in the 24 hours before this request."""
+    """Return public combat in the 24 hours before this request."""
     window_start = observed_at - timedelta(hours=24)
     cursor.execute(
-        """WITH resident_pool AS (
-                 SELECT corporation_id FROM corp_residency_scores
-                 WHERE solar_system_id=%s AND config_version=%s AND ruleset_id=%s
-                   AND feature_breakdown->>'disposition'='resident_candidate'
-               ), classified_pool AS (
-                 SELECT corporation_id FROM corp_residency_scores
-                 WHERE solar_system_id=%s AND config_version=%s AND ruleset_id=%s
-                   AND feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident')
-               ), opposing_events AS (
-                 SELECT DISTINCT COALESCE(attacker.event_corporation_id,attacker.corporation_id) AS corporation_id,
+        """WITH recent_events AS (
+                 SELECT COALESCE(
+                          (SELECT COALESCE(p.event_corporation_id,p.corporation_id)
+                           FROM killmail_participants AS p
+                           WHERE (p.killmail_id,p.occurred_at)=(killmail.killmail_id,killmail.occurred_at)
+                             AND p.role='final_blow'
+                           ORDER BY p.participant_index LIMIT 1),
+                          (SELECT COALESCE(p.event_corporation_id,p.corporation_id)
+                           FROM killmail_participants AS p
+                           WHERE (p.killmail_id,p.occurred_at)=(killmail.killmail_id,killmail.occurred_at)
+                             AND p.role='attacker'
+                           ORDER BY p.participant_index LIMIT 1),
+                          (SELECT COALESCE(p.event_corporation_id,p.corporation_id)
+                           FROM killmail_participants AS p
+                           WHERE (p.killmail_id,p.occurred_at)=(killmail.killmail_id,killmail.occurred_at)
+                             AND p.role='victim'
+                           LIMIT 1),0) AS corporation_id,
                         killmail.killmail_id,killmail.occurred_at,killmail.occurred_at::date AS day
                  FROM killmails AS killmail
-                 JOIN killmail_participants AS victim USING(killmail_id,occurred_at)
-                 JOIN killmail_participants AS attacker USING(killmail_id,occurred_at)
-                 JOIN resident_pool AS resident ON resident.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
-                 WHERE killmail.solar_system_id=%s AND victim.role='victim'
-                   AND attacker.role IN ('attacker','final_blow')
-                   AND COALESCE(attacker.event_corporation_id,attacker.corporation_id) >= 2000000
-                   AND COALESCE(attacker.event_corporation_id,attacker.corporation_id)<>resident.corporation_id
-                   AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(attacker.event_corporation_id,attacker.corporation_id))
-                   AND killmail.occurred_at >= %s AND killmail.occurred_at <= %s
-                 UNION
-                 SELECT DISTINCT COALESCE(victim.event_corporation_id,victim.corporation_id),
-                        killmail.killmail_id,killmail.occurred_at,killmail.occurred_at::date
-                 FROM killmails AS killmail
-                 JOIN killmail_participants AS victim USING(killmail_id,occurred_at)
-                 JOIN killmail_participants AS attacker USING(killmail_id,occurred_at)
-                 JOIN resident_pool AS resident ON resident.corporation_id=COALESCE(attacker.event_corporation_id,attacker.corporation_id)
-                 WHERE killmail.solar_system_id=%s AND victim.role='victim'
-                   AND attacker.role IN ('attacker','final_blow')
-                   AND COALESCE(victim.event_corporation_id,victim.corporation_id) >= 2000000
-                   AND COALESCE(victim.event_corporation_id,victim.corporation_id)<>resident.corporation_id
-                   AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id))
+                 WHERE killmail.solar_system_id=%s
                    AND killmail.occurred_at >= %s AND killmail.occurred_at <= %s
                )
-               SELECT opposing_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name,
-                      count(DISTINCT (opposing_events.killmail_id,opposing_events.occurred_at)),
-                      count(DISTINCT opposing_events.day),max(opposing_events.occurred_at),
-                      array_agg(opposing_events.killmail_id ORDER BY opposing_events.occurred_at DESC),
+               SELECT recent_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name,
+                      count(DISTINCT (recent_events.killmail_id,recent_events.occurred_at)),
+                      count(DISTINCT recent_events.day),max(recent_events.occurred_at),
+                      array_agg(recent_events.killmail_id ORDER BY recent_events.occurred_at DESC),
                       jsonb_agg(jsonb_build_object(
-                        'killmail_id', opposing_events.killmail_id,
-                        'occurred_at', opposing_events.occurred_at,
+                        'killmail_id', recent_events.killmail_id,
+                        'occurred_at', recent_events.occurred_at,
                         'victim_name', victim_character.name,
                         'victim_corporation_name', victim_corporation.name,
                         'ship_name', victim_ship.type_name,
@@ -546,37 +588,30 @@ def _load_recent_interactions(
                         'final_blow_name', final_blow_character.name,
                         'final_blow_corporation_name', final_blow_corporation.name,
                         'final_blow_ship_name', final_blow_ship.type_name,
-                        'total_value', COALESCE(NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric, NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
-                      ) ORDER BY opposing_events.occurred_at DESC)
-               FROM opposing_events
-               JOIN killmails AS killmail ON (killmail.killmail_id,killmail.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at)
-               LEFT JOIN killmail_participants AS victim ON (victim.killmail_id,victim.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at) AND victim.role='victim'
+                        'total_value', COALESCE(killmail.total_value_isk, NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric, NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
+                      ) ORDER BY recent_events.occurred_at DESC)
+               FROM recent_events
+               JOIN killmails AS killmail ON (killmail.killmail_id,killmail.occurred_at)=(recent_events.killmail_id,recent_events.occurred_at)
+               LEFT JOIN killmail_participants AS victim ON (victim.killmail_id,victim.occurred_at)=(recent_events.killmail_id,recent_events.occurred_at) AND victim.role='victim'
                LEFT JOIN characters AS victim_character ON victim_character.character_id=victim.character_id
                LEFT JOIN corporations AS victim_corporation ON victim_corporation.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
                LEFT JOIN eve_type_classifications AS victim_ship ON victim_ship.type_id=victim.ship_type_id
                LEFT JOIN LATERAL (
                  SELECT participant.* FROM killmail_participants AS participant
-                 WHERE (participant.killmail_id,participant.occurred_at)=(opposing_events.killmail_id,opposing_events.occurred_at)
+                 WHERE (participant.killmail_id,participant.occurred_at)=(recent_events.killmail_id,recent_events.occurred_at)
                    AND participant.role='final_blow'
                  LIMIT 1
                ) AS final_blow ON TRUE
                LEFT JOIN characters AS final_blow_character ON final_blow_character.character_id=final_blow.character_id
                LEFT JOIN corporations AS final_blow_corporation ON final_blow_corporation.corporation_id=COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
                LEFT JOIN eve_type_classifications AS final_blow_ship ON final_blow_ship.type_id=final_blow.ship_type_id
-               LEFT JOIN corporations AS corporation ON corporation.corporation_id=opposing_events.corporation_id
+               LEFT JOIN corporations AS corporation ON corporation.corporation_id=recent_events.corporation_id
                LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
-               GROUP BY opposing_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name
-               ORDER BY max(opposing_events.occurred_at) DESC,count(DISTINCT opposing_events.day) DESC,
-                      count(DISTINCT (opposing_events.killmail_id,opposing_events.occurred_at)) DESC,
-                        opposing_events.corporation_id
-               LIMIT %s""",
-        (
-            system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
-            system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
-            system_id, window_start, observed_at,
-            system_id, window_start, observed_at,
-            MAX_CANDIDATES_PER_GROUP,
-        ),
+               GROUP BY recent_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name
+               ORDER BY max(recent_events.occurred_at) DESC,count(DISTINCT recent_events.day) DESC,
+                      count(DISTINCT (recent_events.killmail_id,recent_events.occurred_at)) DESC,
+                        recent_events.corporation_id""",
+        (system_id, window_start, observed_at),
     )
     return [
         {"corporation_id": row[0], "corporation_name": row[1],

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from app.history.ruleset import current_ruleset_id
+from app.history.ruleset import target_ruleset_id
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,15 @@ def load_setup_status(connection) -> SetupStatus:
             FROM historical_residency_runs WHERE run_key='historical_residency_foundation'""")
         run = cursor.fetchone()
         if run is None:
+            cursor.execute(
+                """SELECT last_error FROM reference_refresh_state
+                   WHERE source_name='bundled' AND last_status='failed'"""
+            )
+            reference_error = cursor.fetchone()
+            if reference_error:
+                return SetupStatus(
+                    "needs_attention", f"Local reference setup failed: {reference_error[0]}"
+                )
             return SetupStatus("initializing_reference", "Preparing reference data")
         status, failure, required, start_day, end_day = run
         if status == "completed":
@@ -36,7 +45,7 @@ def load_setup_status(connection) -> SetupStatus:
                      AND ruleset_id<>%s
                      AND status IN ('running','failed','ready')
                    ORDER BY started_at DESC LIMIT 1""",
-                (current_ruleset_id(), active),
+                (target_ruleset_id(connection), active),
             )
             candidate = cursor.fetchone()
             if candidate:
