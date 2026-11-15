@@ -33,11 +33,13 @@ def materialize_history_as_of(
     corporation_config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     character_config: CharacterHistoryConfig = DEFAULT_CHARACTER_HISTORY_CONFIG,
     ruleset_id: str | None = None,
+    commit: bool = True,
 ) -> HistoryMaterializationResult:
     """Write one idempotent public observation per qualifying entity/system."""
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     refresh_corporation_residency_scores(
-        connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id
+        connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id,
+        commit=commit,
     )
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
     observed_at = datetime.combine(as_of, time.min, UTC)
@@ -100,7 +102,8 @@ def materialize_history_as_of(
                 _ensure_current_history(cursor, "character", character_id, system_id, observed_at, score.confidence, character_config.version, ruleset_id)
                 written += 1
         _close_inactive_history(cursor, as_of, ruleset_id=ruleset_id)
-    connection.commit()
+    if commit:
+        connection.commit()
     return HistoryMaterializationResult(as_of, written)
 
 

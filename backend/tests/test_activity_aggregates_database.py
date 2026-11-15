@@ -117,7 +117,17 @@ def test_daily_aggregates_are_idempotent_exact_and_exclude_npc_corps() -> None:
         ingest(connection, events, "fixture", source_name="everef")
 
         first = aggregate_day(connection, day)
+        cursor.execute(
+            "SELECT revision FROM source_fact_revisions WHERE day=%s AND kind='daily_aggregates'",
+            (day,),
+        )
+        first_revision = cursor.fetchone()[0]
         second = aggregate_day(connection, day)
+        cursor.execute(
+            "SELECT revision FROM source_fact_revisions WHERE day=%s AND kind='daily_aggregates'",
+            (day,),
+        )
+        assert cursor.fetchone()[0] > first_revision
         assert first.character_rows == second.character_rows == 5
         assert first.corporation_rows == second.corporation_rows == 4
 

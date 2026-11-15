@@ -33,6 +33,7 @@ def refresh_structure_loss_correlations(
     computed_at: datetime | None = None,
     as_of: datetime | None = None,
     ruleset_id: str | None = None,
+    commit: bool = True,
 ) -> CorrelationMaterializationResult:
     """Correlate each loss with residents observed before that loss."""
     cutoff = as_of or datetime.now(UTC)
@@ -127,7 +128,8 @@ def refresh_structure_loss_correlations(
                 ],
                 template="(%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()),%s)",
             )
-    connection.commit()
+    if commit:
+        connection.commit()
     return CorrelationMaterializationResult(
         config.version, len(correlations),
         sum(

@@ -39,6 +39,7 @@ def refresh_corporation_residency_scores(
     config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     computed_at: datetime | None = None,
     ruleset_id: str | None = None,
+    commit: bool = True,
 ) -> MaterializationResult:
     """Replace one configuration's public score snapshot atomically.
 
@@ -202,7 +203,8 @@ def refresh_corporation_residency_scores(
                 template="(%s,%s,%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()),%s)",
                 page_size=500,
             )
-    connection.commit()
+    if commit:
+        connection.commit()
     return MaterializationResult(as_of, config.version, len(rows))
 
 
@@ -334,7 +336,9 @@ def _load_potential_conflicts(
             conflict_window_days,
         ),
     )
-    return {
+    conflicts = {
         (row[1], row[0]): ConflictEvidence(row[2], row[3], tuple(row[4]), row[5])
         for row in cursor.fetchall()
     }
+    cursor.execute("DROP TABLE materialize_residents,materialize_potentials")
+    return conflicts

@@ -4,7 +4,29 @@ from datetime import UTC, datetime
 import psycopg2
 import pytest
 
-from app.maintenance.retention import RetentionConfig, run_retention
+from app.maintenance.retention import MaintenanceDeferred, RetentionConfig, run_retention
+from app.history.replay import HISTORY_REPLAY_LOCK_ID
+
+
+@pytest.mark.integration
+def test_maintenance_defers_while_historical_replay_is_reading_partitions() -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    with psycopg2.connect(url) as replay, psycopg2.connect(url) as maintenance:
+        with replay.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_lock(%s)", (HISTORY_REPLAY_LOCK_ID,))
+        replay.commit()
+        with maintenance.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM maintenance_runs")
+            before = cursor.fetchone()[0]
+        with pytest.raises(MaintenanceDeferred):
+            run_retention(maintenance)
+        with maintenance.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM maintenance_runs")
+            assert cursor.fetchone()[0] == before
+        with replay.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", (HISTORY_REPLAY_LOCK_ID,))
 
 
 @pytest.mark.integration

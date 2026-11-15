@@ -45,6 +45,11 @@ historical residency and eviction records are built. Search appears
 automatically once the historical foundation completes. The first build can
 take hours. The progress count covers downloaded archive days; processing the
 residency history continues after all days are downloaded.
+Later scoring changes build a new history in the background. The search page
+stays open and shows checkpoint progress while it serves the last completed
+results. It switches to the new history only after the rebuild passes its
+source checks. Corporation names are resolved by a separate `names` service;
+unresolved names appear as pending instead of numeric IDs.
 
 Follow `docker compose logs -f bootstrap foundation` for setup details. The
 foundation reads EVE Ref's public yearly archive indexes and selects the newest
@@ -123,6 +128,16 @@ completed available archive days. Daily aggregates and archive coverage also
 follow that rolling window. After tuning, setting the flag to `false` returns
 detailed combat to 90-day retention. Historical residency and eviction results
 are intended to expire as they leave the one-year picture.
+Daily archive reconciliation clips continuing resident histories to the oldest
+of the newest 365 available archives and removes ended conclusions outside
+that window. Reports also filter older structure losses and eviction events.
+Source fact partitions remain available during tuning; their monthly boundary
+can leave extra source rows within an otherwise retained month.
+
+For a failed history update, check `docker compose logs history` and
+`/api/v1/setup-status`. Search keeps using the last completed history. See
+the [historical residency operations guide](docs/operations/historical-residency.md)
+for resume, rollback, and evidence limitations.
 
 Run maintenance manually inside the worker container with:
 

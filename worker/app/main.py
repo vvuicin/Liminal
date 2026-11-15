@@ -67,6 +67,7 @@ next_live_poll_at = 0.0
 last_housekeeping_minute: int | None = None
 last_catchup_day = None
 last_maintenance_day = None
+next_maintenance_attempt_at = 0.0
 last_score_slot = None
 logger.info("Liminal worker started")
 while running:
@@ -97,13 +98,16 @@ while running:
             check=False,
             env=os.environ.copy(),
         )
-    if now.hour == 3 and last_maintenance_day != now.date():
-        last_maintenance_day = now.date()
-        subprocess.run(
+    if now.hour >= 3 and last_maintenance_day != now.date() and monotonic_now >= next_maintenance_attempt_at:
+        maintenance = subprocess.run(
             ["python", "-m", "app.cli.run_maintenance"],
             check=False,
             env=os.environ.copy(),
         )
+        if maintenance.returncode == 0:
+            last_maintenance_day = now.date()
+        else:
+            next_maintenance_attempt_at = time.monotonic() + 600
     score_slot = (now.date(), now.hour, now.minute // 15)
     if now.minute % 15 == 0 and last_score_slot != score_slot:
         last_score_slot = score_slot

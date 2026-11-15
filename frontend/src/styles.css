@@ -38,6 +38,10 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .setup-panel progress::-webkit-progress-value { background: var(--hud-accent); }
 .setup-panel progress::-moz-progress-bar { background: var(--hud-accent); }
 .setup-footnote { margin: 16px 0 0; color: var(--hud-steel); font-size: 15px; line-height: 1.4; }
+.history-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--hud-accent); background: rgba(198, 142, 75, .12); color: var(--hud-ink); font-size: 15px; }
+.history-update strong { color: var(--hud-accent); font: 500 14px/1.2 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
+.history-update-error { border-color: var(--hud-accent-2); }
+.history-update-error strong { color: var(--hud-accent-2); }
 .masthead { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 60px; border-top: 1px solid var(--hud-hairline); border-bottom: 1px solid var(--hud-hairline); }
 .brand { display: inline-flex; align-items: center; gap: 8px; width: max-content; color: var(--hud-ink); font: 500 20px/1 var(--font-display); letter-spacing: .32em; text-decoration: none; }.brand-mark { color: var(--hud-accent); font: 18px/1 var(--font-mono); letter-spacing: 0; }
 .masthead > p, .live-status, .eyebrow, .candidate-kicker, .entity-id, .section-heading > span, .system-inline > span, .system-readout span, dt, .search-form label, .examples { font: 500 10px/1.2 var(--font-display); letter-spacing: .24em; text-transform: uppercase; }

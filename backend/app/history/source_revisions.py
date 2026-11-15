@@ -5,9 +5,12 @@ from datetime import date
 
 from psycopg2.extensions import connection as Connection
 
+HISTORY_HANDOFF_LOCK_ID = 673_913_106
+
 
 def record_source_change(connection: Connection, day: date, kind: str) -> None:
     with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute(
             """INSERT INTO source_fact_revisions(day,kind)
                VALUES (%s,%s)

@@ -15,6 +15,7 @@ from app.evictions.materialize_events import refresh_eviction_events
 from app.history.character_scoring import DEFAULT_CHARACTER_HISTORY_CONFIG
 from app.history.everef_index import available_archive_days
 from app.history.materialize import materialize_history_as_of
+from app.history.ruleset import current_ruleset_id
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
 
 HISTORICAL_FOUNDATION_LOCK_ID = 673_913_105
@@ -68,6 +69,14 @@ def rebuild_historical_foundation(
             raise RuntimeError("historical residency foundation is already running")
         cursor.execute("SELECT status,requested_start_day,requested_end_day FROM historical_residency_runs WHERE run_key=%s", (config.run_key,))
         existing = cursor.fetchone()
+        if existing is None:
+            # Search stays gated until this first build finishes, so establish
+            # the final rule namespace now and avoid replaying the year twice.
+            cursor.execute(
+                """UPDATE active_history_ruleset SET ruleset_id=%s,
+                     automation_paused=false WHERE singleton=true""",
+                (current_ruleset_id(),),
+            )
         if existing and existing[0] == "failed" and not resume:
             raise RuntimeError("historical foundation previously failed; rerun with --resume")
         if existing and existing[0] in ("running", "failed", "completed"):
@@ -131,13 +140,22 @@ def rebuild_historical_foundation(
         with connection.cursor() as cursor:
             cursor.execute(
                 """SELECT DISTINCT config_version FROM residency_observations
-                     WHERE observed_at::date BETWEEN %s AND %s""",
+                     WHERE observed_at::date BETWEEN %s AND %s
+                       AND ruleset_id=(SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true)""",
                 (days[0], days[-1]),
             )
             versions.update(row[0] for row in cursor.fetchall())
             lineage = sorted(versions)
-            cursor.execute("DELETE FROM residency_observations WHERE config_version = ANY(%s)", (lineage,))
-            cursor.execute("DELETE FROM residency_history WHERE config_version = ANY(%s)", (lineage,))
+            cursor.execute(
+                """DELETE FROM residency_observations WHERE config_version = ANY(%s)
+                   AND ruleset_id=(SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true)""",
+                (lineage,),
+            )
+            cursor.execute(
+                """DELETE FROM residency_history WHERE config_version = ANY(%s)
+                   AND ruleset_id=(SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true)""",
+                (lineage,),
+            )
         connection.commit()
         materialized = 0
         for offset, observation_day in enumerate(days, start=1):
@@ -161,6 +179,31 @@ def rebuild_historical_foundation(
                 """UPDATE historical_residency_runs SET status='completed',completed_at=CURRENT_TIMESTAMP,
                    failure_summary=NULL WHERE run_key=%s""",
                 (config.run_key,),
+            )
+            # The first build is already public; register it so it can be
+            # selected as the one-step rollback target after a later rebuild.
+            cursor.execute(
+                "SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true"
+            )
+            initial_ruleset = cursor.fetchone()[0]
+            cursor.execute(
+                """SELECT COALESCE(max(revision),0) FROM source_fact_revisions
+                   WHERE day BETWEEN %s AND %s""",
+                (selected[0], selected[-1]),
+            )
+            source_revision = cursor.fetchone()[0]
+            cursor.execute(
+                """INSERT INTO historical_replay_runs
+                   (ruleset_id,selected_days,source_revision,checkpoint_index,status,
+                    finished_at)
+                   VALUES (%s,%s,%s,%s,'promoted',clock_timestamp())
+                   ON CONFLICT(ruleset_id) DO UPDATE SET
+                     selected_days=EXCLUDED.selected_days,
+                     source_revision=EXCLUDED.source_revision,
+                     checkpoint_index=EXCLUDED.checkpoint_index,
+                     status='promoted',finished_at=clock_timestamp(),
+                     failure_summary=NULL""",
+                (initial_ruleset, list(selected), source_revision, materialized - 1),
             )
         connection.commit()
         return HistoricalFoundationResult(config.run_key, config.lookback_days, materialized, True)

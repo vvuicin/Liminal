@@ -16,6 +16,9 @@ from app.activity.aggregates import aggregate_day
 from app.evictions.materialize import refresh_structure_loss_correlations
 from app.evictions.materialize_events import refresh_eviction_events
 from app.history.materialize import materialize_history_as_of
+from app.history.prune import prune_history_window
+from app.history.ruleset_pointer import previous_ruleset_id, resolve_ruleset_id
+from app.history.window import archive_window_start
 from app.importers.everef import ArchiveStats, ingest, iter_archive
 from app.importers.r2z2 import (
     archive_url,
@@ -38,6 +41,11 @@ def refresh_history_after_archive_catchup(db: object, *, as_of: date) -> None:
     refresh_structure_loss_correlations(db)
     refresh_eviction_events(db)
     materialize_history_as_of(db, as_of=as_of)
+    cutoff = archive_window_start(db)
+    prune_history_window(db, cutoff, resolve_ruleset_id(db))
+    previous = previous_ruleset_id(db)
+    if previous:
+        prune_history_window(db, cutoff, previous)
 
 
 def eve_ref_rate_limit_retry_limit() -> int:

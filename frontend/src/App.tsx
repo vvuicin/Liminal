@@ -5,6 +5,12 @@ type SetupStatus = {
   message: string;
   completed_days: number;
   required_days: number;
+  active_ruleset: string | null;
+  candidate_ruleset: string | null;
+  history_phase: "idle" | "running" | "ready" | "failed";
+  completed_checkpoints: number;
+  total_checkpoints: number;
+  history_error: string | null;
 };
 
 function App() {
@@ -27,7 +33,7 @@ function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
-  if (setup?.phase === "ready") return <IntelligenceApp />;
+  if (setup?.phase === "ready") return <IntelligenceApp setup={setup} />;
 
   const completed = setup?.completed_days ?? 0;
   const required = setup?.required_days ?? 365;
@@ -103,7 +109,7 @@ type SystemReport = {
   current_likely_residents: Candidate[];
   potential_residents: Candidate[];
   recent_interactions: RecentInteraction[];
-  historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number }[];
+  historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number; evidence: { window_limited?: boolean } }[];
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
   eviction_events: EvictionEvent[];
@@ -202,7 +208,7 @@ function HistoricalResidentCard({ resident }: { resident: SystemReport["historic
     : "Recorded resident";
   return <article className="candidate-card historical-resident">
     <div className="candidate-heading"><div><p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /></div><div className="confidence"><strong>{percent(resident.confidence)}</strong><span>confidence</span></div></div>
-    <dl className="evidence-grid"><div><dt>First confirmed</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
+    <dl className="evidence-grid"><div><dt>{resident.evidence?.window_limited ? "Observed since at least" : "First confirmed"}</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
   </article>;
 }
 
@@ -212,7 +218,7 @@ function PossiblePastResidentCard({ resident }: { resident: SystemReport["possib
 
 function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
   const groupName = interaction.corporation_name ?? "Corporation name pending";
-  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · opposing killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} involving a likely resident in this system.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? `Killmail ${killmail.killmail_id}`} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
+  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · opposing killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} involving a likely resident in this system.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? "Unknown pilot"} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
 }
 
 function RecentInteractionCard({ interaction }: { interaction: RecentInteraction }) {
@@ -232,7 +238,7 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
   return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>{losses.length > 0 && <div className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss" key={loss.killmail_id}><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier === "high_residency" ? "UPWELL" : "POS CONTROL TOWER"}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? "Corporation name pending" : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? "Corporation name pending"}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</article>)}</div>}{events.length > 0 && <div className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status}`} key={event.event_id}><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? "Corporation name pending" : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></article>)}</div>}{losses.length === 0 && <p className="section-empty">No public Upwell or POS Control Tower losses are recorded for this system.</p>}</section>;
 }
 
-function IntelligenceApp() {
+function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const [query, setQuery] = useState("J231710");
   const [report, setReport] = useState<SystemReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -282,6 +288,14 @@ function IntelligenceApp() {
 
   return <main className="app-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><span className="brand-mark" aria-hidden="true">◫</span>LIMINAL</a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />LIVE · OBSERVATION</div></header>
+    {setup.candidate_ruleset && <section className={`history-update ${setup.history_phase === "failed" ? "history-update-error" : ""}`} role="status" aria-live="polite">
+      <strong>{setup.history_phase === "failed" ? "History update needs attention" : "Updating history"}</strong>
+      <span>{setup.history_phase === "failed"
+        ? setup.history_error ?? "The last completed results remain available while the update retries."
+        : setup.history_phase === "ready"
+          ? "Checking the rebuilt history before switching to it. Search uses the last completed results."
+          : `${setup.completed_checkpoints} of ${setup.total_checkpoints} history checkpoints complete. Search uses the last completed results.`}</span>
+    </section>}
     <section className="search-hero">
       <p className="eyebrow">SYSTEM · RESIDENCY SCAN</p>
       <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><label htmlFor="system-search">J-CODE / NAMED SYSTEM</label><div className="search-controls"><input id="system-search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <div className="system-inline"><span>SYSTEM·LOCK</span><h1>{report.system.j_name}</h1><p>{report.system.effect ? `${report.system.effect} · ` : ""}{report.system.statics.length ? `STATICS ${report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ")}` : "NO STATIC DATA"}</p></div>}</div></form>
@@ -303,4 +317,4 @@ function IntelligenceApp() {
   </main>;
 }
 
-export { App };
+export { App, IntelligenceApp };

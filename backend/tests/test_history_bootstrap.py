@@ -145,6 +145,8 @@ def test_missing_archive_is_replaced_by_next_older_available_day(monkeypatch) ->
     assert result.completed
     assert materialized
     assert any("UPDATE historical_residency_runs SET status='completed'" in sql for sql, _ in connection.executed)
+    assert any("INSERT INTO historical_replay_runs" in sql for sql, _ in connection.executed)
+    assert any("UPDATE active_history_ruleset SET ruleset_id=" in sql for sql, _ in connection.executed)
 
 
 def test_resume_skips_known_missing_day_and_extends_saved_range(monkeypatch) -> None:

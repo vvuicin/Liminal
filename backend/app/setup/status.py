@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from app.history.ruleset import current_ruleset_id
+
 
 @dataclass(frozen=True)
 class SetupStatus:
@@ -7,6 +9,12 @@ class SetupStatus:
     message: str
     completed_days: int = 0
     required_days: int = 365
+    active_ruleset: str | None = None
+    candidate_ruleset: str | None = None
+    history_phase: str = "idle"
+    completed_checkpoints: int = 0
+    total_checkpoints: int = 0
+    history_error: str | None = None
 
 
 def load_setup_status(connection) -> SetupStatus:
@@ -20,7 +28,30 @@ def load_setup_status(connection) -> SetupStatus:
         if status == "completed":
             # Archive tracking is pruned after setup. This durable marker is
             # written only after archive selection and materialization finish.
-            return SetupStatus("ready", "Database ready", required, required)
+            cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
+            active = cursor.fetchone()[0]
+            cursor.execute(
+                """SELECT ruleset_id,selected_days,checkpoint_index,status,failure_summary
+                   FROM historical_replay_runs WHERE ruleset_id=%s
+                     AND ruleset_id<>%s
+                     AND status IN ('running','failed','ready')
+                   ORDER BY started_at DESC LIMIT 1""",
+                (current_ruleset_id(), active),
+            )
+            candidate = cursor.fetchone()
+            if candidate:
+                return SetupStatus(
+                    "ready", "Database ready", required, required,
+                    active_ruleset=active, candidate_ruleset=candidate[0],
+                    history_phase=candidate[3],
+                    completed_checkpoints=max(0, candidate[2] + 1),
+                    total_checkpoints=(len(candidate[1]) + 6) // 7,
+                    history_error=candidate[4],
+                )
+            return SetupStatus(
+                "ready", "Database ready", required, required,
+                active_ruleset=active,
+            )
         cursor.execute("""SELECT count(*) FROM archive_import_runs
             WHERE status='completed' AND day BETWEEN %s AND %s""", (start_day, end_day))
         completed = cursor.fetchone()[0]

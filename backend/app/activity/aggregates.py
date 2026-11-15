@@ -6,6 +6,8 @@ from datetime import date, timedelta
 
 from psycopg2.extensions import connection as Connection
 
+from app.history.source_revisions import record_source_change
+
 
 @dataclass(frozen=True)
 class AggregationResult:
@@ -226,6 +228,9 @@ def aggregate_day(connection: Connection, day: date) -> AggregationResult:
             (day, day, next_day),
         )
         coverage_rows = cursor.rowcount
+    # A manual aggregate rebuild changes replay inputs even when combat rows
+    # and archive completion do not change.
+    record_source_change(connection, day, "daily_aggregates")
     connection.commit()
     return AggregationResult(
         day,

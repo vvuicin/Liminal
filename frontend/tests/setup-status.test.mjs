@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import test from "node:test";
+
+import esbuild from "esbuild";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+const require = createRequire(import.meta.url);
+const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+const compiled = await esbuild.transform(source, {
+  loader: "tsx", format: "cjs", jsx: "automatic",
+});
+const componentModule = { exports: {} };
+new Function("require", "module", "exports", compiled.code)(
+  require, componentModule, componentModule.exports
+);
+const { App, IntelligenceApp } = componentModule.exports;
+
+test("first installation hides search while database setup runs", () => {
+  const html = renderToStaticMarkup(React.createElement(App));
+  assert.match(html, /Preparing database/);
+  assert.doesNotMatch(html, /system-search/);
+});
+
+test("a later rebuild shows progress and keeps search available", () => {
+  const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+    setup: {
+      phase: "ready", message: "Database ready", completed_days: 365,
+      required_days: 365, active_ruleset: "legacy",
+      candidate_ruleset: "history-next", history_phase: "running",
+      completed_checkpoints: 12, total_checkpoints: 53, history_error: null,
+    },
+  }));
+  assert.match(html, /Updating history/);
+  assert.match(html, /12 of 53 history checkpoints complete/);
+  assert.match(html, /system-search/);
+});

@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Path
 
 from app.activity.time_windows import infer_activity_window
 from app.core.config import settings
+from app.history.window import public_history_cutoff
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyDisposition
 
 router = APIRouter()
@@ -39,6 +40,7 @@ def system_report(
         if system is None:
             raise HTTPException(status_code=404, detail="J-space system not found")
         system_id = system[0]
+        history_cutoff = public_history_cutoff(connection)
         cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
         ruleset_id = cursor.fetchone()[0]
         cursor.execute(
@@ -67,7 +69,8 @@ def system_report(
             cursor.fetchone()
         )
         structure_losses, eviction_events = _load_eviction_intelligence(
-            cursor, system_id=system_id, ruleset_id=ruleset_id
+            cursor, system_id=system_id, ruleset_id=ruleset_id,
+            cutoff=history_cutoff,
         )
         score_rows_by_disposition: dict[str, list[tuple[Any, ...]]] = {}
         for disposition in (
@@ -127,7 +130,8 @@ def system_report(
             ],
         )
         cursor.execute(
-            """SELECT history.entity_id,history.valid_from,history.valid_to,
+            """SELECT history.entity_id,
+                      GREATEST(history.valid_from,%s::date::timestamptz),history.valid_to,
                       history.status,history.confidence,history.summary_evidence,
                       history.config_version,corporation.name
                FROM residency_history AS history
@@ -136,8 +140,9 @@ def system_report(
                WHERE history.solar_system_id=%s AND history.entity_type='corporation'
                  AND history.ruleset_id=%s
                  AND entity_id >= 2000000
+                 AND (history.valid_to IS NULL OR history.valid_to >= %s::date)
                ORDER BY history.valid_from DESC""",
-            (system_id, ruleset_id),
+            (history_cutoff, system_id, ruleset_id, history_cutoff),
         )
         historical_residents = [
             {
@@ -153,7 +158,10 @@ def system_report(
             for row in cursor.fetchall()
         ]
         possible_past_residents = (
-            _load_possible_past_residents(cursor, system_id=system_id, ruleset_id=ruleset_id)
+            _load_possible_past_residents(
+                cursor, system_id=system_id, ruleset_id=ruleset_id,
+                cutoff=history_cutoff,
+            )
             if system[9] else []
         )
 
@@ -243,7 +251,7 @@ def system_report(
 
 
 def _load_eviction_intelligence(
-    cursor: Any, *, system_id: int, ruleset_id: str
+    cursor: Any, *, system_id: int, ruleset_id: str, cutoff: date
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return observed losses separately from inferred event assessments."""
     cursor.execute(
@@ -262,9 +270,10 @@ def _load_eviction_intelligence(
              LEFT JOIN corporations AS affected
                ON affected.corporation_id=correlation.affected_corporation_id
              WHERE loss.solar_system_id=%s
+               AND loss.occurred_at >= %s::date
                AND loss.structure_tier IN ('high_residency','medium_utility')
              ORDER BY loss.occurred_at DESC,loss.killmail_id DESC""",
-        (ruleset_id, system_id),
+        (ruleset_id, system_id, cutoff),
     )
     losses = [
         {
@@ -293,11 +302,12 @@ def _load_eviction_intelligence(
              LEFT JOIN structure_loss_events AS linked_loss
                ON linked_loss.killmail_id=link.killmail_id
              WHERE event.solar_system_id=%s AND event.ruleset_id=%s
+               AND event.last_loss_at >= %s::date
              GROUP BY event.event_id,corporation.name
              HAVING count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
                IN ('high_residency','medium_utility')) > 0
              ORDER BY event.last_loss_at DESC,event.event_id DESC""",
-        (ruleset_id, system_id, ruleset_id),
+        (ruleset_id, system_id, ruleset_id, cutoff),
     )
     events = [
         {
@@ -314,7 +324,7 @@ def _load_eviction_intelligence(
 
 
 def _load_possible_past_residents(
-    cursor: Any, *, system_id: int, ruleset_id: str
+    cursor: Any, *, system_id: int, ruleset_id: str, cutoff: date
 ) -> list[dict[str, Any]]:
     """Surface home-capable losses without claiming confirmed residency or eviction."""
     cursor.execute(
@@ -328,6 +338,7 @@ def _load_possible_past_residents(
            LEFT JOIN structure_loss_correlations AS correlation
              ON correlation.killmail_id=loss.killmail_id AND correlation.ruleset_id=%s
            WHERE loss.solar_system_id=%s
+             AND loss.occurred_at >= %s::date
              AND loss.owner_corporation_id >= 2000000
              AND loss.structure_tier IN ('high_residency','medium_utility')
              AND NOT EXISTS (
@@ -335,7 +346,8 @@ def _load_possible_past_residents(
                WHERE history.solar_system_id=loss.solar_system_id
                  AND history.entity_type='corporation'
                  AND history.ruleset_id=%s
-                 AND history.entity_id=loss.owner_corporation_id)
+                 AND history.entity_id=loss.owner_corporation_id
+                 AND (history.valid_to IS NULL OR history.valid_to >= %s::date))
              AND NOT EXISTS (
                SELECT 1 FROM corp_residency_scores AS score
                WHERE score.solar_system_id=loss.solar_system_id
@@ -347,7 +359,8 @@ def _load_possible_past_residents(
                AND correlation.affected_corporation_id IS DISTINCT FROM loss.owner_corporation_id,false)
            GROUP BY loss.owner_corporation_id,corporation.name
            ORDER BY max(loss.occurred_at) DESC,loss.owner_corporation_id""",
-        (ruleset_id, system_id, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version,
+        (ruleset_id, system_id, cutoff, ruleset_id, cutoff,
+         DEFAULT_RESIDENCY_CONFIG.version,
          ruleset_id),
     )
     return [

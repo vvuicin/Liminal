@@ -14,3 +14,12 @@ def resolve_ruleset_id(connection: Connection, requested: str | None) -> str:
     if row is None:
         raise RuntimeError("active history ruleset is missing")
     return row[0]
+
+
+def previous_ruleset_id(connection: Connection) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT previous_ruleset_id FROM active_history_ruleset WHERE singleton=true"
+        )
+        row = cursor.fetchone()
+    return row[0] if row else None

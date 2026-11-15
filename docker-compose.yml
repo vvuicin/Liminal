@@ -71,6 +71,16 @@ services:
       bootstrap:
         condition: service_completed_successfully
 
+  history:
+    build: ./backend
+    command: ["python", "-m", "app.cli.rebuild_history_ruleset", "--watch"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
+    depends_on:
+      foundation:
+        condition: service_completed_successfully
+
   worker:
     build:
       context: .

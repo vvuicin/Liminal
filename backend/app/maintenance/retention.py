@@ -8,6 +8,7 @@ from psycopg2 import sql
 from psycopg2.extensions import connection as Connection
 
 from app.history.window import archive_window_start
+from app.history.replay import HISTORY_REPLAY_LOCK_ID
 
 PARTITION_PARENTS = {
     "killmail_participants": "combat",
@@ -46,6 +47,10 @@ class RetentionConfig:
 class MaintenanceResult:
     raw_json_pruned: int
     dropped_partitions: tuple[str, ...]
+
+
+class MaintenanceDeferred(RuntimeError):
+    """A replay is reading source partitions; retry maintenance later."""
 
 
 def add_months(month: date, count: int) -> date:
@@ -97,6 +102,27 @@ def ensure_future_partitions(
 
 
 def run_retention(
+    connection: Connection,
+    *,
+    config: RetentionConfig = RetentionConfig(),
+    now: datetime | None = None,
+) -> MaintenanceResult:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s)", (HISTORY_REPLAY_LOCK_ID,))
+        acquired = cursor.fetchone()[0]
+    if not acquired:
+        connection.rollback()
+        raise MaintenanceDeferred("historical replay is reading source partitions")
+    connection.commit()
+    try:
+        return _run_retention_unlocked(connection, config=config, now=now)
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", (HISTORY_REPLAY_LOCK_ID,))
+        connection.commit()
+
+
+def _run_retention_unlocked(
     connection: Connection,
     *,
     config: RetentionConfig = RetentionConfig(),

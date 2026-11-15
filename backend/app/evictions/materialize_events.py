@@ -30,11 +30,12 @@ def refresh_eviction_events(
     as_of: datetime | None = None,
     config: EvictionAssessmentConfig = DEFAULT_EVICTION_CONFIG,
     ruleset_id: str | None = None,
+    commit: bool = True,
 ) -> EvictionMaterializationResult:
     """Idempotently group eligible public losses, then append one assessment."""
     as_of = as_of or datetime.now(UTC)
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
-    grouped = _group_eligible_losses(connection, config, as_of, ruleset_id)
+    grouped = _group_eligible_losses(connection, config, as_of, ruleset_id, commit)
     assessed = 0
     likely = 0
     with connection.cursor() as cursor:
@@ -99,12 +100,13 @@ def refresh_eviction_events(
                 )
                 likely += 1
             assessed += 1
-    connection.commit()
+    if commit:
+        connection.commit()
     return EvictionMaterializationResult(grouped, assessed, likely)
 
 
 def _group_eligible_losses(connection: Connection, config: EvictionAssessmentConfig,
-                           as_of: datetime, ruleset_id: str) -> int:
+                           as_of: datetime, ruleset_id: str, commit: bool) -> int:
     grouped = 0
     with connection.cursor() as cursor:
         cursor.execute(
@@ -157,7 +159,8 @@ def _group_eligible_losses(connection: Connection, config: EvictionAssessmentCon
                 (event_id, killmail_id, ruleset_id),
             )
             grouped += 1
-    connection.commit()
+    if commit:
+        connection.commit()
     return grouped
 
 
