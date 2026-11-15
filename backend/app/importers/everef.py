@@ -12,6 +12,8 @@ from typing import Any, BinaryIO
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
+from app.history.source_revisions import record_source_change
+
 from app.observability.metrics import record_ingestion_result
 
 
@@ -140,13 +142,15 @@ def ingest(
                (killmail_id,occurred_at,solar_system_id,killmail_hash,source_name,
                 source_key,payload_hash,normalized_version,raw_json)
                VALUES %s ON CONFLICT(killmail_id,occurred_at) DO NOTHING
-               RETURNING killmail_id""",
+               RETURNING killmail_id,occurred_at""",
             killmails,
             template="(%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)",
             fetch=True,
         )
         inserted = len(inserted_rows)
         execute_values(cursor, "INSERT INTO killmail_participants(killmail_id,occurred_at,participant_index,role,character_id,corporation_id,alliance_id,ship_type_id,ship_group_id,is_home_utility_signal,event_corporation_id,event_alliance_id) VALUES %s ON CONFLICT DO NOTHING", participants)
+    for day in {occurred_at.date() for _, occurred_at in inserted_rows}:
+        record_source_change(connection, day, "combat")
     record_ingestion_result(
         connection,
         source_name=source_name,

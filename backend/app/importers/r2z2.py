@@ -21,6 +21,7 @@ from urllib.request import Request, urlopen
 from psycopg2.extensions import connection as Connection
 
 from app.importers.everef import ingest, normalize
+from app.history.source_revisions import record_source_change
 from app.observability.metrics import record_ingestion_result
 
 R2Z2_BASE_URL = "https://r2z2.zkillboard.com/ephemeral"
@@ -248,6 +249,8 @@ def missing_archive_days(connection: Connection, *, today: date, lookback_days: 
 
 def mark_archive_completed(connection: Connection, day: date, source_url: str) -> None:
     with connection.cursor() as cursor:
+        cursor.execute("SELECT status FROM archive_import_runs WHERE day=%s", (day,))
+        previous = cursor.fetchone()
         cursor.execute(
             """INSERT INTO archive_import_runs(day,source_url,status,completed_at)
                VALUES (%s,%s,'completed',now())
@@ -256,6 +259,8 @@ def mark_archive_completed(connection: Connection, day: date, source_url: str) -
             (day, source_url),
         )
         reconcile_archive_coverage(connection, days=(day,), cursor=cursor)
+        if previous is None or previous[0] != "completed":
+            record_source_change(connection, day, "everef_archive")
     connection.commit()
 
 

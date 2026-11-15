@@ -11,6 +11,8 @@ from typing import Any
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
+from app.history.source_revisions import record_source_change
+
 UTILITY_GROUPS = {
     "Blockade Runner",
     "Capsule",
@@ -136,6 +138,17 @@ def upsert_type_classifications(
     if not rows:
         return 0
     with connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT type_id,group_id,is_home_utility_signal,is_pod,
+                      is_ratting_ship,structure_tier
+               FROM eve_type_classifications WHERE type_id = ANY(%s)""",
+            ([row[0] for row in rows],),
+        )
+        previous = {row[0]: row[1:] for row in cursor.fetchall()}
+        changed_type_ids = [
+            row[0] for row in rows
+            if previous.get(row[0]) != (row[1], row[5], row[6], row[7], row[8])
+        ]
         execute_values(
             cursor,
             """INSERT INTO eve_type_classifications
@@ -161,5 +174,13 @@ def upsert_type_classifications(
                    OR participant.is_home_utility_signal IS DISTINCT FROM
                       classification.is_home_utility_signal)"""
         )
+        if changed_type_ids:
+            cursor.execute(
+                """SELECT DISTINCT occurred_at::date FROM killmail_participants
+                   WHERE ship_type_id = ANY(%s)""",
+                (changed_type_ids,),
+            )
+            for (day,) in cursor.fetchall():
+                record_source_change(connection, day, "classification")
     connection.commit()
     return len(rows)
