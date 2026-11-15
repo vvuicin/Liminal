@@ -18,6 +18,8 @@ The builder reads EVE Ref's public yearly `index.json` files and selects the new
 
 Only a completed EVE Ref-covered day contributes to the 21-day inactivity window. R2Z2 can add current positive activity, but never proves a quiet day. `likely_evicted` requires established residency, a qualifying Tier 1 Upwell or Tier 2 POS Control Tower loss correlated to the resident, and covered inactivity. Tier 3 POCOs and secondary POS modules cannot start an eviction conclusion.
 
+The daily 02:00 UTC EVE Ref catch-up continues to later days when an archive returns 404. It leaves that day uncovered and retries it on future daily runs while the date remains in the rolling catch-up window. Other download or processing errors still fail the run and are visible in the worker logs.
+
 `likely_moved_out` and `historical_last_observed` are evidence-based labels, not claims of certainty. Character/system evidence is stored separately from corporation/system evidence.
 
 ## Recovery and retention

@@ -115,6 +115,20 @@ def import_day(db: object, jspace_ids: set[int], day: date) -> int:
         raise
 
 
+def import_available_catchup_days(db: object, jspace_ids: set[int], days: list[date]) -> None:
+    """Continue past absent daily archives while preserving their uncovered status."""
+    for day in days:
+        try:
+            count = import_day(db, jspace_ids, day)
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            logger.warning("EVE Ref archive absent for %s; continuing catch-up", day)
+            continue
+        print(f"Imported {count} J-space EVE Ref events for {day}.")
+        aggregate_day(db, day)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("live", "catchup"))
@@ -134,9 +148,7 @@ def main() -> None:
     reconcile_archive_coverage(db)
     db.commit()
     days = missing_archive_days(db, today=today, lookback_days=args.lookback_days)
-    for day in days:
-        print(f"Imported {import_day(db, jspace_ids, day)} J-space EVE Ref events for {day}.")
-        aggregate_day(db, day)
+    import_available_catchup_days(db, jspace_ids, days)
     # R2Z2 live polls intentionally do not call this: only a completed archive
     # reconciliation can supply the full-day absence coverage required by history.
     refresh_history_after_archive_catchup(db, as_of=today - timedelta(days=1))

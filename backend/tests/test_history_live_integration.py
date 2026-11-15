@@ -1,6 +1,7 @@
 from datetime import date
+from urllib.error import HTTPError
 
-from app.cli.run_live_ingestion import refresh_history_after_archive_catchup
+from app.cli.run_live_ingestion import import_available_catchup_days, refresh_history_after_archive_catchup
 
 
 def test_daily_archive_refreshes_history_only_after_all_downstream_facts(monkeypatch) -> None:
@@ -18,3 +19,23 @@ def test_daily_archive_refreshes_history_only_after_all_downstream_facts(monkeyp
         ("evictions", None),
         ("history", date(2026, 11, 13)),
     ]
+
+
+def test_daily_catchup_continues_after_a_permanently_missing_archive(monkeypatch) -> None:
+    imported = []
+    aggregated = []
+    days = [date(2026, 7, 12), date(2026, 7, 13), date(2026, 7, 14)]
+
+    def import_archive(_db, _systems, day):
+        imported.append(day)
+        if day == days[1]:
+            raise HTTPError("https://data.everef.net/missing", 404, "Not Found", {}, None)
+        return 3
+
+    monkeypatch.setattr("app.cli.run_live_ingestion.import_day", import_archive)
+    monkeypatch.setattr("app.cli.run_live_ingestion.aggregate_day", lambda _db, day: aggregated.append(day))
+
+    import_available_catchup_days(object(), {31000001}, days)
+
+    assert imported == days
+    assert aggregated == [days[0], days[2]]
