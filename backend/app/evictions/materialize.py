@@ -16,6 +16,7 @@ from app.evictions.correlation import (
     correlate_structure_loss,
 )
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
+from app.history.ruleset_pointer import resolve_ruleset_id
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,11 @@ def refresh_structure_loss_correlations(
     config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     computed_at: datetime | None = None,
     as_of: datetime | None = None,
+    ruleset_id: str | None = None,
 ) -> CorrelationMaterializationResult:
     """Correlate each loss with residents observed before that loss."""
     cutoff = as_of or datetime.now(UTC)
+    ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT loss.killmail_id,loss.solar_system_id,loss.owner_corporation_id,
@@ -56,6 +59,7 @@ def refresh_structure_loss_correlations(
                   AND observation.entity_type='corporation'
                   AND observation.disposition='resident'
                   AND observation.config_version=%s
+                  AND observation.ruleset_id=%s
                   AND observation.observed_at <= loss.occurred_at
                   AND observation.observed_at >= loss.occurred_at - interval '21 days'
                  LEFT JOIN corporations AS corporation
@@ -63,7 +67,7 @@ def refresh_structure_loss_correlations(
                  WHERE loss.occurred_at <= %s
                  ORDER BY loss.killmail_id,observation.entity_id,
                           observation.observed_at DESC""",
-            (config.version, cutoff),
+            (config.version, ruleset_id, cutoff),
         )
         residents_by_loss: dict[int, list[ResidentCandidate]] = {}
         for killmail_id, corporation_id, alliance_id, score, confidence in cursor.fetchall():
@@ -76,10 +80,11 @@ def refresh_structure_loss_correlations(
                  FROM corp_residency_scores AS score
                  LEFT JOIN corporations AS corporation USING(corporation_id)
                  WHERE score.config_version=%s
+                   AND score.ruleset_id=%s
                    AND score.feature_breakdown->>'disposition'='resident_candidate'
                  ORDER BY score.solar_system_id,score.score DESC,
                           score.confidence DESC,score.corporation_id""",
-            (config.version,),
+            (config.version, ruleset_id),
         )
         residents_by_system: dict[int, list[ResidentCandidate]] = {}
         for system_id, corporation_id, alliance_id, score, confidence in cursor.fetchall():
@@ -107,19 +112,20 @@ def refresh_structure_loss_correlations(
                 cursor,
                 """INSERT INTO structure_loss_correlations
                    (killmail_id,affected_corporation_id,correlation_kind,
-                    eligible_for_assessment,rationale,computed_at)
+                    eligible_for_assessment,rationale,computed_at,ruleset_id)
                    VALUES %s
-                   ON CONFLICT(killmail_id) DO UPDATE SET
+                   ON CONFLICT(killmail_id,ruleset_id) DO UPDATE SET
                      affected_corporation_id=EXCLUDED.affected_corporation_id,
                      correlation_kind=EXCLUDED.correlation_kind,
                      eligible_for_assessment=EXCLUDED.eligible_for_assessment,
                      rationale=EXCLUDED.rationale,computed_at=EXCLUDED.computed_at""",
                 [
                     (item.killmail_id, item.affected_corporation_id, item.kind.value,
-                     item.eligible_for_assessment, json.dumps(item.rationale), computed_at)
+                     item.eligible_for_assessment, json.dumps(item.rationale), computed_at,
+                     ruleset_id)
                     for item in correlations
                 ],
-                template="(%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()))",
+                template="(%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()),%s)",
             )
     connection.commit()
     return CorrelationMaterializationResult(

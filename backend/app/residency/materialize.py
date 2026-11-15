@@ -11,6 +11,8 @@ from typing import Any
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
+from app.history.ruleset_pointer import resolve_ruleset_id
+
 from app.residency.scoring import (
     DEFAULT_RESIDENCY_CONFIG,
     ConflictEvidence,
@@ -36,6 +38,7 @@ def refresh_corporation_residency_scores(
     as_of: date | None = None,
     config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     computed_at: datetime | None = None,
+    ruleset_id: str | None = None,
 ) -> MaterializationResult:
     """Replace one configuration's public score snapshot atomically.
 
@@ -44,6 +47,7 @@ def refresh_corporation_residency_scores(
     identify repeated candidate-versus-established-resident combat; private
     Follow data is never consulted.
     """
+    ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     with connection.cursor() as cursor:
         if as_of is None:
             cursor.execute("SELECT max(day) FROM corp_system_daily")
@@ -102,7 +106,7 @@ def refresh_corporation_residency_scores(
             (first_day, as_of),
         )
         coverage_by_system = dict(cursor.fetchall())
-        eviction_by_candidate = _load_latest_eviction_evidence(cursor)
+        eviction_by_candidate = _load_latest_eviction_evidence(cursor, ruleset_id)
 
         base_scores: dict[tuple[int, int], Any] = {}
         for corporation_id, activities in activities_by_corporation.items():
@@ -180,21 +184,22 @@ def refresh_corporation_residency_scores(
                         }
                     ),
                     computed_at,
+                    ruleset_id,
                 )
             )
         cursor.execute(
-            "DELETE FROM corp_residency_scores WHERE config_version=%s",
-            (config.version,),
+            "DELETE FROM corp_residency_scores WHERE config_version=%s AND ruleset_id=%s",
+            (config.version, ruleset_id),
         )
         if rows:
             execute_values(
                 cursor,
                 """INSERT INTO corp_residency_scores
                    (corporation_id,solar_system_id,config_version,score,confidence,
-                    system_concentration_ratio,feature_breakdown,computed_at)
+                    system_concentration_ratio,feature_breakdown,computed_at,ruleset_id)
                    VALUES %s""",
                 rows,
-                template="(%s,%s,%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()))",
+                template="(%s,%s,%s,%s,%s,%s,%s::jsonb,COALESCE(%s,now()),%s)",
                 page_size=500,
             )
     connection.commit()
@@ -203,6 +208,7 @@ def refresh_corporation_residency_scores(
 
 def _load_latest_eviction_evidence(
     cursor: Any,
+    ruleset_id: str,
 ) -> dict[tuple[int, int], EvictionEvidence]:
     """Load only the latest permanent public assessment for each candidate.
 
@@ -215,9 +221,10 @@ def _load_latest_eviction_evidence(
                   event_id,affected_corporation_id,solar_system_id,status,confidence,
                   first_loss_at,last_loss_at,last_assessed_at
              FROM eviction_events
-             WHERE affected_corporation_id IS NOT NULL
+             WHERE affected_corporation_id IS NOT NULL AND ruleset_id=%s
              ORDER BY affected_corporation_id,solar_system_id,
-                      last_assessed_at DESC NULLS LAST,last_loss_at DESC,event_id DESC"""
+                      last_assessed_at DESC NULLS LAST,last_loss_at DESC,event_id DESC""",
+        (ruleset_id,),
     )
     return {
         (row[1], row[2]): EvictionEvidence(

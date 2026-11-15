@@ -39,6 +39,8 @@ def system_report(
         if system is None:
             raise HTTPException(status_code=404, detail="J-space system not found")
         system_id = system[0]
+        cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
+        ruleset_id = cursor.fetchone()[0]
         cursor.execute(
             """SELECT statics.wormhole_code,types.destination_class
                FROM wormhole_system_statics AS statics
@@ -65,7 +67,7 @@ def system_report(
             cursor.fetchone()
         )
         structure_losses, eviction_events = _load_eviction_intelligence(
-            cursor, system_id=system_id
+            cursor, system_id=system_id, ruleset_id=ruleset_id
         )
         score_rows_by_disposition: dict[str, list[tuple[Any, ...]]] = {}
         for disposition in (
@@ -81,6 +83,7 @@ def system_report(
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
                      AND score.config_version=%s
+                     AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
                      AND COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
@@ -93,6 +96,7 @@ def system_report(
                 (
                     system_id,
                     DEFAULT_RESIDENCY_CONFIG.version,
+                    ruleset_id,
                     disposition,
                     MAX_CANDIDATES_PER_GROUP,
                 ),
@@ -108,7 +112,8 @@ def system_report(
             None,
         )
         recent_interactions = _load_recent_interactions(
-            cursor, system_id=system_id, as_of=score_as_of
+            cursor, system_id=system_id, as_of=score_as_of,
+            ruleset_id=ruleset_id,
         )
         resident_activity_windows = _load_resident_activity_windows(
             cursor,
@@ -129,9 +134,10 @@ def system_report(
                LEFT JOIN corporations AS corporation
                  ON corporation.corporation_id=history.entity_id
                WHERE history.solar_system_id=%s AND history.entity_type='corporation'
+                 AND history.ruleset_id=%s
                  AND entity_id >= 2000000
                ORDER BY history.valid_from DESC""",
-            (system_id,),
+            (system_id, ruleset_id),
         )
         historical_residents = [
             {
@@ -147,7 +153,7 @@ def system_report(
             for row in cursor.fetchall()
         ]
         possible_past_residents = (
-            _load_possible_past_residents(cursor, system_id=system_id)
+            _load_possible_past_residents(cursor, system_id=system_id, ruleset_id=ruleset_id)
             if system[9] else []
         )
 
@@ -237,7 +243,7 @@ def system_report(
 
 
 def _load_eviction_intelligence(
-    cursor: Any, *, system_id: int
+    cursor: Any, *, system_id: int, ruleset_id: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return observed losses separately from inferred event assessments."""
     cursor.execute(
@@ -251,13 +257,14 @@ def _load_eviction_intelligence(
              LEFT JOIN corporations AS owner ON owner.corporation_id=loss.owner_corporation_id
              LEFT JOIN eve_type_classifications AS type_classification
                ON type_classification.type_id=loss.structure_type_id
-             LEFT JOIN structure_loss_correlations AS correlation USING(killmail_id)
+             LEFT JOIN structure_loss_correlations AS correlation
+               ON correlation.killmail_id=loss.killmail_id AND correlation.ruleset_id=%s
              LEFT JOIN corporations AS affected
                ON affected.corporation_id=correlation.affected_corporation_id
              WHERE loss.solar_system_id=%s
                AND loss.structure_tier IN ('high_residency','medium_utility')
              ORDER BY loss.occurred_at DESC,loss.killmail_id DESC""",
-        (system_id,),
+        (ruleset_id, system_id),
     )
     losses = [
         {
@@ -281,15 +288,16 @@ def _load_eviction_intelligence(
              FROM eviction_events AS event
              LEFT JOIN corporations AS corporation
                ON corporation.corporation_id=event.affected_corporation_id
-             LEFT JOIN eviction_event_structure_losses AS link USING(event_id)
+             LEFT JOIN eviction_event_structure_losses AS link
+               ON link.event_id=event.event_id AND link.ruleset_id=%s
              LEFT JOIN structure_loss_events AS linked_loss
                ON linked_loss.killmail_id=link.killmail_id
-             WHERE event.solar_system_id=%s
+             WHERE event.solar_system_id=%s AND event.ruleset_id=%s
              GROUP BY event.event_id,corporation.name
              HAVING count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
                IN ('high_residency','medium_utility')) > 0
              ORDER BY event.last_loss_at DESC,event.event_id DESC""",
-        (system_id,),
+        (ruleset_id, system_id, ruleset_id),
     )
     events = [
         {
@@ -306,7 +314,7 @@ def _load_eviction_intelligence(
 
 
 def _load_possible_past_residents(
-    cursor: Any, *, system_id: int
+    cursor: Any, *, system_id: int, ruleset_id: str
 ) -> list[dict[str, Any]]:
     """Surface home-capable losses without claiming confirmed residency or eviction."""
     cursor.execute(
@@ -318,7 +326,7 @@ def _load_possible_past_residents(
            LEFT JOIN corporations AS corporation
              ON corporation.corporation_id=loss.owner_corporation_id
            LEFT JOIN structure_loss_correlations AS correlation
-             ON correlation.killmail_id=loss.killmail_id
+             ON correlation.killmail_id=loss.killmail_id AND correlation.ruleset_id=%s
            WHERE loss.solar_system_id=%s
              AND loss.owner_corporation_id >= 2000000
              AND loss.structure_tier IN ('high_residency','medium_utility')
@@ -326,18 +334,21 @@ def _load_possible_past_residents(
                SELECT 1 FROM residency_history AS history
                WHERE history.solar_system_id=loss.solar_system_id
                  AND history.entity_type='corporation'
+                 AND history.ruleset_id=%s
                  AND history.entity_id=loss.owner_corporation_id)
              AND NOT EXISTS (
                SELECT 1 FROM corp_residency_scores AS score
                WHERE score.solar_system_id=loss.solar_system_id
                  AND score.corporation_id=loss.owner_corporation_id
                  AND score.config_version=%s
+                 AND score.ruleset_id=%s
                  AND score.feature_breakdown->>'disposition'='resident_candidate')
              AND NOT COALESCE(correlation.eligible_for_assessment
                AND correlation.affected_corporation_id IS DISTINCT FROM loss.owner_corporation_id,false)
            GROUP BY loss.owner_corporation_id,corporation.name
            ORDER BY max(loss.occurred_at) DESC,loss.owner_corporation_id""",
-        (system_id, DEFAULT_RESIDENCY_CONFIG.version),
+        (ruleset_id, system_id, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version,
+         ruleset_id),
     )
     return [
         {
@@ -435,7 +446,7 @@ def _load_resident_activity_windows(
 
 
 def _load_recent_interactions(
-    cursor: Any, *, system_id: int, as_of: date | None
+    cursor: Any, *, system_id: int, as_of: date | None, ruleset_id: str
 ) -> list[dict[str, Any]]:
     """Return unscored public combat against current likely residents."""
     if as_of is None:
@@ -444,11 +455,11 @@ def _load_recent_interactions(
     cursor.execute(
         """WITH resident_pool AS (
                  SELECT corporation_id FROM corp_residency_scores
-                 WHERE solar_system_id=%s AND config_version=%s
+                 WHERE solar_system_id=%s AND config_version=%s AND ruleset_id=%s
                    AND feature_breakdown->>'disposition'='resident_candidate'
                ), classified_pool AS (
                  SELECT corporation_id FROM corp_residency_scores
-                 WHERE solar_system_id=%s AND config_version=%s
+                 WHERE solar_system_id=%s AND config_version=%s AND ruleset_id=%s
                    AND feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident')
                ), opposing_events AS (
                  SELECT DISTINCT COALESCE(attacker.event_corporation_id,attacker.corporation_id) AS corporation_id,
@@ -516,8 +527,8 @@ def _load_recent_interactions(
                         opposing_events.corporation_id
                LIMIT %s""",
         (
-            system_id, DEFAULT_RESIDENCY_CONFIG.version,
-            system_id, DEFAULT_RESIDENCY_CONFIG.version,
+            system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
+            system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
             system_id, first_day, as_of + timedelta(days=1),
             system_id, first_day, as_of + timedelta(days=1),
             MAX_CANDIDATES_PER_GROUP,

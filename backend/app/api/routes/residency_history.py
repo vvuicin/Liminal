@@ -23,6 +23,7 @@ def _history(entity_type: Literal["corporation", "character"], entity_id: int, l
                  FROM residency_history AS history
                  JOIN wormhole_systems AS system USING(solar_system_id)
                  WHERE history.entity_type=%s AND history.entity_id=%s
+                   AND history.ruleset_id=(SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true)
                  ORDER BY history.valid_from DESC LIMIT %s""",
             (entity_type, entity_id, limit),
         )

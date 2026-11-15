@@ -14,6 +14,7 @@ from app.evictions.assessment import (
     EvictionStatus,
     assess_eviction,
 )
+from app.history.ruleset_pointer import resolve_ruleset_id
 
 
 @dataclass(frozen=True)
@@ -28,19 +29,21 @@ def refresh_eviction_events(
     *,
     as_of: datetime | None = None,
     config: EvictionAssessmentConfig = DEFAULT_EVICTION_CONFIG,
+    ruleset_id: str | None = None,
 ) -> EvictionMaterializationResult:
     """Idempotently group eligible public losses, then append one assessment."""
     as_of = as_of or datetime.now(UTC)
-    grouped = _group_eligible_losses(connection, config, as_of)
+    ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    grouped = _group_eligible_losses(connection, config, as_of, ruleset_id)
     assessed = 0
     likely = 0
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT event_id,affected_corporation_id,solar_system_id,first_loss_at,last_loss_at
                  FROM eviction_events
-                 WHERE first_loss_at <= %s
+                 WHERE first_loss_at <= %s AND ruleset_id=%s
                  ORDER BY first_loss_at,event_id""",
-            (as_of,),
+            (as_of, ruleset_id),
         )
         events = cursor.fetchall()
         for event_id, corp_id, system_id, first_loss_at, last_loss_at in events:
@@ -71,11 +74,12 @@ def refresh_eviction_events(
             )
             cursor.execute(
                 """INSERT INTO eviction_assessments
-                   (event_id,assessed_at,window_start,window_end,metrics,conclusion,config_version)
-                   VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s)""",
+                   (event_id,assessed_at,window_start,window_end,metrics,conclusion,config_version,ruleset_id)
+                   VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s)""",
                 (
                     event_id, as_of, first_loss_at - timedelta(days=config.pre_loss_days),
                     post_end, json.dumps(assessment.rationale), assessment.status.value, config.version,
+                    ruleset_id,
                 ),
             )
             if assessment.status is EvictionStatus.LIKELY_EVICTED:
@@ -86,10 +90,11 @@ def refresh_eviction_events(
                            departure_evidence=%s::jsonb
                        WHERE entity_type='corporation' AND entity_id=%s
                          AND solar_system_id=%s AND status='likely_moved_out'
+                         AND ruleset_id=%s
                          AND valid_from <= %s AND valid_to >= %s""",
                     (
                         json.dumps({"post_loss": post.evidence(), "eviction_event_id": str(event_id)}),
-                        corp_id, system_id, first_loss_at, first_loss_at,
+                        corp_id, system_id, ruleset_id, first_loss_at, first_loss_at,
                     ),
                 )
                 likely += 1
@@ -98,7 +103,8 @@ def refresh_eviction_events(
     return EvictionMaterializationResult(grouped, assessed, likely)
 
 
-def _group_eligible_losses(connection: Connection, config: EvictionAssessmentConfig, as_of: datetime) -> int:
+def _group_eligible_losses(connection: Connection, config: EvictionAssessmentConfig,
+                           as_of: datetime, ruleset_id: str) -> int:
     grouped = 0
     with connection.cursor() as cursor:
         cursor.execute(
@@ -106,19 +112,23 @@ def _group_eligible_losses(connection: Connection, config: EvictionAssessmentCon
                       correlation.affected_corporation_id,loss.owner_corporation_id
                  FROM structure_loss_events AS loss
                  JOIN structure_loss_correlations AS correlation USING(killmail_id)
-                 LEFT JOIN eviction_event_structure_losses AS linked USING(killmail_id)
+                 LEFT JOIN eviction_event_structure_losses AS linked
+                   ON linked.killmail_id=loss.killmail_id AND linked.ruleset_id=%s
                  WHERE correlation.eligible_for_assessment AND linked.killmail_id IS NULL
+                   AND correlation.ruleset_id=%s
+                   AND loss.structure_tier IN ('high_residency','medium_utility')
                    AND loss.occurred_at <= %s
                  ORDER BY loss.occurred_at,loss.killmail_id""",
-            (as_of,),
+            (ruleset_id, ruleset_id, as_of),
         )
         for killmail_id, occurred_at, system_id, corp_id, owner_corp_id in cursor.fetchall():
             cursor.execute(
                 """SELECT event_id FROM eviction_events
                    WHERE affected_corporation_id=%s AND solar_system_id=%s
+                     AND ruleset_id=%s
                      AND last_loss_at >= %s
                    ORDER BY last_loss_at DESC,event_id DESC LIMIT 1""",
-                (corp_id, system_id, occurred_at - timedelta(days=14)),
+                (corp_id, system_id, ruleset_id, occurred_at - timedelta(days=14)),
             )
             row = cursor.fetchone()
             if row:
@@ -135,16 +145,16 @@ def _group_eligible_losses(connection: Connection, config: EvictionAssessmentCon
                 cursor.execute(
                     """INSERT INTO eviction_events
                        (affected_corporation_id,structure_owner_corp_ids,solar_system_id,
-                        first_loss_at,last_loss_at,status,confidence,rationale)
+                        first_loss_at,last_loss_at,status,confidence,rationale,ruleset_id)
                        VALUES (%s,CASE WHEN %s IS NULL THEN '{}'::bigint[] ELSE ARRAY[%s]::bigint[] END,
-                               %s,%s,%s,'structure_lost',.2,'{}'::jsonb)
+                               %s,%s,%s,'structure_lost',.2,'{}'::jsonb,%s)
                        RETURNING event_id""",
-                    (corp_id, owner_corp_id, owner_corp_id, system_id, occurred_at, occurred_at),
+                    (corp_id, owner_corp_id, owner_corp_id, system_id, occurred_at, occurred_at, ruleset_id),
                 )
                 event_id = cursor.fetchone()[0]
             cursor.execute(
-                "INSERT INTO eviction_event_structure_losses(event_id,killmail_id) VALUES (%s,%s)",
-                (event_id, killmail_id),
+                "INSERT INTO eviction_event_structure_losses(event_id,killmail_id,ruleset_id) VALUES (%s,%s,%s)",
+                (event_id, killmail_id, ruleset_id),
             )
             grouped += 1
     connection.commit()

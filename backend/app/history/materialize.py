@@ -17,6 +17,7 @@ from app.history.character_scoring import (
 )
 from app.residency.materialize import refresh_corporation_residency_scores
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
+from app.history.ruleset_pointer import resolve_ruleset_id
 
 
 @dataclass(frozen=True)
@@ -31,9 +32,13 @@ def materialize_history_as_of(
     as_of: date,
     corporation_config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     character_config: CharacterHistoryConfig = DEFAULT_CHARACTER_HISTORY_CONFIG,
+    ruleset_id: str | None = None,
 ) -> HistoryMaterializationResult:
     """Write one idempotent public observation per qualifying entity/system."""
-    refresh_corporation_residency_scores(connection, as_of=as_of, config=corporation_config)
+    ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    refresh_corporation_residency_scores(
+        connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id
+    )
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
     observed_at = datetime.combine(as_of, time.min, UTC)
     written = 0
@@ -42,9 +47,9 @@ def materialize_history_as_of(
         cursor.execute(
             """SELECT corporation_id,solar_system_id,score,confidence
                  FROM corp_residency_scores
-                 WHERE config_version=%s
+                 WHERE config_version=%s AND ruleset_id=%s
                    AND feature_breakdown->>'disposition'='resident_candidate'""",
-            (corporation_config.version,),
+            (corporation_config.version, ruleset_id),
         )
         corporation_scores = cursor.fetchall()
         corporation_evidence: dict[int, dict[int, float]] = defaultdict(dict)
@@ -55,8 +60,9 @@ def materialize_history_as_of(
                 first_day, as_of, float(score), 0.0, float(score), float(confidence),
                 "resident", coverage.get(system_id, 0),
                 {"relationship": "corporation_direct"}, corporation_config.version,
+                ruleset_id,
             )
-            _ensure_current_history(cursor, "corporation", corporation_id, system_id, observed_at, float(confidence), corporation_config.version)
+            _ensure_current_history(cursor, "corporation", corporation_id, system_id, observed_at, float(confidence), corporation_config.version, ruleset_id)
             written += 1
         cursor.execute(
             """SELECT character_id,corporation_id,solar_system_id,day
@@ -89,11 +95,11 @@ def materialize_history_as_of(
                     cursor, "character", character_id, system_id, observed_at,
                     first_day, as_of, score.direct_score, score.corporation_score,
                     score.score, score.confidence, "resident", coverage.get(system_id, 0),
-                    score.evidence, character_config.version,
+                    score.evidence, character_config.version, ruleset_id,
                 )
-                _ensure_current_history(cursor, "character", character_id, system_id, observed_at, score.confidence, character_config.version)
+                _ensure_current_history(cursor, "character", character_id, system_id, observed_at, score.confidence, character_config.version, ruleset_id)
                 written += 1
-        _close_inactive_history(cursor, as_of)
+        _close_inactive_history(cursor, as_of, ruleset_id=ruleset_id)
     connection.commit()
     return HistoryMaterializationResult(as_of, written)
 
@@ -112,44 +118,47 @@ def _upsert_observation(cursor: Any, entity_type: str, entity_id: int, system_id
                         observed_at: datetime, first_day: date, as_of: date,
                         direct_score: float, corporation_score: float, score: float,
                         confidence: float, disposition: str, covered_days: int,
-                        evidence: dict[str, object], config_version: str) -> None:
+                        evidence: dict[str, object], config_version: str,
+                        ruleset_id: str) -> None:
     cursor.execute(
         """INSERT INTO residency_observations
            (entity_type,entity_id,solar_system_id,observed_at,window_start,window_end,
             direct_score,corporation_score,score,confidence,disposition,everef_covered_days,
-            coverage_ratio,evidence,config_version)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s)
-           ON CONFLICT (entity_type,entity_id,solar_system_id,observed_at,config_version)
+            coverage_ratio,evidence,config_version,ruleset_id)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s)
+           ON CONFLICT (entity_type,entity_id,solar_system_id,observed_at,config_version,ruleset_id)
            DO UPDATE SET direct_score=EXCLUDED.direct_score,corporation_score=EXCLUDED.corporation_score,
              score=EXCLUDED.score,confidence=EXCLUDED.confidence,disposition=EXCLUDED.disposition,
              everef_covered_days=EXCLUDED.everef_covered_days,coverage_ratio=EXCLUDED.coverage_ratio,
              evidence=EXCLUDED.evidence""",
         (entity_type, entity_id, system_id, observed_at, first_day, as_of, direct_score,
          corporation_score, score, confidence, disposition, covered_days,
-         min(1.0, covered_days / 90), json.dumps(evidence), config_version),
+         min(1.0, covered_days / 90), json.dumps(evidence), config_version, ruleset_id),
     )
 
 
 def _ensure_current_history(cursor: Any, entity_type: str, entity_id: int, system_id: int,
-                            observed_at: datetime, confidence: float, config_version: str) -> None:
+                            observed_at: datetime, confidence: float, config_version: str,
+                            ruleset_id: str) -> None:
     cursor.execute(
         """UPDATE residency_history SET last_observed_at=%s,last_evaluated_covered_day=%s,confidence=%s
            WHERE entity_type=%s AND entity_id=%s AND solar_system_id=%s
-             AND config_version=%s AND status='current_resident' AND valid_to IS NULL""",
-        (observed_at, observed_at.date(), confidence, entity_type, entity_id, system_id, config_version),
+             AND config_version=%s AND ruleset_id=%s
+             AND status='current_resident' AND valid_to IS NULL""",
+        (observed_at, observed_at.date(), confidence, entity_type, entity_id, system_id, config_version, ruleset_id),
     )
     if cursor.rowcount:
         return
     cursor.execute(
         """INSERT INTO residency_history
            (entity_type,entity_id,solar_system_id,valid_from,status,confidence,summary_evidence,
-            config_version,first_observed_at,last_observed_at,last_evaluated_covered_day)
-           VALUES (%s,%s,%s,%s,'current_resident',%s,'{}'::jsonb,%s,%s,%s,%s)""",
-        (entity_type, entity_id, system_id, observed_at, confidence, config_version, observed_at, observed_at, observed_at.date()),
+            config_version,first_observed_at,last_observed_at,last_evaluated_covered_day,ruleset_id)
+           VALUES (%s,%s,%s,%s,'current_resident',%s,'{}'::jsonb,%s,%s,%s,%s,%s)""",
+        (entity_type, entity_id, system_id, observed_at, confidence, config_version, observed_at, observed_at, observed_at.date(), ruleset_id),
     )
 
 
-def _close_inactive_history(cursor: Any, as_of: date) -> None:
+def _close_inactive_history(cursor: Any, as_of: date, *, ruleset_id: str = "legacy") -> None:
     """Close only established episodes with 21 completed EVE Ref archive days.
 
     Archive completion is global coverage evidence. R2Z2 rows are deliberately
@@ -158,7 +167,8 @@ def _close_inactive_history(cursor: Any, as_of: date) -> None:
     cursor.execute(
         """SELECT history_id,entity_type,entity_id,solar_system_id,last_observed_at
            FROM residency_history WHERE status='current_resident' AND valid_to IS NULL
-             AND last_observed_at IS NOT NULL"""
+             AND last_observed_at IS NOT NULL AND ruleset_id=%s""",
+        (ruleset_id,),
     )
     for history_id, entity_type, entity_id, system_id, last_observed_at in cursor.fetchall():
         cursor.execute(
@@ -175,8 +185,9 @@ def _close_inactive_history(cursor: Any, as_of: date) -> None:
                 """SELECT EXISTS(
                      SELECT 1 FROM eviction_events
                      WHERE affected_corporation_id=%s AND solar_system_id=%s
+                       AND ruleset_id=%s
                        AND status='likely_evicted')""",
-                (entity_id, system_id),
+                (entity_id, system_id, ruleset_id),
             )
             likely_evicted = cursor.fetchone()[0]
         status = "likely_evicted" if likely_evicted else "likely_moved_out"
