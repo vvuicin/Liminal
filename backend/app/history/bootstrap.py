@@ -146,7 +146,10 @@ def rebuild_historical_foundation(
                 # used to correlate historical losses; the second persists the
                 # resulting eviction conclusion into the episode.
                 materialize_fn(connection, as_of=observation_day)
-                refresh_structure_loss_correlations(connection)
+                refresh_structure_loss_correlations(
+                    connection,
+                    as_of=datetime.combine(observation_day, datetime.max.time(), UTC),
+                )
                 refresh_eviction_events(
                     connection,
                     as_of=datetime.combine(observation_day, datetime.max.time(), UTC),

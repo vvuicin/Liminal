@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
@@ -30,18 +30,46 @@ def refresh_structure_loss_correlations(
     *,
     config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     computed_at: datetime | None = None,
+    as_of: datetime | None = None,
 ) -> CorrelationMaterializationResult:
-    """Refresh public correlations; no eviction event or conclusion is created."""
+    """Correlate each loss with residents observed before that loss."""
+    cutoff = as_of or datetime.now(UTC)
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT loss.killmail_id,loss.solar_system_id,loss.owner_corporation_id,
                       loss.owner_alliance_id,loss.structure_tier,loss.co_defender_corp_ids,
-                      system.can_anchor_structures
+                      system.can_anchor_structures,loss.occurred_at
                  FROM structure_loss_events AS loss
                  JOIN wormhole_systems AS system USING(solar_system_id)
-                 ORDER BY loss.occurred_at,loss.killmail_id"""
+                 WHERE loss.occurred_at <= %s
+                 ORDER BY loss.occurred_at,loss.killmail_id""",
+            (cutoff,),
         )
         losses = cursor.fetchall()
+        cursor.execute(
+            """SELECT DISTINCT ON (loss.killmail_id,observation.entity_id)
+                      loss.killmail_id,observation.entity_id,corporation.alliance_id,
+                      observation.score,observation.confidence
+                 FROM structure_loss_events AS loss
+                 JOIN residency_observations AS observation
+                   ON observation.solar_system_id=loss.solar_system_id
+                  AND observation.entity_type='corporation'
+                  AND observation.disposition='resident'
+                  AND observation.config_version=%s
+                  AND observation.observed_at <= loss.occurred_at
+                  AND observation.observed_at >= loss.occurred_at - interval '21 days'
+                 LEFT JOIN corporations AS corporation
+                   ON corporation.corporation_id=observation.entity_id
+                 WHERE loss.occurred_at <= %s
+                 ORDER BY loss.killmail_id,observation.entity_id,
+                          observation.observed_at DESC""",
+            (config.version, cutoff),
+        )
+        residents_by_loss: dict[int, list[ResidentCandidate]] = {}
+        for killmail_id, corporation_id, alliance_id, score, confidence in cursor.fetchall():
+            residents_by_loss.setdefault(killmail_id, []).append(
+                ResidentCandidate(corporation_id, alliance_id, float(score), float(confidence))
+            )
         cursor.execute(
             """SELECT score.solar_system_id,score.corporation_id,
                       corporation.alliance_id,score.score,score.confidence
@@ -65,7 +93,12 @@ def refresh_structure_loss_correlations(
                     owner_alliance_id=row[3], tier=StructureTier(row[4]),
                     co_defender_corp_ids=tuple(row[5]), can_anchor_structures=row[6],
                 ),
-                tuple(residents_by_system.get(row[1], [])),
+                tuple(
+                    residents_by_loss.get(row[0], [])
+                    or (residents_by_system.get(row[1], [])
+                        if as_of is None and row[7] >= cutoff - timedelta(days=30)
+                        else [])
+                ),
             )
             for row in losses
         ]

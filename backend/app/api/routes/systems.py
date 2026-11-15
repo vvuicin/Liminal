@@ -122,17 +122,21 @@ def system_report(
             ],
         )
         cursor.execute(
-            """SELECT entity_id,valid_from,valid_to,status,confidence,
-                      summary_evidence,config_version
-               FROM residency_history
-               WHERE solar_system_id=%s AND entity_type='corporation'
+            """SELECT history.entity_id,history.valid_from,history.valid_to,
+                      history.status,history.confidence,history.summary_evidence,
+                      history.config_version,corporation.name
+               FROM residency_history AS history
+               LEFT JOIN corporations AS corporation
+                 ON corporation.corporation_id=history.entity_id
+               WHERE history.solar_system_id=%s AND history.entity_type='corporation'
                  AND entity_id >= 2000000
-               ORDER BY valid_from DESC""",
+               ORDER BY history.valid_from DESC""",
             (system_id,),
         )
         historical_residents = [
             {
                 "corporation_id": row[0],
+                "corporation_name": row[7],
                 "valid_from": row[1],
                 "valid_to": row[2],
                 "status": row[3],

@@ -103,7 +103,7 @@ type SystemReport = {
   current_likely_residents: Candidate[];
   potential_residents: Candidate[];
   recent_interactions: RecentInteraction[];
-  historical_residents: { corporation_id: number; valid_from: string; valid_to: string | null; status: string; confidence: number }[];
+  historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
   eviction_events: EvictionEvent[];
   coverage: { covered_system_days: number; first_day: string | null; last_day: string | null; everef_system_days: number; r2z2_events: number };
@@ -195,6 +195,16 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
   </article>;
 }
 
+function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
+  const status = resident.status === "likely_evicted" ? "Likely evicted"
+    : resident.status === "likely_moved_out" ? "Likely moved out"
+    : "Recorded resident";
+  return <article className="candidate-card historical-resident">
+    <div className="candidate-heading"><div><p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /></div><div className="confidence"><strong>{percent(resident.confidence)}</strong><span>confidence</span></div></div>
+    <dl className="evidence-grid"><div><dt>First confirmed</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
+  </article>;
+}
+
 function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
   const groupName = interaction.corporation_name ?? `Corporation ${interaction.corporation_id}`;
   return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · opposing killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} involving a likely resident in this system.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? `Killmail ${killmail.killmail_id}`} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
@@ -207,7 +217,7 @@ function RecentInteractionCard({ interaction }: { interaction: RecentInteraction
 
 function evictionLabel(status: EvictionEvent["status"]) {
   if (status === "possible_eviction") return "Potentially Evicted";
-  if (status === "likely_evicted") return "Evicted";
+  if (status === "likely_evicted") return "Likely Evicted";
   return status.replaceAll("_", " ");
 }
 
@@ -252,7 +262,8 @@ function IntelligenceApp() {
       <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
-      <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <div className="candidate-list">{report.current_likely_residents.slice(0, RESIDENT_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</div> : <p className="section-empty">{report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
+      <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <div className="candidate-list">{report.current_likely_residents.slice(0, RESIDENT_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</div> : <p className="section-empty">{report.historical_residents.length ? "No current resident meets the recent-activity threshold. Past residency appears below." : report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
+      {report.historical_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">RESIDENCY TIMELINE</p><h2>Recorded residents</h2></div><span>{report.historical_residents.length} RECORDED</span></div><div className="candidate-list">{report.historical_residents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</div></section>}
       {report.potential_residents.length > 0 && <section className="section-block subdued"><div className="section-heading"><div><p className="eyebrow">02 · LOWER CONFIDENCE</p><h2>Potential residents</h2></div><span>{report.potential_residents.length} OBSERVED</span></div><div className="candidate-list">{report.potential_residents.slice(0, VISITOR_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="potential" />)}</div></section>}
       <section className="section-block visitors"><div className="section-heading"><div><p className="eyebrow">03 · SEPARATE FROM RESIDENCY</p><h2>Recent interactions</h2></div><span>{report.recent_interactions.length > VISITOR_LIMIT ? `TOP ${VISITOR_LIMIT} / ${report.recent_interactions.length}` : `${report.recent_interactions.length} OBSERVED`}</span></div>{report.recent_interactions.length ? <div className="candidate-list compact">{report.recent_interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in this 90-day window.</p>}</section>
       <EvictionIntelligence report={report} />

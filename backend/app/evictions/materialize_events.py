@@ -31,13 +31,16 @@ def refresh_eviction_events(
 ) -> EvictionMaterializationResult:
     """Idempotently group eligible public losses, then append one assessment."""
     as_of = as_of or datetime.now(UTC)
-    grouped = _group_eligible_losses(connection, config)
+    grouped = _group_eligible_losses(connection, config, as_of)
     assessed = 0
     likely = 0
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT event_id,affected_corporation_id,solar_system_id,first_loss_at,last_loss_at
-                 FROM eviction_events ORDER BY first_loss_at,event_id"""
+                 FROM eviction_events
+                 WHERE first_loss_at <= %s
+                 ORDER BY first_loss_at,event_id""",
+            (as_of,),
         )
         events = cursor.fetchall()
         for event_id, corp_id, system_id, first_loss_at, last_loss_at in events:
@@ -46,13 +49,14 @@ def refresh_eviction_events(
                 first_loss_at.date() - timedelta(days=config.pre_loss_days),
                 first_loss_at.date(),
             )
-            post_end = min(
-                as_of.date(),
-                first_loss_at.date() + timedelta(days=config.post_loss_observation_days),
+            post_start = last_loss_at.date() + timedelta(days=1)
+            post_end = max(
+                post_start,
+                min(as_of.date(), post_start + timedelta(days=config.post_loss_observation_days)),
             )
-            post = _activity_window(cursor, corp_id, system_id, first_loss_at.date(), post_end)
+            post = _activity_window(cursor, corp_id, system_id, post_start, post_end)
             assessment = assess_eviction(
-                first_loss_at=first_loss_at, as_of=as_of,
+                first_loss_at=last_loss_at, as_of=as_of,
                 affected_corporation_id=corp_id, pre_loss=pre, post_loss=post, config=config,
             )
             cursor.execute(
@@ -75,13 +79,26 @@ def refresh_eviction_events(
                 ),
             )
             if assessment.status is EvictionStatus.LIKELY_EVICTED:
+                cursor.execute(
+                    """UPDATE residency_history
+                       SET status='likely_evicted',
+                           departure_reason='eligible_structure_loss_and_inactivity',
+                           departure_evidence=%s::jsonb
+                       WHERE entity_type='corporation' AND entity_id=%s
+                         AND solar_system_id=%s AND status='likely_moved_out'
+                         AND valid_from <= %s AND valid_to >= %s""",
+                    (
+                        json.dumps({"post_loss": post.evidence(), "eviction_event_id": str(event_id)}),
+                        corp_id, system_id, first_loss_at, first_loss_at,
+                    ),
+                )
                 likely += 1
             assessed += 1
     connection.commit()
     return EvictionMaterializationResult(grouped, assessed, likely)
 
 
-def _group_eligible_losses(connection: Connection, config: EvictionAssessmentConfig) -> int:
+def _group_eligible_losses(connection: Connection, config: EvictionAssessmentConfig, as_of: datetime) -> int:
     grouped = 0
     with connection.cursor() as cursor:
         cursor.execute(
@@ -91,7 +108,9 @@ def _group_eligible_losses(connection: Connection, config: EvictionAssessmentCon
                  JOIN structure_loss_correlations AS correlation USING(killmail_id)
                  LEFT JOIN eviction_event_structure_losses AS linked USING(killmail_id)
                  WHERE correlation.eligible_for_assessment AND linked.killmail_id IS NULL
-                 ORDER BY loss.occurred_at,loss.killmail_id"""
+                   AND loss.occurred_at <= %s
+                 ORDER BY loss.occurred_at,loss.killmail_id""",
+            (as_of,),
         )
         for killmail_id, occurred_at, system_id, corp_id, owner_corp_id in cursor.fetchall():
             cursor.execute(
