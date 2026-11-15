@@ -62,13 +62,19 @@ test("first installation hides search while database setup runs", () => {
 
 test("browser tab uses the Liminal crosshair instead of a letter favicon", async () => {
   const index = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(index, /<link rel="icon" type="image\/svg\+xml" href="\/liminal-crosshair\.svg"/);
+  assert.match(index, /<link rel="icon" type="image\/svg\+xml" href="\/liminal-crosshair\.svg\?v=2"/);
+  assert.match(index, /<link rel="icon" type="image\/png" sizes="32x32" href="\/liminal-crosshair-32\.png\?v=2"/);
 
   const favicon = await readFile(new URL("../public/liminal-crosshair.svg", import.meta.url), "utf8");
   assert.match(favicon, /viewBox="0 0 144 144"/);
   assert.match(favicon, /M17\.1189 98\.6853V126\.881/);
   assert.match(favicon, /fill="#E9E100"/);
   assert.doesNotMatch(favicon, /<text|>L</);
+
+  const png = await readFile(new URL("../public/liminal-crosshair-32.png", import.meta.url));
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png.readUInt32BE(16), 32);
+  assert.equal(png.readUInt32BE(20), 32);
 });
 
 test("a later rebuild shows progress and keeps search available", () => {
