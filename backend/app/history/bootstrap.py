@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Callable
+from typing import Callable, Collection
 from urllib.error import HTTPError
 
 from psycopg2.extensions import connection as Connection
@@ -12,7 +12,10 @@ from app.activity.aggregates import aggregate_day
 from app.cli.run_live_ingestion import import_day
 from app.evictions.materialize import refresh_structure_loss_correlations
 from app.evictions.materialize_events import refresh_eviction_events
+from app.history.character_scoring import DEFAULT_CHARACTER_HISTORY_CONFIG
+from app.history.everef_index import available_archive_days
 from app.history.materialize import materialize_history_as_of
+from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
 
 HISTORICAL_FOUNDATION_LOCK_ID = 673_913_105
 
@@ -21,7 +24,6 @@ HISTORICAL_FOUNDATION_LOCK_ID = 673_913_105
 class HistoricalFoundationConfig:
     lookback_days: int = 365
     observation_interval_days: int = 7
-    max_calendar_span_days: int = 730
     run_key: str = "historical_residency_foundation"
 
 
@@ -54,13 +56,12 @@ def rebuild_historical_foundation(
     import_day_fn: Callable[[Connection, set[int], date], object] = import_day,
     aggregate_day_fn: Callable[[Connection, date], object] = aggregate_day,
     materialize_fn: Callable[..., object] = materialize_history_as_of,
+    archive_days_fn: Callable[[date, int, Collection[date]], tuple[date, ...]] = available_archive_days,
     resume: bool = False,
 ) -> HistoricalFoundationResult:
     """Import the newest available archive days, preserving uncovered gaps."""
     as_of = as_of or datetime.now(UTC).date()
     days = complete_archive_days(as_of, config)
-    if config.max_calendar_span_days < config.lookback_days:
-        raise ValueError("maximum calendar span must cover the requested archive count")
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_lock(%s)", (HISTORICAL_FOUNDATION_LOCK_ID,))
         if not cursor.fetchone()[0]:
@@ -75,17 +76,6 @@ def rebuild_historical_foundation(
             if resume:
                 days = _calendar_days(existing[1], existing[2])
         cursor.execute(
-            """SELECT day FROM archive_import_runs WHERE status='completed'
-                 AND day BETWEEN %s AND %s""", (days[0], days[-1]),
-        )
-        completed_days = {row[0] for row in cursor.fetchall()}
-        cursor.execute(
-            """SELECT day FROM archive_import_runs WHERE status='failed'
-                 AND error LIKE 'HTTP Error 404:%%' AND day BETWEEN %s AND %s""",
-            (days[0], days[-1]),
-        )
-        missing_days = {row[0] for row in cursor.fetchall()}
-        cursor.execute(
             """INSERT INTO historical_residency_runs
                (run_key,lookback_days,requested_start_day,requested_end_day,status,started_at,completed_at,failure_summary)
                VALUES (%s,%s,%s,%s,'running',CURRENT_TIMESTAMP,NULL,NULL)
@@ -98,49 +88,50 @@ def rebuild_historical_foundation(
         jspace_ids = {row[0] for row in cursor}
     connection.commit()
     try:
-        for day in days:
-            if day in completed_days or day in missing_days:
-                continue
-            try:
-                import_day_fn(connection, jspace_ids, day)
-            except HTTPError as error:
-                if error.code != 404:
-                    raise
-                missing_days.add(day)
-                continue
-            aggregate_day_fn(connection, day)
-            connection.commit()
-            completed_days.add(day)
-        while len(completed_days) < config.lookback_days:
-            if len(days) >= config.max_calendar_span_days:
-                raise RuntimeError("not enough available EVE Ref archives within the maximum calendar span")
-            earlier = days[0] - timedelta(days=1)
-            days = (earlier, *days)
+        excluded: set[date] = set()
+        completed_days: set[date] = set()
+        while True:
+            selected = archive_days_fn(days[-1], config.lookback_days, excluded)
+            if (len(selected) != config.lookback_days or tuple(sorted(set(selected))) != selected
+                    or selected[-1] > days[-1] or any(day in excluded for day in selected)):
+                raise ValueError("EVE Ref archive index returned an invalid selection")
+            days = _calendar_days(selected[0], days[-1])
             with connection.cursor() as cursor:
                 cursor.execute(
                     "UPDATE historical_residency_runs SET requested_start_day=%s WHERE run_key=%s",
-                    (earlier, config.run_key),
+                    (days[0], config.run_key),
                 )
-            connection.commit()
-            try:
-                import_day_fn(connection, jspace_ids, earlier)
-            except HTTPError as error:
-                if error.code != 404:
-                    raise
-                missing_days.add(earlier)
-                continue
-            aggregate_day_fn(connection, earlier)
-            connection.commit()
-            completed_days.add(earlier)
-        if len(completed_days) > config.lookback_days:
-            selected_start = sorted(completed_days, reverse=True)[config.lookback_days - 1]
-            days = _calendar_days(selected_start, days[-1])
-            with connection.cursor() as cursor:
                 cursor.execute(
-                    "UPDATE historical_residency_runs SET requested_start_day=%s WHERE run_key=%s",
-                    (selected_start, config.run_key),
+                    """SELECT day FROM archive_import_runs WHERE status='completed'
+                         AND day BETWEEN %s AND %s""", (days[0], days[-1]),
                 )
+                completed_days.update(row[0] for row in cursor.fetchall())
             connection.commit()
+            missing_this_pass = False
+            for day in selected:
+                if day in completed_days:
+                    continue
+                try:
+                    import_day_fn(connection, jspace_ids, day)
+                except HTTPError as error:
+                    if error.code != 404:
+                        raise
+                    excluded.add(day)
+                    missing_this_pass = True
+                    continue
+                aggregate_day_fn(connection, day)
+                connection.commit()
+                completed_days.add(day)
+            if not missing_this_pass:
+                break
+        # A failed or interrupted run may already have written later episodes.
+        # Replay must begin from a clean lineage or early dates can move an
+        # existing episode's last-observed timestamp backwards.
+        versions = (DEFAULT_RESIDENCY_CONFIG.version, DEFAULT_CHARACTER_HISTORY_CONFIG.version)
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM residency_observations WHERE config_version IN (%s,%s)", versions)
+            cursor.execute("DELETE FROM residency_history WHERE config_version IN (%s,%s)", versions)
+        connection.commit()
         materialized = 0
         for offset, observation_day in enumerate(days, start=1):
             if offset % config.observation_interval_days == 0 or observation_day == days[-1]:

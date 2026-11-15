@@ -46,16 +46,15 @@ automatically once the historical foundation completes. The first build can
 take hours. The progress count covers downloaded archive days; processing the
 residency history continues after all days are downloaded.
 
-Follow `docker compose logs -f bootstrap foundation` for setup details. If an
-EVE Ref archive day is missing (404), the foundation leaves that day uncovered
-and imports the next older available archive instead. It keeps walking backward
-until 365 actual archives have been imported, then builds the history. It
-never treats a missing day as evidence of inactivity. The search screen remains
-unavailable until the historical build completes. Other failures are shown as
-needing attention. Re-running `docker compose up --build` resumes the same
-database volume and archive selection. The importer stops with an explicit
-error if it cannot find 365 archives within 730 calendar days; adjust
-`--max-calendar-span-days` for a manual rebuild if needed.
+Follow `docker compose logs -f bootstrap foundation` for setup details. The
+foundation reads EVE Ref's public yearly archive indexes and selects the newest
+365 archive entries through the last complete UTC day. Missing dates are left
+uncovered; if a listed file itself returns 404, it selects the next older entry.
+It never treats a missing day as evidence of inactivity. The search screen
+remains unavailable until historical reconstruction completes. Source outages
+and other failures are shown as needing attention, and the foundation service
+retries automatically. Re-running `docker compose up --build` resumes the same
+database volume and fixed end date without downloading completed archives again.
 
 If EVE Ref temporarily rate-limits archive downloads, the importer waits and
 retries the current day before continuing. By default it allows 20 retries

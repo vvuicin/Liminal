@@ -61,6 +61,7 @@ def _rate_limit_delay(error: HTTPError, retry_index: int) -> float:
 def open_archive_with_rate_limit_retry(
     url: str,
     *,
+    method: str = "GET",
     timeout: int = 120,
     retry_limit: int | None = None,
     transport: Callable = urlopen,
@@ -69,7 +70,7 @@ def open_archive_with_rate_limit_retry(
     """Open an EVE Ref archive, pausing only for temporary rate limits."""
     if retry_limit is None:
         retry_limit = eve_ref_rate_limit_retry_limit()
-    request = Request(url, headers={"User-Agent": "Liminal/0.1"})
+    request = Request(url, headers={"User-Agent": "Liminal/0.1"}, method=method)
     for attempt in range(retry_limit + 1):
         try:
             return transport(request, timeout=timeout)

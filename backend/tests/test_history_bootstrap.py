@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 from urllib.error import HTTPError
 
 import pytest
@@ -18,6 +18,16 @@ def test_foundation_enumerates_exact_prior_complete_utc_days() -> None:
     assert len(days) == 365
     assert days[0] == date(2025, 11, 14)
     assert days[-1] == date(2026, 11, 13)
+
+
+def _available(end: date, count: int, excluded=()) -> tuple[date, ...]:
+    selected = []
+    day = end
+    while len(selected) < count:
+        if day not in excluded:
+            selected.append(day)
+        day -= timedelta(days=1)
+    return tuple(reversed(selected))
 
 
 class _Cursor:
@@ -88,6 +98,7 @@ def test_failure_is_persisted_and_prevents_completed_status(monkeypatch) -> None
             connection, as_of=date(2026, 11, 14), config=config,
             import_day_fn=fail_on_second_day, aggregate_day_fn=lambda *_: None,
             materialize_fn=lambda *_args, **_kwargs: None,
+            archive_days_fn=_available,
         )
 
     statements = "\n".join(sql for sql, _ in connection.executed)
@@ -101,6 +112,7 @@ def test_foundation_refuses_concurrent_lock() -> None:
         rebuild_historical_foundation(
             _Connection(locked=False), as_of=date(2026, 11, 14),
             config=HistoricalFoundationConfig(lookback_days=1),
+            archive_days_fn=_available,
         )
 
 
@@ -122,6 +134,7 @@ def test_missing_archive_is_replaced_by_next_older_available_day(monkeypatch) ->
         config=HistoricalFoundationConfig(lookback_days=3, observation_interval_days=1),
         import_day_fn=import_archive, aggregate_day_fn=lambda _, day: aggregated.append(day),
         materialize_fn=lambda _, *, as_of: materialized.append(as_of),
+        archive_days_fn=_available,
     )
     assert imported == [date(2026, 11, 11), date(2026, 11, 12), date(2026, 11, 13), date(2026, 11, 10)]
     assert date(2026, 11, 12) not in aggregated
@@ -147,26 +160,38 @@ def test_resume_skips_known_missing_day_and_extends_saved_range(monkeypatch) -> 
         import_day_fn=lambda _, _systems, day: imported.append(day),
         aggregate_day_fn=lambda *_: None,
         materialize_fn=lambda *_args, **_kwargs: None,
+        archive_days_fn=lambda _end, _count, _excluded=():
+            (date(2026, 11, 10), date(2026, 11, 11), date(2026, 11, 13)),
     )
 
     assert result.completed
     assert imported == [date(2026, 11, 10)]
+    assert any("DELETE FROM residency_observations WHERE config_version" in sql
+               for sql, _ in connection.executed)
+    assert any("DELETE FROM residency_history WHERE config_version" in sql
+               for sql, _ in connection.executed)
     assert any("requested_start_day=%s" in sql and params[0] == date(2026, 11, 10)
                for sql, params in connection.executed if params)
 
 
-def test_foundation_fails_instead_of_claiming_coverage_when_archives_run_out() -> None:
+def test_foundation_fails_instead_of_claiming_coverage_when_source_has_too_few_archives() -> None:
     connection = _Connection()
 
     def missing_archive(_connection, _systems, _day):
         raise HTTPError("https://data.everef.net/missing", 404, "Not Found", {}, None)
 
-    with pytest.raises(RuntimeError, match="not enough available EVE Ref archives"):
+    def exhausted(end, count, excluded=()):
+        if excluded:
+            raise RuntimeError("EVE Ref lists fewer than 2 available archives")
+        return _available(end, count)
+
+    with pytest.raises(RuntimeError, match="fewer than 2 available archives"):
         rebuild_historical_foundation(
             connection, as_of=date(2026, 11, 14),
-            config=HistoricalFoundationConfig(lookback_days=2, max_calendar_span_days=3),
+            config=HistoricalFoundationConfig(lookback_days=2),
             import_day_fn=missing_archive, aggregate_day_fn=lambda *_: None,
             materialize_fn=lambda *_args, **_kwargs: None,
+            archive_days_fn=exhausted,
         )
     assert not any("UPDATE historical_residency_runs SET status='completed'" in sql
                    for sql, _ in connection.executed)
