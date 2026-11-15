@@ -28,6 +28,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     single_day_opponent_id = 21009994
     multi_day_opponent_id = 21009993
     as_of = date(2026, 10, 30)
+    report_time = datetime(2026, 10, 30, 18, tzinfo=UTC)
     activity_days = (
         date(2026, 8, 21), date(2026, 8, 28), date(2026, 9, 4), date(2026, 9, 11),
         date(2026, 9, 18), date(2026, 9, 25), date(2026, 10, 2), date(2026, 10, 22),
@@ -94,9 +95,11 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
         connection.commit()
         refresh_corporation_residency_scores(connection, as_of=as_of)
         for killmail_id, occurred_at, opponent_id in (
-            (88009991, datetime(2026, 10, 27, 12, tzinfo=UTC), multi_day_opponent_id),
-            (88009992, datetime(2026, 10, 28, 12, tzinfo=UTC), multi_day_opponent_id),
-            (88009993, datetime(2026, 10, 29, 12, tzinfo=UTC), single_day_opponent_id),
+            (88009991, datetime(2026, 10, 29, 17, 59, tzinfo=UTC), multi_day_opponent_id),
+            (88009992, datetime(2026, 10, 29, 20, tzinfo=UTC), multi_day_opponent_id),
+            (88009993, datetime(2026, 10, 30, 12, tzinfo=UTC), multi_day_opponent_id),
+            (88009994, datetime(2026, 10, 30, 15, tzinfo=UTC), single_day_opponent_id),
+            (88009995, datetime(2026, 10, 30, 18, 1, tzinfo=UTC), single_day_opponent_id),
         ):
             cursor.execute(
                 """INSERT INTO killmails
@@ -116,10 +119,12 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     monkeypatch.setattr(
         systems_routes, "connect_database", lambda: psycopg2.connect(url)
     )
+    monkeypatch.setattr(systems_routes, "_utc_now", lambda: report_time, raising=False)
     client = TestClient(app)
     response = client.get("/api/v1/systems/J123456")
     assert response.status_code == 200
     payload = response.json()
+    assert payload["recent_interactions_as_of"] == "2026-10-30T18:00:00Z"
     assert payload["system"]["j_name"] == "J123456"
     assert (
         payload["current_likely_residents"][0]["corporation_id"]
@@ -140,11 +145,11 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     assert interaction["corporation_id"] == multi_day_opponent_id
     assert interaction["opposing_killmails"] == 2
     assert interaction["interaction_days"] == 2
-    assert interaction["latest_interaction_at"] == "2026-10-28T12:00:00Z"
-    assert interaction["killmail_ids"] == [88009992, 88009991]
+    assert interaction["latest_interaction_at"] == "2026-10-30T12:00:00Z"
+    assert interaction["killmail_ids"] == [88009993, 88009992]
     assert [preview["killmail_id"] for preview in interaction["killmails"]] == [
+        88009993,
         88009992,
-        88009991,
     ]
     assert interaction["killmails"][0]["ship_type_id"] == 587
     assert interaction["killmails"][0]["victim_corporation_name"] is None
@@ -186,10 +191,10 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
 
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         cursor.execute(
-            "DELETE FROM killmail_participants WHERE killmail_id BETWEEN 88009991 AND 88009993"
+            "DELETE FROM killmail_participants WHERE killmail_id BETWEEN 88009991 AND 88009995"
         )
         cursor.execute(
-            "DELETE FROM killmails WHERE killmail_id BETWEEN 88009991 AND 88009993"
+            "DELETE FROM killmails WHERE killmail_id BETWEEN 88009991 AND 88009995"
         )
         cursor.execute(
             "DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v11'"

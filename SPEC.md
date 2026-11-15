@@ -20,7 +20,7 @@ Hard boundaries:
 The running application provides:
 
 - First-run setup with an immediately available progress page. Search remains hidden until CCP reference setup, 365 archive imports, and historical materialization finish.
-- A System Search page for a six-digit J-system or Thera. It shows system metadata, likely and potential current corporation residents, recorded former residents, possible past residents from home-capable structure losses, recent opposing interactions, public structure losses, eviction assessments, coverage, and limitations.
+- A System Search page for a six-digit J-system or Thera. It shows system metadata, likely and potential current corporation residents, recorded former residents, possible past residents from home-capable structure losses, recent opposing interactions from the previous 24 hours, public structure losses, eviction assessments, coverage, and limitations.
 - Read-only API history by corporation ID and character ID, with separate corporation/system and character/system evidence. The web UI does **not** yet offer corporation or character search pages.
 - Resumable EVE Ref foundation import, sequential zKillboard R2Z2 live polling, daily EVE Ref catch-up, automatic maintenance, batch name resolution, and candidate history replay after rule changes.
 - A versioned public historical projection with an active pointer. Later rebuilds leave the last completed view searchable and show update progress. One previous projection is kept for rollback.
@@ -38,13 +38,13 @@ The full Character Search experience, mobility/operating-profile UI, EVE SSO, an
 | backend/app/maintenance/ and observability/ | Monthly partitions, retention, ingestion counters, operational snapshots. |
 | backend/app/cli/ | Operator commands used by Docker services and manual verification. |
 | backend/migrations/versions/ | Alembic PostgreSQL migrations; 0019 is the current migration head at this baseline. |
-| worker/app/main.py | Long-running UTC scheduler for live ingestion, catch-up, maintenance, and current-score refresh. |
+| worker/app/live.py and worker/app/main.py | Independent six-second R2Z2 polling and the UTC scheduler for catch-up, maintenance, and current-score refresh. |
 | frontend/src/App.tsx, styles.css, vite.config.ts | React/TypeScript System Search and setup UI; Vite proxies /api to the backend. |
 | docker-compose.yml, docker-compose.dev.yml | Portable service graph and optional live-code development override. |
 | backend/tests/, frontend/tests/, worker/tests/ | Unit, integration, and UI checks; database tests require real PostgreSQL. |
 | scripts/probe_sources.py and tests/fixtures/source_contracts/ | Read-only source probes and sanitized response-shape fixtures, never production combat evidence. |
 
-Docker Compose services are db (PostgreSQL 16), backend (FastAPI on 8000), frontend (Vite on 3000), bootstrap (one-shot migration and reference setup), foundation (one-shot 365-day build), names (continuous ESI resolution), history (ruleset watcher), and worker (scheduler). The browser and API start while setup is in progress. bootstrap must complete before foundation; history and worker start only after foundation completes successfully. Docker uses a persistent named PostgreSQL volume. A volume is not a backup.
+Docker Compose services are db (PostgreSQL 16), backend (FastAPI on 8000), frontend (Vite on 3000), bootstrap (one-shot migration and reference setup), foundation (one-shot 365-day build), names (continuous ESI resolution), live (continuous R2Z2 polling), history (ruleset watcher), and worker (daily scheduler). The browser and API start while setup is in progress. bootstrap must complete before foundation, names, and live. The live service ingests R2Z2 events during the historical build independently of long-running daily jobs. The history watcher and daily worker start after foundation completes successfully. Docker uses a persistent named PostgreSQL volume. A volume is not a backup.
 
 For a portable installation, from the project root:
 
@@ -68,22 +68,22 @@ The dev override bind-mounts backend and frontend code and enables backend reloa
 4. Each completed day is marked in archive_import_runs and data_coverage_daily and has its daily aggregates recomputed. The foundation then reconstructs historical observations and conclusions at approximately weekly checkpoints (every seventh calendar day plus the last day), including date-specific corporation and character scoring, structure-loss correlation, and eviction assessment.
 5. historical_residency_runs records running, failed, or completed state. Completion is written only after all selected days and materialization succeed; the completed row is the durable first-run readiness marker. The build uses a PostgreSQL advisory lock. The CLI automatically resumes an existing incomplete run using its saved date range and skips completed archive days. Docker retries the one-shot foundation service after failures; inspect the failure before assuming a source is recoverable.
 
-The initial foundation is a long-running operation. Its archive count is a count of *available completed archives*, not an unbroken calendar interval. The progress API counts imported days; historical processing may continue after the count reaches 365.
+The initial foundation is a long-running operation. The live service keeps ingesting new R2Z2 events during this build, even though search is still gated. Its archive count is a count of *available completed archives*, not an unbroken calendar interval. The progress API counts imported days; historical processing may continue after the count reaches 365.
 
 ## 5. Continuous ingestion and scheduling
 
-The worker's UTC schedule is defined in worker/app/main.py:
+The live and daily-worker UTC schedules are defined in worker/app/live.py and worker/app/main.py:
 
 | Work | Frequency / trigger | Behavior |
 | --- | --- | --- |
-| R2Z2 live poll | Every 6 seconds if the previous poll is idle | Read sequence.json, then numbered events in order; persist ingestion_cursors. Requests are paced at 10 per second by default, capped at the source's 15-per-second ceiling. A missing next numbered event stops that poll without moving past it. |
+| R2Z2 live service | Every 6 seconds if the previous poll is idle, including during first-run setup and long daily jobs | Read sequence.json, then numbered events in order; persist ingestion_cursors. Requests are paced at 10 per second by default, capped at the source's 15-per-second ceiling. A missing next numbered event stops that poll without moving past it. |
 | Names and metrics | Once per minute in worker; separate names service also loops | Resolve pending IDs in ESI bulk batches; refresh bounded operational snapshots. The names service sleeps about 5 seconds after productive batches, otherwise about 30 seconds. |
-| EVE Ref catch-up | Once daily at 02:00 UTC | Find every uncompleted archive day in the preceding 90 calendar days, import available archives, and retry missing days on later runs. A 404 leaves that day uncovered and does not stop later days; other errors fail the run. Then refresh scores, correlations, evictions, and historical state. |
-| Retention | Once daily at or after 03:00 UTC | Prune raw payloads, coverage and archive tracking outside the rolling window; create future monthly partitions and drop expired partitions. A replay lock defers maintenance; worker retries after 10 minutes. |
-| Current score snapshot | Every 15 minutes | Refresh residency scores, holding-corp structure-loss correlations, eviction events, then residency scores again so confirmed eviction changes are reflected promptly. |
+| EVE Ref catch-up | Once daily at 02:00 UTC after foundation completion | Find every uncompleted archive day in the preceding 90 calendar days, import available archives, and retry missing days on later runs. A 404 leaves that day uncovered and does not stop later days; other errors fail the run. Then refresh scores, correlations, evictions, and historical state. |
+| Retention | Once daily at or after 03:00 UTC after foundation completion | Prune raw payloads, coverage and archive tracking outside the rolling window; create future monthly partitions and drop expired partitions. A replay lock defers maintenance; worker retries after 10 minutes. |
+| Current score snapshot | Every 15 minutes after foundation completion | Refresh residency scores, holding-corp structure-loss correlations, eviction events, then residency scores again so confirmed eviction changes are reflected promptly. |
 | History rule watcher | Every 60 seconds after foundation | Compare current scoring/eviction fingerprint with active ruleset; replay a candidate on change. |
 
-R2Z2 and EVE Ref overlap intentionally. The killmails primary key is (killmail_id, occurred_at), and ingestion uses ON CONFLICT DO NOTHING; participants also have a conflict-safe key. A duplicate source event does not become a second killmail. Counters in ingestion_source_stats distinguish seen, accepted, rejected, and deduplicated events. New source facts record per-day revisions for history replay. R2Z2 supplies timely *positive* evidence; only a completed EVE Ref archive supplies a covered day for absence-based conclusions. Rate limits honor Retry-After where available and use bounded retry/backoff settings.
+R2Z2 and EVE Ref overlap intentionally. The killmails primary key is (killmail_id, occurred_at), and ingestion uses ON CONFLICT DO NOTHING; participants also have a conflict-safe key. A duplicate source event does not become a second killmail. Counters in ingestion_source_stats distinguish seen, accepted, rejected, and deduplicated events. New source facts record per-day revisions for history replay. R2Z2 supplies timely *positive* evidence; only a completed EVE Ref archive supplies a covered day for absence-based conclusions. The application polls promptly after source publication, but cannot control when zKillboard publishes a killmail. Rate limits honor Retry-After where available and use bounded retry/backoff settings.
 
 ## 6. Evidence, scoring, and history
 
@@ -139,11 +139,11 @@ All active routes have the /api/v1 prefix:
 | GET /api/v1/healthz | HTTP process liveness. |
 | GET /api/v1/readyz | Database connectivity; returns 503 when unavailable. It does not mean the 365-day foundation is complete. |
 | GET /api/v1/setup-status | First-run phase, imported/required days, active/candidate rulesets, replay checkpoints and errors. |
-| GET /api/v1/systems/{J123456 or Thera} | System metadata, current/potential residents, historical and possible past residents, interactions, covered days, public structure losses and eviction assessments. |
+| GET /api/v1/systems/{J123456 or Thera} | System metadata, current/potential residents, historical and possible past residents, opposing interactions from the 24 hours ending at request time, the interaction snapshot timestamp, covered days, public structure losses and eviction assessments. |
 | GET /api/v1/corporations/{id}/residency-history | Active-ruleset corporation/system episodes by ID; NPC corporations are rejected. |
 | GET /api/v1/characters/{id}/residency-history | Active-ruleset direct character/system episodes by ID. |
 
-The frontend checks setup status every 5 seconds. On first install it displays progress and hides search until phase=ready. During later candidate replay it leaves the last completed search results visible and displays an updating notice. A system report refreshes every 15 seconds while names are pending. Unresolved corporations are labeled “Corporation name pending”; a numeric ID must not replace the display name. The interface separates observed losses from inferred eviction conclusions, hides Tier 3 structure clutter, and links public killmails to zKillboard. It is a responsive dark HUD using CSS variables in frontend/src/styles.css (orange accent, muted blue, high-contrast focus, reduced-motion support). Update that file and its tests when changing visual behavior.
+The frontend checks setup status every 5 seconds. On first install it displays progress and hides search until phase=ready. During later candidate replay it leaves the last completed search results visible and displays an updating notice. An open system report refreshes every 60 seconds, or every 15 seconds while names are pending. Recent Interactions is recalculated from the 24 hours immediately before each response and shows its update timestamp; the rest of the residency report continues to use its own scoring windows. Unresolved corporations are labeled “Corporation name pending”; a numeric ID must not replace the display name. The interface separates observed losses from inferred eviction conclusions, hides Tier 3 structure clutter, and links public killmails to zKillboard. It is a responsive dark HUD using CSS variables in frontend/src/styles.css (orange accent, muted blue, high-contrast focus, reduced-motion support). Update that file and its tests when changing visual behavior.
 
 ## 10. Operations and troubleshooting
 
@@ -151,7 +151,7 @@ Use the project root for these commands. Check the browser, API, and service sta
 
 ~~~sh
 docker compose ps -a
-docker compose logs --tail=100 bootstrap foundation names history worker
+docker compose logs --tail=100 bootstrap foundation names live history worker
 curl http://localhost:8000/api/v1/healthz
 curl http://localhost:8000/api/v1/readyz
 curl http://localhost:8000/api/v1/setup-status

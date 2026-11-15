@@ -109,6 +109,7 @@ type SystemReport = {
   current_likely_residents: Candidate[];
   potential_residents: Candidate[];
   recent_interactions: RecentInteraction[];
+  recent_interactions_as_of: string;
   historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number; evidence: { window_limited?: boolean } }[];
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
@@ -238,6 +239,11 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
   return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>{losses.length > 0 && <div className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss" key={loss.killmail_id}><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier === "high_residency" ? "UPWELL" : "POS CONTROL TOWER"}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? "Corporation name pending" : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? "Corporation name pending"}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</article>)}</div>}{events.length > 0 && <div className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status}`} key={event.event_id}><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? "Corporation name pending" : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></article>)}</div>}{losses.length === 0 && <p className="section-empty">No public Upwell or POS Control Tower losses are recorded for this system.</p>}</section>;
 }
 
+function RecentInteractionsSection({ interactions, asOf }: { interactions: RecentInteraction[]; asOf: string }) {
+  const count = interactions.length;
+  return <section className="section-block visitors"><div className="section-heading"><div><p className="eyebrow">03 · SEPARATE FROM RESIDENCY</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {count > VISITOR_LIMIT ? `TOP ${VISITOR_LIMIT} / ${count}` : `${count} OBSERVED`}</span></div><p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · Refreshes every minute.</p>{count ? <div className="candidate-list compact">{interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in the last 24 hours.</p>}</section>;
+}
+
 function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const [query, setQuery] = useState("J231710");
   const [report, setReport] = useState<SystemReport | null>(null);
@@ -256,8 +262,8 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
         || (loss.affected_corporation_id && !loss.affected_corporation_name))
       || report.eviction_events.some((event) =>
         event.affected_corporation_id && !event.affected_corporation_name);
-    if (!unresolved) return;
     const system = report.system.j_name;
+    const refreshIntervalMs = unresolved ? 15000 : 60000;
     const timer = window.setInterval(async () => {
       try {
         const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`, { cache: "no-store" });
@@ -266,7 +272,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
           setReport((current) => current?.system.j_name === system ? next : current);
         }
       } catch { /* Keep the last report while names resolve. */ }
-    }, 15000);
+    }, refreshIntervalMs);
     return () => window.clearInterval(timer);
   }, [report]);
 
@@ -275,7 +281,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     if (!/^(J\d{6}|Thera)$/.test(system)) { setReport(null); setError("Enter a six-digit system number, such as 231710, or Thera."); return; }
     setQuery(system); setError(null); setIsLoading(true);
     try {
-      const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`);
+      const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`, { cache: "no-store" });
       if (response.status === 404) throw new Error("That J-space system is not in the reference data.");
       if (!response.ok) throw new Error("The system report could not be loaded. Please try again.");
       setReport(await response.json() as SystemReport);
@@ -311,10 +317,10 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
       {report.historical_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">RESIDENCY TIMELINE</p><h2>Recorded residents</h2></div><span>{report.historical_residents.length} RECORDED</span></div><div className="candidate-list">{report.historical_residents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</div></section>}
       {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">STRUCTURE EVIDENCE</p><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><div className="candidate-list">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</div></section>}
       {report.potential_residents.length > 0 && <section className="section-block subdued"><div className="section-heading"><div><p className="eyebrow">02 · LOWER CONFIDENCE</p><h2>Potential residents</h2></div><span>{report.potential_residents.length} OBSERVED</span></div><div className="candidate-list">{report.potential_residents.slice(0, VISITOR_LIMIT).map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="potential" />)}</div></section>}
-      <section className="section-block visitors"><div className="section-heading"><div><p className="eyebrow">03 · SEPARATE FROM RESIDENCY</p><h2>Recent interactions</h2></div><span>{report.recent_interactions.length > VISITOR_LIMIT ? `TOP ${VISITOR_LIMIT} / ${report.recent_interactions.length}` : `${report.recent_interactions.length} OBSERVED`}</span></div>{report.recent_interactions.length ? <div className="candidate-list compact">{report.recent_interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in this 90-day window.</p>}</section>
+      <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} />
       <EvictionIntelligence report={report} />
     </div>}
   </main>;
 }
 
-export { App, IntelligenceApp, CorporationIdentity };
+export { App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection };

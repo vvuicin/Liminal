@@ -8,7 +8,6 @@ import time
 from datetime import UTC, datetime
 
 import psycopg2
-from live_poll import LivePollSupervisor
 
 from app.esi.client import EsiCircuitOpen, EsiClient
 from app.identity.resolver import BulkNameResolver, PostgresResolutionRepository
@@ -18,8 +17,6 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger(__name__)
 running = True
 esi_client = EsiClient()
-live_poll = LivePollSupervisor()
-LIVE_POLL_INTERVAL_SECONDS = 6.0
 
 
 def resolve_pending_entities() -> None:
@@ -58,12 +55,10 @@ def stop_worker(_signal: int, _frame: object) -> None:
     global running
     logger.info("Worker shutdown requested")
     running = False
-    live_poll.stop()
 
 
 signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
-next_live_poll_at = 0.0
 last_housekeeping_minute: int | None = None
 last_catchup_day = None
 last_maintenance_day = None
@@ -73,18 +68,6 @@ logger.info("Liminal worker started")
 while running:
     now = datetime.now(UTC)
     monotonic_now = time.monotonic()
-    # R2Z2 requires at least six seconds after an unavailable next item. The
-    # child also applies a shared 10 requests/second request pacer while it
-    # catches up, so this frequent check stays below the source's ceiling.
-    if monotonic_now >= next_live_poll_at:
-        next_live_poll_at = monotonic_now + LIVE_POLL_INTERVAL_SECONDS
-        if not live_poll.start_if_idle(
-            lambda: subprocess.Popen(
-                ["python", "-m", "app.cli.run_live_ingestion", "live"],
-                env=os.environ.copy(),
-            )
-        ):
-            logger.info("R2Z2 live poll is still waiting; continuing independent worker work")
     if now.minute != last_housekeeping_minute:
         last_housekeeping_minute = now.minute
         # Resolution is a separate job after ingestion; the ingestion path

@@ -20,6 +20,11 @@ services:
       - ./backend/app:/app/backend/app
       - ./worker/app:/app/worker/app
 
+  live:
+    volumes:
+      - ./backend/app:/app/backend/app
+      - ./worker/app:/app/worker/app
+
   frontend:
     environment:
       CHOKIDAR_USEPOLLING: "true"

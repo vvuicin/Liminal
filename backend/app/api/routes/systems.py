@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 import psycopg2
@@ -21,6 +21,10 @@ MAX_CANDIDATES_PER_GROUP = 24
 def connect_database() -> psycopg2.extensions.connection:
     """Open a short-lived public-reporting connection."""
     return psycopg2.connect(settings.database_url, connect_timeout=2)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 @router.get("/systems/{j_name}")
@@ -114,8 +118,9 @@ def system_report(
             ),
             None,
         )
+        recent_interactions_as_of = _utc_now()
         recent_interactions = _load_recent_interactions(
-            cursor, system_id=system_id, as_of=score_as_of,
+            cursor, system_id=system_id, observed_at=recent_interactions_as_of,
             ruleset_id=ruleset_id,
         )
         resident_activity_windows = _load_resident_activity_windows(
@@ -225,6 +230,7 @@ def system_report(
         "current_likely_residents": current_likely_residents,
         "potential_residents": potential_residents,
         "recent_interactions": recent_interactions,
+        "recent_interactions_as_of": recent_interactions_as_of.isoformat().replace("+00:00", "Z"),
         "historical_residents": historical_residents,
         "possible_past_residents": possible_past_residents,
         "observed_facts": {
@@ -459,12 +465,10 @@ def _load_resident_activity_windows(
 
 
 def _load_recent_interactions(
-    cursor: Any, *, system_id: int, as_of: date | None, ruleset_id: str
+    cursor: Any, *, system_id: int, observed_at: datetime, ruleset_id: str
 ) -> list[dict[str, Any]]:
-    """Return unscored public combat against current likely residents."""
-    if as_of is None:
-        return []
-    first_day = as_of - timedelta(days=DEFAULT_RESIDENCY_CONFIG.window_days - 1)
+    """Return public opposing combat in the 24 hours before this request."""
+    window_start = observed_at - timedelta(hours=24)
     cursor.execute(
         """WITH resident_pool AS (
                  SELECT corporation_id FROM corp_residency_scores
@@ -486,7 +490,7 @@ def _load_recent_interactions(
                    AND COALESCE(attacker.event_corporation_id,attacker.corporation_id) >= 2000000
                    AND COALESCE(attacker.event_corporation_id,attacker.corporation_id)<>resident.corporation_id
                    AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(attacker.event_corporation_id,attacker.corporation_id))
-                   AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+                   AND killmail.occurred_at >= %s AND killmail.occurred_at <= %s
                  UNION
                  SELECT DISTINCT COALESCE(victim.event_corporation_id,victim.corporation_id),
                         killmail.killmail_id,killmail.occurred_at,killmail.occurred_at::date
@@ -499,7 +503,7 @@ def _load_recent_interactions(
                    AND COALESCE(victim.event_corporation_id,victim.corporation_id) >= 2000000
                    AND COALESCE(victim.event_corporation_id,victim.corporation_id)<>resident.corporation_id
                    AND NOT EXISTS (SELECT 1 FROM classified_pool WHERE corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id))
-                   AND killmail.occurred_at >= %s AND killmail.occurred_at < %s
+                   AND killmail.occurred_at >= %s AND killmail.occurred_at <= %s
                )
                SELECT opposing_events.corporation_id,corporation.name,corporation.alliance_id,alliance.name,
                       count(DISTINCT (opposing_events.killmail_id,opposing_events.occurred_at)),
@@ -542,8 +546,8 @@ def _load_recent_interactions(
         (
             system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
             system_id, DEFAULT_RESIDENCY_CONFIG.version, ruleset_id,
-            system_id, first_day, as_of + timedelta(days=1),
-            system_id, first_day, as_of + timedelta(days=1),
+            system_id, window_start, observed_at,
+            system_id, window_start, observed_at,
             MAX_CANDIDATES_PER_GROUP,
         ),
     )

@@ -16,7 +16,7 @@ const componentModule = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(
   require, componentModule, componentModule.exports
 );
-const { App, IntelligenceApp, CorporationIdentity } = componentModule.exports;
+const { App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection } = componentModule.exports;
 
 test("first installation hides search while database setup runs", () => {
   const html = renderToStaticMarkup(React.createElement(App));
@@ -44,4 +44,14 @@ test("resolved corporations show names without numeric ID subtitles", () => {
   }));
   assert.match(html, /The Order of Omerta/);
   assert.doesNotMatch(html, /CORP·\d+/);
+});
+
+test("recent interactions section shows a rolling 24-hour window", () => {
+  const html = renderToStaticMarkup(React.createElement(RecentInteractionsSection, {
+    interactions: [], asOf: "2026-10-30T18:00:00Z",
+  }));
+  assert.match(html, /Recent interactions/);
+  assert.match(html, /LAST 24 HOURS/);
+  assert.match(html, /No opposing interactions with likely residents were observed in the last 24 hours/);
+  assert.doesNotMatch(html, /90-day window/);
 });

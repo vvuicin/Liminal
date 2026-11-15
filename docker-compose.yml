@@ -71,6 +71,20 @@ services:
       bootstrap:
         condition: service_completed_successfully
 
+  live:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    command: ["python", "/app/worker/app/live.py"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
+      R2Z2_RATE_LIMIT_RETRY_LIMIT: ${R2Z2_RATE_LIMIT_RETRY_LIMIT:-20}
+      R2Z2_REQUESTS_PER_SECOND: ${R2Z2_REQUESTS_PER_SECOND:-10}
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
   history:
     build: ./backend
     command: ["python", "-m", "app.cli.rebuild_history_ruleset", "--watch"]
@@ -95,8 +109,6 @@ services:
       MAINTENANCE_RUN_RETENTION_DAYS: ${MAINTENANCE_RUN_RETENTION_DAYS:-30}
       FUTURE_PARTITION_MONTHS: ${FUTURE_PARTITION_MONTHS:-2}
       HISTORY_TUNING_MODE: ${HISTORY_TUNING_MODE:-true}
-      R2Z2_RATE_LIMIT_RETRY_LIMIT: ${R2Z2_RATE_LIMIT_RETRY_LIMIT:-20}
-      R2Z2_REQUESTS_PER_SECOND: ${R2Z2_REQUESTS_PER_SECOND:-10}
     depends_on:
       foundation:
         condition: service_completed_successfully
