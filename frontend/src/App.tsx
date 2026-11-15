@@ -644,7 +644,6 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
       <div className="examples"><span>QUICK·SCAN</span>{EXAMPLES.map((example) => <button type="button" key={example} onClick={() => void search(example)}>{example}</button>)}</div>
     </section>
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
-    {!report && !error && !isLoading && <section className="empty-state"><span className="reticle" aria-hidden="true">⌖</span><p className="eyebrow">AWAITING TARGET</p><h2>Enter a wormhole system</h2><p>Search a J-code, Thera, or a named Drifter system to inspect public-combat residency candidates, interactions, coverage, and evidence limitations.</p></section>}
     {report && <div className="report" aria-live="polite">
       <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>
       <ReferenceSection reference={report.reference} />

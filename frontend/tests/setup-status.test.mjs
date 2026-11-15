@@ -84,6 +84,20 @@ test("a later rebuild shows progress and keeps search available", () => {
   assert.match(html, /system-search/);
 });
 
+test("ready search view does not render an empty-state filler section", () => {
+  const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+    setup: {
+      phase: "ready", message: "Database ready", completed_days: 365,
+      required_days: 365, active_ruleset: "history-current",
+      candidate_ruleset: null, history_phase: "ready",
+      completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
+    },
+  }));
+
+  assert.match(html, /system-search/);
+  assert.doesNotMatch(html, /empty-state|AWAITING TARGET|Enter a wormhole system/);
+});
+
 test("resolved corporations show names without numeric ID subtitles", () => {
   const html = renderToStaticMarkup(React.createElement(CorporationIdentity, {
     corporationId: 98648714, name: "The Order of Omerta", alliance: null,
