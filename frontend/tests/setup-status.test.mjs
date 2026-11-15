@@ -138,6 +138,10 @@ test("search controls sit in the masthead beside the logo", () => {
   assert.doesNotMatch(html, /class="search-hero"/);
 });
 
+test("masthead search controls are aligned to the right edge", () => {
+  assert.match(styles, /\.masthead-search \{ margin-left: auto;/);
+});
+
 test("system reports omit the telemetry readout strip", () => {
   assert.doesNotMatch(source, /className="system-readout"/);
 });
