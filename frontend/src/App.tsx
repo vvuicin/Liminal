@@ -189,7 +189,7 @@ function isk(value: number | null) {
 
 function CorporationIdentity({ corporationId, name, alliance }: { corporationId: number; name: string | null; alliance: Alliance | null }) {
   const displayName = name ?? "Corporation name pending";
-  return <div className="corporation-identity"><span className="status-square" aria-hidden="true" /><img className="corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=64`} alt="" /><div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3>{name && <p className="entity-id">CORP·{corporationId}</p>}{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
+  return <div className="corporation-identity"><span className="status-square" aria-hidden="true" /><img className="corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=64`} alt="" /><div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
 }
 
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
@@ -317,4 +317,4 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
-export { App, IntelligenceApp };
+export { App, IntelligenceApp, CorporationIdentity };

@@ -16,7 +16,7 @@ const componentModule = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(
   require, componentModule, componentModule.exports
 );
-const { App, IntelligenceApp } = componentModule.exports;
+const { App, IntelligenceApp, CorporationIdentity } = componentModule.exports;
 
 test("first installation hides search while database setup runs", () => {
   const html = renderToStaticMarkup(React.createElement(App));
@@ -36,4 +36,12 @@ test("a later rebuild shows progress and keeps search available", () => {
   assert.match(html, /Updating history/);
   assert.match(html, /12 of 53 history checkpoints complete/);
   assert.match(html, /system-search/);
+});
+
+test("resolved corporations show names without numeric ID subtitles", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationIdentity, {
+    corporationId: 98648714, name: "The Order of Omerta", alliance: null,
+  }));
+  assert.match(html, /The Order of Omerta/);
+  assert.doesNotMatch(html, /CORP·\d+/);
 });
