@@ -138,6 +138,10 @@ test("search controls sit in the masthead beside the logo", () => {
   assert.doesNotMatch(html, /class="search-hero"/);
 });
 
+test("system reports omit the telemetry readout strip", () => {
+  assert.doesNotMatch(source, /className="system-readout"/);
+});
+
 test("resolved corporations show names without numeric ID subtitles", () => {
   const html = renderToStaticMarkup(React.createElement(CorporationIdentity, {
     corporationId: 98648714, name: "The Order of Omerta", alliance: null,
