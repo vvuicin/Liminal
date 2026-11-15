@@ -147,8 +147,8 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
         88009991,
     ]
     assert interaction["killmails"][0]["ship_type_id"] == 587
-    assert interaction["killmails"][0]["victim_corporation_name"] == "Corporation 21009999"
-    assert interaction["killmails"][0]["final_blow_corporation_name"] == "Corporation 21009993"
+    assert interaction["killmails"][0]["victim_corporation_name"] is None
+    assert interaction["killmails"][0]["final_blow_corporation_name"] is None
     candidate = payload["current_likely_residents"][0]
     assert set(candidate) == {
         "corporation_id", "corporation_name", "alliance", "score", "confidence", "disposition",

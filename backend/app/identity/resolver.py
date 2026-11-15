@@ -48,21 +48,23 @@ class PostgresResolutionRepository:
         self.connection = connection
 
     def pending(self, limit: int) -> list[EntityRef]:
+        refs: list[EntityRef] = []
         with self.connection.cursor() as cursor:
-            cursor.execute(
-                """SELECT category, entity_id FROM (
-                     SELECT 'character' AS category, character_id AS entity_id FROM characters
-                       WHERE resolution_status='pending' AND character_id > 0
-                     UNION ALL
-                     SELECT 'corporation', corporation_id FROM corporations
-                       WHERE resolution_status='pending' AND corporation_id >= 2000000
-                     UNION ALL
-                     SELECT 'alliance', alliance_id FROM alliances
-                       WHERE resolution_status='pending' AND alliance_id > 0
-                   ) pending_entities ORDER BY category, entity_id LIMIT %s""",
-                (limit,),
-            )
-            return [EntityRef(row[0], row[1]) for row in cursor.fetchall()]
+            for category, minimum_id in (
+                ("corporation", 2000000), ("alliance", 1), ("character", 1)
+            ):
+                remaining = limit - len(refs)
+                if not remaining:
+                    break
+                table, id_column = CATEGORY_TABLES[category]
+                cursor.execute(
+                    f"SELECT {id_column} FROM {table} "
+                    f"WHERE resolution_status='pending' AND {id_column} >= %s "
+                    f"ORDER BY {id_column} LIMIT %s",
+                    (minimum_id, remaining),
+                )
+                refs.extend(EntityRef(category, row[0]) for row in cursor.fetchall())
+        return refs
 
     def _update(self, ref: EntityRef, *, status: str, name: str | None = None) -> None:
         table, id_column = CATEGORY_TABLES[ref.category]

@@ -217,8 +217,8 @@ Keep in a dedicated PostgreSQL schema (`private_follow`) separate from public re
 8. **Classify structure tiers, NPC corps, and utility ships from SDE metadata:**
    - Filter out NPC corporations (`corporation_id < 2000000`) from `corp_system_daily`.
    - Identify structure losses only when victim `category_id` / `group_id` matches player-owned structures, categorized into tiers:
-     - `high_residency`: Upwell Citadels (`Astrahus`, `Fortizar`, `Keepstar` / Faction Fortizars) and Engineering Complexes (`Raitaru`, `Azbel`, `Sotiyo`).
-     - `medium_utility`: Upwell Refineries (`Athanor`, `Tatara`) and Starbase Control Towers (POS).
+     - `high_residency`: All player Upwell Citadels, Engineering Complexes, and Refineries, including `Athanor` and `Tatara`.
+     - `medium_utility`: Starbase Control Towers (POS).
      - `low_poco_pos`: Customs Offices (POCOs) and secondary Starbase structures.
    - Record `co_defender_corp_ids` on `structure_loss_events` (any player corporation `>= 2000000` that lost ships in the same system within `±6 hours` fighting the same attackers) to link holding-corp structure losses to the system's active resident PvP corporation.
    - Flag participant losses of **home-utility ships** (`is_home_utility_signal = true`) such as rolling HICs/battleships, industrials/haulers (e.g., `Epithal`, `Tayra`, `Badger`, `Iteron`, DSTs/BRs), mining barges/exhumers, scanning/covops frigates, ratting marauders/dreads/praxises, and capsules.
@@ -274,7 +274,7 @@ Evaluate configurable windows against the affected resident corporation(s), init
 | Day 21 onward | Confirm `likely_evicted` only when the qualifying correlated resident has zero observed local active days after the loss, with adequate baseline and coverage; otherwise retain `possible_eviction` for reduced but continuing activity |
 | Beyond day 30 | Longer-term confirmation and possible relocation |
 
-Compare post-loss local active days, active pilots, losses/encounters, and persistence against the baseline while accounting for data coverage and the corporation’s normal killmail frequency. Weight `high_residency` structure losses (`Fortizar`, `Keepstar`, `Azbel`, `Sotiyo`, `Astrahus`, `Raitaru`) higher than `medium_utility` losses (`Athanor`, `Tatara`, `POS`). Independently look for sustained activity elsewhere as possible relocation evidence.
+Compare post-loss local active days, active pilots, losses/encounters, and persistence against the baseline while accounting for data coverage and the corporation’s normal killmail frequency. Weight `high_residency` Upwell losses higher than `medium_utility` POS Control Tower losses. Independently look for sustained activity elsewhere as possible relocation evidence.
 
 State rules:
 

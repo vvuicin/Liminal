@@ -146,6 +146,10 @@ def system_report(
             }
             for row in cursor.fetchall()
         ]
+        possible_past_residents = (
+            _load_possible_past_residents(cursor, system_id=system_id)
+            if system[9] else []
+        )
 
     candidates_by_disposition = {
         disposition: [_serialize_score_row(row) for row in rows]
@@ -208,6 +212,7 @@ def system_report(
         "potential_residents": potential_residents,
         "recent_interactions": recent_interactions,
         "historical_residents": historical_residents,
+        "possible_past_residents": possible_past_residents,
         "observed_facts": {
             "public_structure_loss_count": len(structure_losses),
             "structure_losses": structure_losses,
@@ -250,6 +255,7 @@ def _load_eviction_intelligence(
              LEFT JOIN corporations AS affected
                ON affected.corporation_id=correlation.affected_corporation_id
              WHERE loss.solar_system_id=%s
+               AND loss.structure_tier IN ('high_residency','medium_utility')
              ORDER BY loss.occurred_at DESC,loss.killmail_id DESC""",
         (system_id,),
     )
@@ -269,13 +275,19 @@ def _load_eviction_intelligence(
         """SELECT event.event_id,event.affected_corporation_id,corporation.name,
                   event.first_loss_at,event.last_loss_at,event.status,event.confidence,
                   event.rationale,event.pre_loss_metrics,event.post_loss_metrics,
-                  event.last_assessed_at,count(link.killmail_id)
+                  event.last_assessed_at,
+                  count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
+                    IN ('high_residency','medium_utility'))
              FROM eviction_events AS event
              LEFT JOIN corporations AS corporation
                ON corporation.corporation_id=event.affected_corporation_id
              LEFT JOIN eviction_event_structure_losses AS link USING(event_id)
+             LEFT JOIN structure_loss_events AS linked_loss
+               ON linked_loss.killmail_id=link.killmail_id
              WHERE event.solar_system_id=%s
              GROUP BY event.event_id,corporation.name
+             HAVING count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
+               IN ('high_residency','medium_utility')) > 0
              ORDER BY event.last_loss_at DESC,event.event_id DESC""",
         (system_id,),
     )
@@ -291,6 +303,51 @@ def _load_eviction_intelligence(
         for row in cursor.fetchall()
     ]
     return losses, events
+
+
+def _load_possible_past_residents(
+    cursor: Any, *, system_id: int
+) -> list[dict[str, Any]]:
+    """Surface home-capable losses without claiming confirmed residency or eviction."""
+    cursor.execute(
+        """SELECT loss.owner_corporation_id,corporation.name,
+                  count(*) AS loss_count,min(loss.occurred_at),max(loss.occurred_at),
+                  count(*) FILTER (WHERE loss.structure_tier='high_residency'),
+                  count(*) FILTER (WHERE loss.structure_tier='medium_utility')
+           FROM structure_loss_events AS loss
+           LEFT JOIN corporations AS corporation
+             ON corporation.corporation_id=loss.owner_corporation_id
+           LEFT JOIN structure_loss_correlations AS correlation
+             ON correlation.killmail_id=loss.killmail_id
+           WHERE loss.solar_system_id=%s
+             AND loss.owner_corporation_id >= 2000000
+             AND loss.structure_tier IN ('high_residency','medium_utility')
+             AND NOT EXISTS (
+               SELECT 1 FROM residency_history AS history
+               WHERE history.solar_system_id=loss.solar_system_id
+                 AND history.entity_type='corporation'
+                 AND history.entity_id=loss.owner_corporation_id)
+             AND NOT EXISTS (
+               SELECT 1 FROM corp_residency_scores AS score
+               WHERE score.solar_system_id=loss.solar_system_id
+                 AND score.corporation_id=loss.owner_corporation_id
+                 AND score.config_version=%s
+                 AND score.feature_breakdown->>'disposition'='resident_candidate')
+             AND NOT COALESCE(correlation.eligible_for_assessment
+               AND correlation.affected_corporation_id IS DISTINCT FROM loss.owner_corporation_id,false)
+           GROUP BY loss.owner_corporation_id,corporation.name
+           ORDER BY max(loss.occurred_at) DESC,loss.owner_corporation_id""",
+        (system_id, DEFAULT_RESIDENCY_CONFIG.version),
+    )
+    return [
+        {
+            "corporation_id": row[0], "corporation_name": row[1],
+            "structure_loss_count": row[2], "first_loss_at": row[3],
+            "last_loss_at": row[4], "tier_1_losses": row[5],
+            "tier_2_losses": row[6],
+        }
+        for row in cursor.fetchall()
+    ]
 
 
 def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -427,12 +484,12 @@ def _load_recent_interactions(
                       jsonb_agg(jsonb_build_object(
                         'killmail_id', opposing_events.killmail_id,
                         'occurred_at', opposing_events.occurred_at,
-                        'victim_name', COALESCE(victim_character.name, CASE WHEN victim.character_id IS NOT NULL THEN CONCAT('Character ', victim.character_id) END),
-                        'victim_corporation_name', COALESCE(victim_corporation.name, CONCAT('Corporation ', COALESCE(victim.event_corporation_id, victim.corporation_id))),
+                        'victim_name', victim_character.name,
+                        'victim_corporation_name', victim_corporation.name,
                         'ship_name', victim_ship.type_name,
                         'ship_type_id', victim.ship_type_id,
-                        'final_blow_name', COALESCE(final_blow_character.name, CASE WHEN final_blow.character_id IS NOT NULL THEN CONCAT('Character ', final_blow.character_id) END),
-                        'final_blow_corporation_name', COALESCE(final_blow_corporation.name, CONCAT('Corporation ', COALESCE(final_blow.event_corporation_id, final_blow.corporation_id))),
+                        'final_blow_name', final_blow_character.name,
+                        'final_blow_corporation_name', final_blow_corporation.name,
                         'final_blow_ship_name', final_blow_ship.type_name,
                         'total_value', COALESCE(NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric, NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
                       ) ORDER BY opposing_events.occurred_at DESC)

@@ -31,8 +31,7 @@ UTILITY_GROUPS = {
 }
 RATTING_GROUPS = {"Dreadnought", "Marauder"}
 RATTING_TYPES = {"Praxis"}
-HIGH_STRUCTURE_NAMES = {"Astrahus", "Fortizar", "Keepstar", "Raitaru", "Azbel", "Sotiyo"}
-MEDIUM_STRUCTURE_NAMES = {"Athanor", "Tatara"}
+UPWELL_STRUCTURE_GROUPS = {"Citadel", "Engineering Complex", "Refinery"}
 
 
 @dataclass(frozen=True)
@@ -74,9 +73,9 @@ def classify_type(
     is_ratting = group_name in RATTING_GROUPS or type_name in RATTING_TYPES
     is_utility = group_name in UTILITY_GROUPS or type_name in RATTING_TYPES
     structure_tier = None
-    if type_name in HIGH_STRUCTURE_NAMES or "Fortizar" in type_name:
+    if category_id == 65 and group_name in UPWELL_STRUCTURE_GROUPS:
         structure_tier = "high_residency"
-    elif type_name in MEDIUM_STRUCTURE_NAMES or "Control Tower" in type_name:
+    elif category_id == 23 and group_name == "Control Tower":
         structure_tier = "medium_utility"
     elif "Customs Office" in type_name or (
         (category_id == 23 or group_name in {"Starbase", "Starbase Structure"})
@@ -175,6 +174,19 @@ def upsert_type_classifications(
                       classification.is_home_utility_signal)"""
         )
         if changed_type_ids:
+            cursor.execute(
+                """UPDATE structure_loss_events AS loss SET
+                     structure_tier=classification.structure_tier
+                   FROM eve_type_classifications AS classification
+                   WHERE loss.structure_type_id=classification.type_id
+                     AND loss.structure_type_id = ANY(%s)
+                     AND classification.structure_tier IS NOT NULL
+                     AND loss.structure_tier IS DISTINCT FROM classification.structure_tier
+                   RETURNING loss.occurred_at::date""",
+                (changed_type_ids,),
+            )
+            for (day,) in cursor.fetchall():
+                record_source_change(connection, day, "classification")
             cursor.execute(
                 """SELECT DISTINCT occurred_at::date FROM killmail_participants
                    WHERE ship_type_id = ANY(%s)""",
