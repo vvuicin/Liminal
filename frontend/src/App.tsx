@@ -46,7 +46,7 @@ function App() {
   const detail = setup?.message ?? "Starting database and reference data. This page will update automatically.";
 
   return <main className="app-shell setup-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />BUILDING DATABASE</div></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
     <section className="setup-panel" aria-live="polite">
       <p className="eyebrow">FIRST RUN · DATABASE FOUNDATION</p>
       <h1>{heading}</h1>
@@ -190,7 +190,6 @@ type EvictionEvent = {
   last_assessed_at: string | null;
 };
 
-const EXAMPLES = ["J231710", "Thera"];
 const RESIDENT_LIMIT = 12;
 const VISITOR_LIMIT = 12;
 const LIVE_FEED_LIMIT = 24;
@@ -629,7 +628,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const displayedPotentialResidents = report?.potential_residents.slice(0, VISITOR_LIMIT) ?? [];
 
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><p>J-SPACE · PUBLIC COMBAT INTELLIGENCE</p><div className="live-status"><span aria-hidden="true" />LIVE · OBSERVATION</div></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
     {setup.candidate_ruleset && <section className={`history-update ${setup.history_phase === "failed" ? "history-update-error" : ""}`} role="status" aria-live="polite">
       <strong>{setup.history_phase === "failed" ? "History update needs attention" : "Updating history"}</strong>
       <span>{setup.history_phase === "failed"
@@ -639,9 +638,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
           : `${setup.completed_checkpoints} of ${setup.total_checkpoints} history checkpoints complete. Search uses the last completed results.`}</span>
     </section>}
     <section className="search-hero">
-      <p className="eyebrow">SYSTEM · RESIDENCY SCAN</p>
-      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><label htmlFor="system-search">J-CODE / NAMED SYSTEM</label><div className="search-controls"><input id="system-search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <SystemIdentity system={report.system} />}</div></form>
-      <div className="examples"><span>QUICK·SCAN</span>{EXAMPLES.map((example) => <button type="button" key={example} onClick={() => void search(example)}>{example}</button>)}</div>
+      <form className="search-form" onSubmit={submit}><div className="search-and-system"><div className="search-input"><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></div>{report && <SystemIdentity system={report.system} />}</div></form>
     </section>
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
