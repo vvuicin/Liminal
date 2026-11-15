@@ -518,25 +518,6 @@ function RecentInteractionsSection({ interactions, asOf, systemName, regionName 
   </section>;
 }
 
-function massLabel(value: number | null) {
-  return value === null ? "Unknown" : `${(value / 1_000_000).toLocaleString()} million kg`;
-}
-
-function ReferenceSection({ reference }: { reference: SystemReference | null }) {
-  if (!reference) return <section className="section-block system-reference"><div className="section-heading"><div><p className="eyebrow">SYSTEM · REFERENCE</p><h2>Wormhole details</h2></div></div><p className="section-empty">Local system details are being prepared.</p></section>;
-  return <section className="section-block system-reference" aria-label="Wormhole system reference">
-    <div className="section-heading"><div><p className="eyebrow">SYSTEM · REFERENCE</p><h2>Wormhole details</h2></div><span>ANOIK STATIC DATA · V{reference.source.version}</span></div>
-    {reference.refresh_status?.some((item) => item.status === "failed") && <p className="reference-warning" role="status">A reference update is unavailable. These details use the last verified local copy.</p>}
-    <div className="reference-location"><span>{reference.class_title}</span><span>Region {reference.region_name}</span><span>Constellation {reference.constellation_name}</span></div>
-    {reference.effect_name && <div className="reference-panel"><h3>{reference.effect_name} effect</h3><dl className="reference-modifiers">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></div>}
-    <div className="reference-grid"><div className="reference-panel"><h3>Permanent statics</h3><div className="reference-connections">{reference.statics.map((type) => <article key={type.code}><strong>{type.code} · {staticLabel(type.destination_class)}</strong><span>{type.lifetime_hours ?? "?"}h lifetime · {massLabel(type.max_jump_mass_kg)} per jump · {massLabel(type.total_mass_kg)} total</span></article>)}</div></div>
-      <div className="reference-panel"><h3>Possible wandering types</h3><p className="reference-note">{reference.wanderer_basis}</p><div className="reference-connections">{reference.possible_wanderers.length ? reference.possible_wanderers.map((type) => <article key={type.code}><strong>{type.code} · {staticLabel(type.destination_class)}</strong><span>{type.lifetime_hours ?? "?"}h lifetime · {massLabel(type.max_jump_mass_kg)} per jump</span></article>) : <p>No class-specific wandering types listed.</p>}</div></div></div>
-    <div className="reference-panel"><div className="reference-map-heading"><h3>Star and planets</h3><span>{reference.planet_count} planets · {reference.moon_count} moons</span></div><p className="reference-note">Schematic by orbit. Planet positions and distances are not shown to scale.</p><div className="reference-orbits"><div className="reference-star"><span aria-hidden="true">✦</span><strong>{reference.star?.type_name ?? "Star type unavailable"}</strong></div>{reference.planets.map((planet) => <div className="reference-planet" key={planet.orbit}><span>PLANET {planet.orbit}</span><strong>{planet.type_name}</strong><small>{planet.moon_count} {planet.moon_count === 1 ? "moon" : "moons"}</small></div>)}</div></div>
-    {reference.exact_celestials.length > 0 && <details className="reference-exact"><summary>CCP celestial records ({reference.exact_celestials.length})</summary><div>{reference.exact_celestials.map((celestial) => <p key={celestial.celestial_id}>{celestial.kind} {celestial.celestial_index ?? ""}{celestial.orbit_index ? `-${celestial.orbit_index}` : ""} · {celestial.type_name ?? "Unknown type"} · ID {celestial.celestial_id}</p>)}</div></details>}
-    <p className="reference-provenance">Static reference from Anoik v{reference.source.version}. Connection types describe possibilities, not live exits. CCP celestial records appear when available.</p>
-  </section>;
-}
-
 function startRecentFeedPolling(
   system: string,
   onUpdate: (update: Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">) => void,
@@ -643,7 +624,6 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
       <section className="system-readout" aria-label="System telemetry"><div><span>SYSTEM·CLASS</span><strong>{report.system.wormhole_class ? `C${report.system.wormhole_class}` : "—"}</strong></div><div><span>ANOMALY·EFFECT</span><strong>{report.system.effect ?? "NONE OBSERVED"}</strong></div><div><span>STATIC·EXITS</span><strong>{report.system.statics.length ? report.system.statics.map((entry) => staticLabel(entry.destination_class)).join(" / ") : "—"}</strong></div><div><span>OBSERVED·DAYS</span><strong>{report.coverage.covered_system_days}</strong></div></section>
-      <ReferenceSection reference={report.reference} />
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
       <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <ResultGrid count={displayedResidents.length} label="Likely residents">{displayedResidents.map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</ResultGrid> : <p className="section-empty">{report.historical_residents.length ? "No current resident meets the recent-activity threshold. Past residency appears below." : report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
@@ -658,5 +638,5 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
 export {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
-  ReferenceSection, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout, startRecentFeedPolling, relativeTime,
+  ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

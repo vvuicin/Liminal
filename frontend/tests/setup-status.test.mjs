@@ -19,7 +19,7 @@ new Function("require", "module", "exports", compiled.code)(
 );
 const {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
-  RecentInteractionsSection, ReferenceSection, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
+  RecentInteractionsSection, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
@@ -115,6 +115,10 @@ test("ready search view keeps only the logo and search controls in its chrome", 
 
   const setupHtml = renderToStaticMarkup(React.createElement(App));
   assert.doesNotMatch(setupHtml, /J-SPACE · PUBLIC COMBAT INTELLIGENCE|BUILDING DATABASE/);
+});
+
+test("system reports omit the extended system reference section", () => {
+  assert.doesNotMatch(source, /<ReferenceSection reference=\{report\.reference\} \/>/);
 });
 
 test("resolved corporations show names without numeric ID subtitles", () => {
@@ -352,27 +356,6 @@ test("recent interactions section shows a rolling 24-hour window", () => {
   assert.match(html, /LAST 24 HOURS/);
   assert.match(html, /No public kills were observed in this system in the last 24 hours/);
   assert.doesNotMatch(html, /90-day window/);
-});
-
-test("system reference shows stable Anoik details and labels schematic information", () => {
-  const html = renderToStaticMarkup(React.createElement(ReferenceSection, {
-    reference: {
-      system_name: "J135703", region_name: "B-R00005", constellation_name: "B-C00036",
-      class_code: "c2", class_title: "Class 2", effect_name: "Pulsar",
-      effect_modifiers: { "Shield Capacity": "+44%" },
-      statics: [{ code: "B274", destination_class: "hs", source_classes: ["c2"], lifetime_hours: 24, max_jump_mass_kg: 375000000, total_mass_kg: 2000000000, mass_regeneration_kg: 0 }],
-      possible_wanderers: [{ code: "F135", destination_class: "c1", source_classes: ["c2"], lifetime_hours: 16, max_jump_mass_kg: 375000000, total_mass_kg: 1000000000, mass_regeneration_kg: 0 }],
-      wanderer_basis: "Possible type, not an observed exit.",
-      star: { type_id: 3802, type_name: "Sun K3 (Yellow Small)" },
-      planets: [{ orbit: 1, type_id: 2016, type_name: "Planet (Barren)", moon_count: 7 }],
-      planet_count: 1, moon_count: 7, map_precision: "schematic", exact_celestials: [],
-      source: { name: "anoik", version: "11", url: "https://anoik.is/static/static.json", retrieved_at: "2026-11-13T09:52:00Z", imported_at: "2026-11-15T11:00:00Z" },
-    },
-  }));
-  for (const text of ["B-R00005", "B-C00036", "Pulsar", "+44%", "B274", "F135", "Sun K3", "7 moons", "Schematic"]) {
-    assert.match(html, new RegExp(text.replaceAll("+", "\\+")));
-  }
-  assert.match(html, /not an observed exit/);
 });
 
 test("right-side media keeps individual public kill pictures after their content", () => {

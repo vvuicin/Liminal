@@ -140,28 +140,3 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .interaction-groups { margin-top: 16px; border-top: 1px solid var(--hud-hairline-soft); padding-top: 12px; }
 .interaction-groups summary { color: var(--hud-steel); cursor: pointer; font: 500 11px/1.4 var(--font-display); letter-spacing: .12em; text-transform: uppercase; }
 .interaction-groups .result-grid { margin-top: 12px; }
-
-.system-reference { border-top-color: var(--hud-accent); }
-.reference-location { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.reference-location span { border: 1px solid var(--hud-hairline); padding: 8px 10px; color: var(--hud-cool); font: 500 11px/1.3 var(--font-mono); }
-.reference-warning { border-left: 2px solid var(--hud-accent); background: rgba(255, 165, 0, .08); padding: 10px 12px; color: var(--hud-ink-dim); font-size: 13px; }
-.reference-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
-.reference-panel { margin-bottom: 8px; border: 1px solid var(--hud-hairline); background: rgba(10, 10, 10, .64); padding: 14px; }
-.reference-grid .reference-panel { margin-bottom: 0; }
-.reference-panel h3 { margin: 0 0 10px; color: var(--hud-ink); font: 500 18px/1.2 var(--font-display); letter-spacing: .05em; text-transform: uppercase; }
-.reference-modifiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 0; }
-.reference-modifiers div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--hud-hairline-soft); padding: 8px 0; }
-.reference-modifiers dt { color: var(--hud-ink-dim); font-size: 13px; }
-.reference-modifiers dd { margin: 0; color: var(--hud-accent); font: 500 13px/1.3 var(--font-mono); }
-.reference-connections { display: grid; gap: 6px; }
-.reference-connections article { display: grid; gap: 5px; border-left: 2px solid var(--hud-cool); background: rgba(18, 18, 20, .65); padding: 9px 10px; }
-.reference-connections strong { color: var(--hud-ink); font: 500 14px/1.2 var(--font-mono); }
-.reference-connections span, .reference-connections p, .reference-note, .reference-provenance { color: var(--hud-steel); font: 400 11px/1.45 var(--font-mono); }
-.reference-note { margin: 0 0 10px; }.reference-provenance { margin: 6px 0 0; }
-.reference-map-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }.reference-map-heading span { color: var(--hud-steel); font: 400 11px/1.4 var(--font-mono); }
-.reference-orbits { display: flex; gap: 8px; overflow-x: auto; padding: 4px 2px 12px; }
-.reference-star, .reference-planet { display: grid; flex: 0 0 135px; align-content: start; gap: 6px; min-height: 108px; border: 1px solid var(--hud-hairline); padding: 10px; }
-.reference-star { border-color: var(--hud-accent); }.reference-star > span { color: var(--hud-accent); font-size: 22px; }.reference-star strong, .reference-planet strong { color: var(--hud-ink); font: 500 12px/1.3 var(--font-display); }
-.reference-planet > span, .reference-planet small { color: var(--hud-steel); font: 400 10px/1.3 var(--font-mono); }
-.reference-exact { margin: 8px 0; border: 1px solid var(--hud-hairline); padding: 10px; color: var(--hud-steel); font-size: 12px; }.reference-exact summary { cursor: pointer; color: var(--hud-cool); }.reference-exact > div { max-height: 260px; overflow: auto; margin-top: 10px; }.reference-exact p { margin: 0; border-bottom: 1px solid var(--hud-hairline-soft); padding: 5px; }
-@media (max-width: 760px) { .reference-grid { grid-template-columns: 1fr; }.reference-modifiers { grid-template-columns: 1fr; }.reference-star, .reference-planet { flex-basis: 120px; } }
