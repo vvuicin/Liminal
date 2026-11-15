@@ -154,6 +154,13 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     assert interaction["killmails"][0]["ship_type_id"] == 587
     assert interaction["killmails"][0]["victim_corporation_name"] is None
     assert interaction["killmails"][0]["final_blow_corporation_name"] is None
+    feed_response = client.get("/api/v1/systems/J123456/recent-interactions")
+    assert feed_response.status_code == 200
+    feed = feed_response.json()
+    assert feed["recent_interactions_as_of"] == "2026-10-30T18:00:00Z"
+    assert [item["corporation_id"] for item in feed["recent_interactions"]] == [
+        single_day_opponent_id, multi_day_opponent_id,
+    ]
     candidate = payload["current_likely_residents"][0]
     assert set(candidate) == {
         "corporation_id", "corporation_name", "alliance", "score", "confidence", "disposition",

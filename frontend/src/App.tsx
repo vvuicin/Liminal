@@ -149,6 +149,7 @@ type EvictionEvent = {
 const EXAMPLES = ["J231710", "Thera"];
 const RESIDENT_LIMIT = 12;
 const VISITOR_LIMIT = 12;
+const LIVE_FEED_LIMIT = 24;
 
 function normalizeSystem(value: string) {
   const trimmed = value.trim();
@@ -240,8 +241,54 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
 }
 
 function RecentInteractionsSection({ interactions, asOf }: { interactions: RecentInteraction[]; asOf: string }) {
-  const count = interactions.length;
-  return <section className="section-block visitors"><div className="section-heading"><div><p className="eyebrow">03 · SEPARATE FROM RESIDENCY</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {count > VISITOR_LIMIT ? `TOP ${VISITOR_LIMIT} / ${count}` : `${count} OBSERVED`}</span></div><p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · Refreshes every minute.</p>{count ? <div className="candidate-list compact">{interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in the last 24 hours.</p>}</section>;
+  const uniqueKills = new Map<number, { killmail: KillmailPreview; opponentName: string }>();
+  for (const interaction of interactions) {
+    for (const killmail of interaction.killmails) {
+      if (!uniqueKills.has(killmail.killmail_id)) {
+        uniqueKills.set(killmail.killmail_id, {
+          killmail,
+          opponentName: interaction.corporation_name ?? "Corporation name pending",
+        });
+      }
+    }
+  }
+  const kills = [...uniqueKills.values()].sort((left, right) =>
+    Date.parse(right.killmail.occurred_at) - Date.parse(left.killmail.occurred_at)
+  );
+  return <section className="section-block visitors">
+    <div className="section-heading"><div><p className="eyebrow">03 · LIVE KILL FEED</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
+    <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
+    {kills.length ? <div className="killmail-preview-list live-feed-list">{kills.slice(0, LIVE_FEED_LIMIT).map(({ killmail, opponentName }) =>
+      <a className="killmail-preview live-kill" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}>
+        <div className="killmail-preview-copy"><p className="eyebrow">OPPOSING GROUP · {opponentName}</p><h3>{killmail.victim_name ?? "Unknown pilot"} · {killmail.ship_name ?? "Killmail"}</h3><p>{killmail.victim_corporation_name ?? "Unknown corporation"} lost a ship in this system{killmail.final_blow_name ? `; final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}` : ""}. {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} UTC · Killmail {killmail.killmail_id} ↗</span></div>
+        {killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}
+      </a>
+    )}</div> : <p className="section-empty">No opposing interactions with likely residents were observed in the last 24 hours.</p>}
+    {interactions.length > 0 && <details className="interaction-groups"><summary>View by corporation</summary><div className="candidate-list compact">{interactions.slice(0, VISITOR_LIMIT).map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</div></details>}
+  </section>;
+}
+
+function startRecentFeedPolling(
+  system: string,
+  onUpdate: (update: Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">) => void,
+) {
+  let active = true;
+  let inFlight = false;
+  async function refreshFeed() {
+    if (!active || inFlight) return;
+    inFlight = true;
+    try {
+      const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}/recent-interactions`, { cache: "no-store" });
+      if (!response.ok) return;
+      const update = await response.json() as Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">;
+      if (active) onUpdate(update);
+    } catch { /* The displayed update time shows when the last successful refresh occurred. */ }
+    finally { inFlight = false; }
+  }
+  const timer = window.setInterval(refreshFeed, 10000);
+  const onVisible = () => { if (!document.hidden) void refreshFeed(); };
+  document.addEventListener("visibilitychange", onVisible);
+  return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
 }
 
 function IntelligenceApp({ setup }: { setup: SetupStatus }) {
@@ -250,31 +297,48 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
+  const unresolvedNames = report && ([
+    ...report.current_likely_residents, ...report.potential_residents,
+    ...report.recent_interactions, ...report.historical_residents,
+    ...report.possible_past_residents,
+  ].some((item) => !item.corporation_name)
+    || report.observed_facts.structure_losses.some((loss) =>
+      (loss.owner_corporation_id && !loss.owner_corporation_name)
+      || (loss.affected_corporation_id && !loss.affected_corporation_name))
+    || report.eviction_events.some((event) =>
+      event.affected_corporation_id && !event.affected_corporation_name));
+
   useEffect(() => {
-    if (!report) return;
-    const unresolved = [
-      ...report.current_likely_residents, ...report.potential_residents,
-      ...report.recent_interactions, ...report.historical_residents,
-      ...report.possible_past_residents,
-    ].some((item) => !item.corporation_name)
-      || report.observed_facts.structure_losses.some((loss) =>
-        (loss.owner_corporation_id && !loss.owner_corporation_name)
-        || (loss.affected_corporation_id && !loss.affected_corporation_name))
-      || report.eviction_events.some((event) =>
-        event.affected_corporation_id && !event.affected_corporation_name);
+    if (!report || !unresolvedNames) return;
     const system = report.system.j_name;
-    const refreshIntervalMs = unresolved ? 15000 : 60000;
     const timer = window.setInterval(async () => {
       try {
         const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`, { cache: "no-store" });
         if (response.ok) {
           const next = await response.json() as SystemReport;
-          setReport((current) => current?.system.j_name === system ? next : current);
+          setReport((current) => {
+            if (current?.system.j_name !== system) return current;
+            return Date.parse(current.recent_interactions_as_of) > Date.parse(next.recent_interactions_as_of)
+              ? { ...next, recent_interactions: current.recent_interactions, recent_interactions_as_of: current.recent_interactions_as_of }
+              : next;
+          });
         }
       } catch { /* Keep the last report while names resolve. */ }
-    }, refreshIntervalMs);
+    }, 15000);
     return () => window.clearInterval(timer);
-  }, [report]);
+  }, [report?.system.j_name, unresolvedNames]);
+
+  useEffect(() => {
+    const system = report?.system.j_name;
+    if (!system) return;
+    return startRecentFeedPolling(system, (update) => {
+      setReport((current) => {
+        if (!current || current.system.j_name !== system) return current;
+        if (Date.parse(update.recent_interactions_as_of) < Date.parse(current.recent_interactions_as_of)) return current;
+        return { ...current, ...update };
+      });
+    });
+  }, [report?.system.j_name]);
 
   async function search(value: string) {
     const system = normalizeSystem(value);
@@ -323,4 +387,4 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
-export { App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection };
+export { App, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, startRecentFeedPolling };

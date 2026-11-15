@@ -71,3 +71,9 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 @media (max-width: 760px) { .app-shell { width: min(100% - 24px, 1440px); padding-top: 12px; }.masthead { grid-template-columns: 1fr auto; }.masthead > p { display: none; }.search-hero { padding: 16px; }.search-and-system, .search-controls { flex-direction: column; align-items: stretch; }.system-inline { min-width: 0; padding: 12px 0 0; border-top: 1px solid var(--hud-hairline); border-left: 0; text-align: left; }.system-readout, .candidate-list, .eviction-grid, .eviction-events { grid-template-columns: 1fr; }.system-readout > div { border-right: 0; border-bottom: 1px solid var(--hud-hairline-soft); }.system-readout > div:last-child { border-bottom: 0; }.evidence-grid { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }.killmail-modal { padding: 16px; }.killmail-preview img { width: 92px; } }
 
 .recent-refresh { margin: -4px 0 12px; color: var(--hud-steel); font: 400 11px/1.4 var(--font-mono); }
+
+.live-feed-list { gap: 6px; }
+.live-kill .eyebrow { margin: 0 0 6px; color: var(--hud-accent); font-size: 10px; }
+.interaction-groups { margin-top: 16px; border-top: 1px solid var(--hud-hairline-soft); padding-top: 12px; }
+.interaction-groups summary { color: var(--hud-steel); cursor: pointer; font: 500 11px/1.4 var(--font-display); letter-spacing: .12em; text-transform: uppercase; }
+.interaction-groups .candidate-list { margin-top: 12px; }

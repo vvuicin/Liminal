@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 import psycopg2
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, HTTPException, Path, Response
 
 from app.activity.time_windows import infer_activity_window
 from app.core.config import settings
@@ -253,6 +253,33 @@ def system_report(
             else None
         ),
         "limitations": limitations,
+    }
+
+
+@router.get("/systems/{j_name}/recent-interactions")
+def recent_interactions_feed(
+    j_name: Annotated[str, Path(pattern=J_SYSTEM_PATTERN)], response: Response,
+) -> dict[str, Any]:
+    """Return only the rolling public kill feed for an open system page."""
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT solar_system_id FROM wormhole_systems WHERE lower(j_name)=lower(%s)",
+            (j_name,),
+        )
+        system = cursor.fetchone()
+        if system is None:
+            raise HTTPException(status_code=404, detail="J-space system not found")
+        cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
+        ruleset_id = cursor.fetchone()[0]
+        observed_at = _utc_now()
+        interactions = _load_recent_interactions(
+            cursor, system_id=system[0], observed_at=observed_at,
+            ruleset_id=ruleset_id,
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "recent_interactions": interactions,
+        "recent_interactions_as_of": observed_at.isoformat().replace("+00:00", "Z"),
     }
 
 
