@@ -58,6 +58,7 @@ function App() {
       <progress max={required} value={completed} aria-label="Historical archive days processed" />
       <p className="setup-footnote">{percentComplete}% of archive days processed. Residency and eviction history may take longer to build. Search will appear here when setup is complete.</p>
     </section>
+    <SiteFooter />
   </main>;
 }
 
@@ -88,7 +89,34 @@ function HistoryUpdateScreen({ setup }: { setup: SetupStatus }) {
   return <main className="app-shell setup-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
     <HistoryUpdatePanel setup={setup} />
+    <SiteFooter />
   </main>;
+}
+
+function AboutModal({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return <div className="killmail-modal-backdrop about-modal-backdrop" role="presentation" onMouseDown={onClose}>
+    <section className="killmail-modal about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title" onMouseDown={(event) => event.stopPropagation()}>
+      <header><div><p className="eyebrow">About Liminal</p><h2 id="about-modal-title">How Liminal works</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close about Liminal">×</button></header>
+      <p className="about-intro">Liminal turns public killmails from wormhole space into a simple, evidence-based view of who may live in a system.</p>
+      <ol className="about-steps"><li>It collects public J-space combat and structure-loss records.</li><li>It groups repeated activity by corporation across days and weeks.</li><li>It labels evidence as Resident, Potential Resident, Past Resident, or an eviction-related status when the public record supports it.</li></ol>
+      <p className="about-note">Public killmails are incomplete. Liminal shows evidence and confidence, not certainty; a structure loss is not automatically an eviction.</p>
+      <h3>Data sources</h3>
+      <ul className="about-sources"><li><a href="https://developers.eveonline.com/" target="_blank" rel="noreferrer">CCP</a> — system, celestial, and type reference data.</li><li><a href="https://data.everef.net/" target="_blank" rel="noreferrer">EVE Ref</a> — historical daily killmail archives.</li><li><a href="https://anoik.is/" target="_blank" rel="noreferrer">Anoik.is</a> — wormhole classes, effects, and connection reference data.</li><li><a href="https://zkillboard.com/" target="_blank" rel="noreferrer">zKillboard</a> — current public combat updates and killmail links.</li></ul>
+    </section>
+  </div>;
+}
+
+function SiteFooter() {
+  const [aboutOpen, setAboutOpen] = useState(false);
+  return <footer className="site-footer"><span>Liminal · Public wormhole intelligence</span><span>CCP · EVE Ref · Anoik.is · zKillboard</span><button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About Liminal</button>{aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}</footer>;
 }
 
 type Alliance = { alliance_id: number; alliance_name: string | null };
@@ -832,10 +860,11 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
       <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
       <EvictionIntelligence report={report} />
     </div>}
+    <SiteFooter />
   </main>;
 }
 
 export {
-  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
+  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

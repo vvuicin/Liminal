@@ -20,7 +20,7 @@ new Function("require", "module", "exports", compiled.code)(
 const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
-  startRecentFeedPolling, relativeTime,
+  AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
 const AU_METERS = 149_597_870_700;
@@ -86,6 +86,21 @@ test("first installation hides search while database setup runs", () => {
   const html = renderToStaticMarkup(React.createElement(App));
   assert.match(html, /Preparing database/);
   assert.doesNotMatch(html, /system-search/);
+});
+
+test("footer opens an about dialog with sources and a plain-language method", () => {
+  const footerHtml = renderToStaticMarkup(React.createElement(SiteFooter));
+  const modalHtml = renderToStaticMarkup(React.createElement(AboutModal, { onClose() {} }));
+
+  assert.match(footerHtml, /About Liminal/);
+  assert.match(footerHtml, /CCP · EVE Ref · Anoik\.is · zKillboard/);
+  assert.match(modalHtml, /role="dialog"/);
+  assert.match(modalHtml, /How Liminal works/);
+  assert.match(modalHtml, /public killmails/);
+  assert.match(modalHtml, /CCP/);
+  assert.match(modalHtml, /EVE Ref/);
+  assert.match(modalHtml, /Anoik\.is/);
+  assert.match(modalHtml, /zKillboard/);
 });
 
 test("browser tab uses the PNG supplied in the design folder", async () => {
