@@ -39,6 +39,22 @@ def test_potential_requires_distinct_weeks_and_elapsed_persistence():
     assert assess(activities([0, 7, 14]), 14)[CORP].status == "potential_resident"
 
 
+def test_first_episode_is_boundary_limited_when_public_activity_begins_at_archive_start():
+    result = evaluate_system(
+        activities=activities([0, 7, 14, 21, 28, 35]), losses=(), combats=(),
+        covered_dates={START + timedelta(days=d) for d in range(131)},
+        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START,
+    )[CORP]
+    assert result.episodes[0].window_limited is True
+
+    later = evaluate_system(
+        activities=activities([30, 37, 44, 51, 58, 65]), losses=(), combats=(),
+        covered_dates={START + timedelta(days=d) for d in range(131)},
+        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START,
+    )[CORP]
+    assert later.episodes[0].window_limited is False
+
+
 def test_departure_uses_evidence_dates_not_recalculation_or_isolated_visit():
     rows = activities([0, 7, 14, 21, 28, 35, 85])
     result = assess(rows, 130)[CORP]

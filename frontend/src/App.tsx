@@ -134,6 +134,7 @@ type Candidate = {
   local_losses: number;
   coverage: number;
   persistence: { active_days_required: number; active_weeks_required: number; last_active_day: string | null; days_since_last_active: number; max_inactive_gap_days: number; active_days_last_14: number };
+  last_active_at: string | null;
   resident_conflict: { opposing_events: number; opposing_days: number; conflict_share: number; filter_applied: boolean };
   eviction_assessment: { status: string | null; confidence: number | null; last_assessed_at: string | null };
   activity_window?: { timezone: string; start_hour_utc: number; end_hour_utc: number; observed_events: number } | null;
@@ -623,9 +624,9 @@ function ResultGrid({ count, label, className, children }: { count: number; labe
   >{children}</div>;
 }
 
-function CorporationIdentity({ corporationId, name, alliance }: { corporationId: number; name: string | null; alliance: Alliance | null }) {
+function CorporationIdentity({ corporationId, name, alliance, showMarker = true }: { corporationId: number; name: string | null; alliance: Alliance | null; showMarker?: boolean }) {
   const displayName = name ?? "Corporation name pending";
-  return <div className="corporation-identity"><span className="status-square" aria-hidden="true" /><div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
+  return <div className="corporation-identity">{showMarker && <span className="status-square" aria-hidden="true" />}<div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
 }
 
 function CorporationImage({ corporationId }: { corporationId: number }) {
@@ -643,34 +644,29 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
   const isPotentiallyEvicted = warning !== null;
   const evictionStatus = (kind !== "visitor" && candidate.eviction_assessment.status === "likely_evicted") || isPotentiallyEvicted
     ? null : candidate.eviction_assessment.status;
+  const activityWindow = candidate.activity_window;
+  const lastActive = candidate.last_active_at
+    ? relativeTime(candidate.last_active_at)
+    : `${candidate.persistence.days_since_last_active}d ago`;
   return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
-    <div className="result-card-content"><p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
-      {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{evictionStatus && <div><dt>Eviction assessment</dt><dd>{evictionLabel(evictionStatus)}</dd></div>}
+    <div className="result-card-content"><p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} showMarker={false} /><dl className="evidence-grid">
+      <div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active in system</dt><dd>{lastActive}</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{evictionStatus && <div><dt>Eviction assessment</dt><dd>{evictionLabel(evictionStatus)}</dd></div>}
     </dl></div>
-    <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /><div className="confidence"><strong>{percent(candidate.confidence)}</strong><span>confidence</span></div></div>
+    <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /></div>
   </div></article>;
 }
 
 function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
   const status = residencyLabel(resident.status);
+  const residentSince = resident.evidence?.window_limited ? "unknown" : timelineDateLabel(resident.valid_from);
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content">
-    <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} />
-    <dl className="evidence-grid"><div><dt>{resident.evidence?.window_limited ? "Observed since at least" : "First confirmed"}</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
-  </div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /><div className="confidence"><strong>{percent(resident.confidence)}</strong><span>confidence</span></div></div></div></article>;
+    <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} />
+    <dl className="evidence-grid"><div><dt>Resident between</dt><dd>{residentSince} – {resident.valid_to ? timelineDateLabel(resident.valid_to) : "Still observed"}</dd></div></dl>
+  </div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
 }
 
 function PossiblePastResidentCard({ resident }: { resident: SystemReport["possible_past_residents"][number] }) {
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates and eviction are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
-}
-
-function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
-  const groupName = interaction.corporation_name ?? "Corporation name pending";
-  return <div className="killmail-modal-backdrop" role="presentation" onMouseDown={onClose}><section className="killmail-modal" role="dialog" aria-modal="true" aria-labelledby="killmail-modal-title" onMouseDown={(event) => event.stopPropagation()}><header><div><p className="eyebrow">Recent interaction</p><h2 id="killmail-modal-title">{groupName} · public killmails</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close killmail list">×</button></header><p className="killmail-modal-note">{interaction.opposing_killmails} public killmail{interaction.opposing_killmails === 1 ? "" : "s"} in this system during the last 24 hours.</p><div className="killmail-preview-list">{interaction.killmails.map((killmail) => <a className="killmail-preview" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}><div className="killmail-preview-copy"><h3>{killmail.victim_name ?? "Unknown pilot"} {killmail.ship_name ? `| ${killmail.ship_name}` : "| Killmail"}</h3><p>{killmail.victim_name ?? "An unknown pilot"}{killmail.victim_corporation_name ? ` (${killmail.victim_corporation_name})` : ""} lost their {killmail.ship_name ?? "ship"} in this system.{killmail.final_blow_name ? ` Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}.` : ""} Total value: {isk(killmail.total_value)}.</p><span>{formatDate(killmail.occurred_at, true)} · View on zKillboard ↗</span></div>{killmail.ship_type_id && <img src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt={killmail.ship_name ?? "Destroyed ship"} />}</a>)}</div></section></div>;
-}
-
-function RecentInteractionCard({ interaction }: { interaction: RecentInteraction }) {
-  const [showKillmails, setShowKillmails] = useState(false);
-  return <><article className="candidate-card visitor result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Observed visitor</p><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Public killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></div><div className="result-card-media"><CorporationImage corporationId={interaction.corporation_id} /></div></div></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
 }
 
 function EvictionIntelligence({ report }: { report: SystemReport }) {
@@ -735,14 +731,12 @@ function RecentInteractionsSection({ interactions, asOf, systemName, regionName 
     Date.parse(right.killmail.occurred_at) - Date.parse(left.killmail.occurred_at)
   );
   const displayedKills = kills.slice(0, LIVE_FEED_LIMIT);
-  const displayedInteractions = interactions.slice(0, VISITOR_LIMIT);
   return <section className="section-block visitors">
     <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
     <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
     {kills.length ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map(({ killmail }) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
     )}</ResultGrid> : <p className="section-empty">No recent activity recorded in the last 24h.</p>}
-    {interactions.length > 0 && <details className="interaction-groups"><summary>View by corporation</summary><ResultGrid count={displayedInteractions.length} label="Recent interactions by corporation" className="compact">{displayedInteractions.map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</ResultGrid></details>}
   </section>;
 }
 
@@ -842,6 +836,10 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
   const pastResidents = report?.past_residents ?? [];
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
+  const recentActivityCount = report?.recent_interactions.reduce((count, interaction) => count + interaction.killmails.length, 0) ?? 0;
+  const structureLossCount = report?.observed_facts.structure_losses.length ?? 0;
+  const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2
+    ? "balanced-activity-feeds" : "activity-feeds-flow";
 
   return <main className="app-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>
@@ -851,12 +849,18 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     {report && <div className="report" aria-live="polite">
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
-      <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
-      <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
-      <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
-      {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
-      <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
-      <EvictionIntelligence report={report} />
+      <div className="report-layout">
+        <div className="report-main">
+          <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
+          <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
+          <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
+          {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
+        </div>
+        <aside className={`report-sidebar ${sidebarActivityClass}`} aria-label="Activity feeds">
+          <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
+          <EvictionIntelligence report={report} />
+        </aside>
+      </div>
     </div>}
     <SiteFooter />
   </main>;

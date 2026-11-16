@@ -172,22 +172,29 @@ def system_report(
         recent_interactions = _load_recent_interactions(
             cursor, system_id=system_id, observed_at=recent_interactions_as_of,
         )
-        resident_activity_windows = _load_resident_activity_windows(
+        candidate_activity_metadata = _load_candidate_activity_metadata(
             cursor,
             system_id=system_id,
             as_of=score_as_of,
             corporation_ids=[
                 row[0]
-                for row in score_rows_by_disposition[
-                    ResidencyDisposition.RESIDENT_CANDIDATE
-                ]
+                for disposition_rows in score_rows_by_disposition.values()
+                for row in disposition_rows
             ],
         )
         cursor.execute(
             """SELECT history.entity_id,
                       GREATEST(history.valid_from,%s::date::timestamptz),history.valid_to,
                       history.status,history.confidence,history.summary_evidence,
-                      history.config_version,corporation.name
+                      history.config_version,corporation.name,
+                      (history.valid_from <= %s::date OR EXISTS(
+                        SELECT 1 FROM corp_system_daily AS daily
+                         WHERE daily.solar_system_id=history.solar_system_id
+                           AND daily.corporation_id=history.entity_id
+                           AND daily.day=%s::date
+                           AND cardinality(daily.active_pilot_ids) > 0
+                           AND daily.kills + daily.losses > 0
+                      ))
                FROM residency_history AS history
                LEFT JOIN corporations AS corporation
                  ON corporation.corporation_id=history.entity_id
@@ -196,7 +203,7 @@ def system_report(
                  AND entity_id >= 2000000
                  AND (history.valid_to IS NULL OR history.valid_to >= %s::date)
                ORDER BY history.valid_from DESC""",
-            (history_cutoff, system_id, ruleset_id, history_cutoff),
+            (history_cutoff, history_cutoff, history_cutoff, system_id, ruleset_id, history_cutoff),
         )
         historical_residents = [
             {
@@ -206,7 +213,7 @@ def system_report(
                 "valid_to": row[2],
                 "status": row[3],
                 "confidence": row[4],
-                "evidence": row[5],
+                "evidence": {**(row[5] or {}), **({"window_limited": True} if row[8] else {})},
                 "config_version": row[6],
             }
             for row in cursor.fetchall()
@@ -358,22 +365,32 @@ def system_report(
     }
     resident_eligible = system[9]
     current_likely_residents = (
-        [
-            {
-                **candidate,
-                "activity_window": resident_activity_windows.get(
-                    candidate["corporation_id"]
-                ),
-            }
-            for candidate in candidates_by_disposition[
-                ResidencyDisposition.RESIDENT_CANDIDATE
-            ]
-        ]
+        [{
+            **candidate,
+            "activity_window": candidate_activity_metadata.get(
+                candidate["corporation_id"], {}
+            ).get("activity_window"),
+            "last_active_at": candidate_activity_metadata.get(
+                candidate["corporation_id"], {}
+            ).get("last_active_at"),
+        } for candidate in candidates_by_disposition[
+            ResidencyDisposition.RESIDENT_CANDIDATE
+        ]]
         if resident_eligible
         else []
     )
     potential_residents = (
-        candidates_by_disposition[ResidencyDisposition.POTENTIAL_RESIDENT]
+        [{
+            **candidate,
+            "activity_window": candidate_activity_metadata.get(
+                candidate["corporation_id"], {}
+            ).get("activity_window"),
+            "last_active_at": candidate_activity_metadata.get(
+                candidate["corporation_id"], {}
+            ).get("last_active_at"),
+        } for candidate in candidates_by_disposition[
+            ResidencyDisposition.POTENTIAL_RESIDENT
+        ]]
         if resident_eligible
         else []
     )
@@ -718,14 +735,14 @@ def _load_activity_timeline(
     return {row[0]: row[1] for row in cursor.fetchall()}
 
 
-def _load_resident_activity_windows(
+def _load_candidate_activity_metadata(
     cursor: Any,
     *,
     system_id: int,
     as_of: date | None,
     corporation_ids: list[int],
-) -> dict[int, dict[str, int | str]]:
-    """Summarize public local combat timing for displayed likely residents."""
+) -> dict[int, dict[str, Any]]:
+    """Summarize public local timing and latest activity for displayed candidates."""
     if as_of is None or not corporation_ids:
         return {}
     first_day = as_of - timedelta(days=DEFAULT_RESIDENCY_CONFIG.window_days - 1)
@@ -740,21 +757,27 @@ def _load_resident_activity_windows(
                    AND COALESCE(participant.event_corporation_id,participant.corporation_id)=ANY(%s)
                )
                SELECT corporation_id,
-                      array_agg(EXTRACT(HOUR FROM occurred_at AT TIME ZONE 'UTC')::integer)
+                      array_agg(EXTRACT(HOUR FROM occurred_at AT TIME ZONE 'UTC')::integer),
+                      max(occurred_at)
                FROM resident_events GROUP BY corporation_id""",
         (system_id, first_day, as_of + timedelta(days=1), corporation_ids),
     )
-    windows: dict[int, dict[str, int | str]] = {}
-    for corporation_id, hours in cursor.fetchall():
+    metadata: dict[int, dict[str, Any]] = {}
+    for corporation_id, hours, last_active_at in cursor.fetchall():
         window = infer_activity_window(hours)
-        if window is not None:
-            windows[corporation_id] = {
+        metadata[corporation_id] = {
+            "last_active_at": last_active_at,
+            "activity_window": (
+                {
                 "timezone": window.timezone,
                 "start_hour_utc": window.start_hour_utc,
                 "end_hour_utc": window.end_hour_utc,
                 "observed_events": window.observed_events,
-            }
-    return windows
+                }
+                if window is not None else None
+            ),
+        }
+    return metadata
 
 
 def _load_recent_interactions(

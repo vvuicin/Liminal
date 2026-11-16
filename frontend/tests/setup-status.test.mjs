@@ -40,6 +40,7 @@ function candidate(overrides = {}) {
     confidence: .91, alliance: null, disposition: "resident_candidate",
     active_days: 8, active_weeks: 5, unique_pilots: 12, local_losses: 4, coverage: .95,
     persistence: { active_days_required: 6, active_weeks_required: 5, last_active_day: "2026-11-14", days_since_last_active: 1, max_inactive_gap_days: 7, active_days_last_14: 4 },
+    last_active_at: null,
     resident_conflict: { opposing_events: 0, opposing_days: 0, conflict_share: 0, filter_applied: false },
     eviction_assessment: { status: null, confidence: null, last_assessed_at: null },
     limitations: { coverage_below_recommended: false, absence_is_not_evidence_of_absence: true },
@@ -200,6 +201,29 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.match(source, /const pastResidents = report\?\.past_residents \?\? \[\]/);
 });
 
+test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
+  assert.match(source, /<div className="report-layout">/);
+  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+  assert.match(source, /<aside className={`report-sidebar \$\{sidebarActivityClass\}`} aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<EvictionIntelligence[\s\S]*?<\/aside>/);
+  assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
+  assert.match(styles, /\.report-sidebar \{[^}]*position: absolute[^}]*inset: 0 0 0 auto[^}]*height: auto[^}]*overflow: hidden/s);
+  assert.match(styles, /\.report-sidebar \{[^}]*width: calc\(\(100% - 24px\) \/ 3\)/s);
+  assert.match(styles, /\.report-sidebar \.live-feed-list \{[^}]*grid-template-columns: 1fr/);
+  assert.match(styles, /\.report-sidebar \.live-kill \{[^}]*min-height: 96px/);
+});
+
+test("sidebar activity feeds only divide the available height when both overflow their compact lists", () => {
+  assert.match(source, /const recentActivityCount = report\?\.recent_interactions\.reduce\(/);
+  assert.match(source, /const structureLossCount = report\?\.observed_facts\.structure_losses\.length \?\? 0;/);
+  assert.match(source, /const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2\s*\? "balanced-activity-feeds"\s*: "activity-feeds-flow";/);
+  assert.match(source, /className={`report-sidebar \$\{sidebarActivityClass\}`}/);
+  assert.match(styles, /\.report-sidebar \{[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
+  assert.match(styles, /\.report-sidebar\.balanced-activity-feeds \{ grid-template-rows: minmax\(0, 1fr\) minmax\(0, 1fr\); \}/);
+  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.live-feed-list \{ flex: 0 0 auto; \}/);
+  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.structure-losses \.live-feed-list \{ flex: 1; \}/);
+  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.visitors \.live-feed-list\.is-scrollable \{ max-height: calc\(var\(--result-card-height\) \* 2 \+ var\(--result-gap\)\); \}/);
+});
+
 test("activity timeline uses corporation residency labels", () => {
   const statuses = activityTimelineStatuses({
     possible_past_residents: [{ corporation_id: 1 }],
@@ -257,6 +281,24 @@ test("occupancy cards and timeline share their complete current labels", () => {
   }
 });
 
+test("potential residents retain the resident card anatomy and show precise recent activity", () => {
+  const lastActiveAt = new Date(Date.now() - (2 * 60 + 5) * 60 * 1000).toISOString();
+  const html = renderToStaticMarkup(React.createElement(CandidateCard, {
+    candidate: candidate({
+      activity_window: null,
+      last_active_at: lastActiveAt,
+      persistence: { active_days_required: 6, active_weeks_required: 4, last_active_day: "2026-11-16", days_since_last_active: 0, max_inactive_gap_days: 0, active_days_last_14: 1 },
+    }),
+    kind: "potential",
+  }));
+
+  assert.match(html, /candidate-kicker">Potential Resident/);
+  assert.match(html, /<dt>Timezone<\/dt><dd>Not yet available<\/dd>/);
+  assert.match(html, /<dt>Typical activity<\/dt><dd>Not yet available<\/dd>/);
+  assert.match(html, /<dt>Last active in system<\/dt><dd>2h 5m ago<\/dd>/);
+  assert.doesNotMatch(styles, /\.candidate-card\.potential::before|\.candidate-card\.potential \.status-square/);
+});
+
 test("past cards and timeline agree even when an older eviction event exists", () => {
   for (const [status, expected] of [
     ["likely_moved_out", "Likely Moved Out"],
@@ -279,6 +321,32 @@ test("past cards and timeline agree even when an older eviction event exists", (
     eviction_events: [], current_likely_residents: [], potential_residents: [] });
   assert.equal(cardStatus(PossiblePastResidentCard, { resident: possible }), "Possible Past Resident");
   assert.equal(statuses.get(2), "Possible Past Resident");
+});
+
+test("past resident cards retain the resident-card anatomy with a verified residency interval", () => {
+  const html = renderToStaticMarkup(React.createElement(HistoricalResidentCard, {
+    resident: {
+      corporation_id: 1, corporation_name: "Former local", status: "likely_moved_out",
+      confidence: .8, valid_from: "2026-01-01", valid_to: "2026-02-01",
+    },
+  }));
+
+  assert.match(html, /class="candidate-card historical-resident result-card"/);
+  assert.match(html, /<dt>Resident between<\/dt><dd>1 Jan 2026 – 1 Feb 2026<\/dd>/);
+  assert.match(html, /class="result-card-image corporation-logo"/);
+  assert.match(styles, /\.historical-resident \.evidence-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.doesNotMatch(html, /class="status-square"|class="confidence"|First confirmed|Last confirmed/);
+});
+
+test("past resident cards do not imply a residency start before the archive", () => {
+  const html = renderToStaticMarkup(React.createElement(HistoricalResidentCard, {
+    resident: {
+      corporation_id: 1, corporation_name: "Older local", status: "likely_moved_out",
+      confidence: .8, valid_from: "2026-01-01", valid_to: "2026-02-01", evidence: { window_limited: true },
+    },
+  }));
+
+  assert.match(html, /<dt>Resident between<\/dt><dd>unknown – 1 Feb 2026<\/dd>/);
 });
 
 test("residents under possible eviction retain resident-first timeline ordering", () => {
@@ -392,6 +460,10 @@ test("result card places corporation picture in the right-side media rail", () =
   assert.doesNotMatch(html, /<aside/);
   assert.match(html, />Resident<\/p>/);
   assert.match(html, /Last active in system/);
+  assert.doesNotMatch(html, /class="status-square"|class="confidence"/);
+  assert.match(styles, /\.candidate-card \.result-card-media\s*\{[^}]*border-left:\s*0[^}]*padding-left:\s*0/s);
+  assert.match(styles, /\.report-main \.result-grid\s*\{[^}]*grid-auto-rows:\s*min-content/s);
+  assert.doesNotMatch(styles, /\.report-sidebar \.section-heading h2\s*\{/);
 });
 
 test("dense result cards retain every evidence field with compact focus-safe styling", () => {
@@ -413,7 +485,7 @@ test("dense result cards retain every evidence field with compact focus-safe sty
   assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 });
 
-test("three-column result layout limits collections to two themed scroll rows", () => {
+test("two-pane result layout limits collections to two themed scroll rows", () => {
   assert.match(styles, /--result-card-height:\s*184px/);
   assert.match(styles, /\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.result-grid\.is-scrollable\s*\{[^}]*max-height:\s*calc\(var\(--result-card-height\)\s*\*\s*2\s*\+\s*var\(--result-gap\)\)[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-color:\s*var\(--hud-accent\)\s*var\(--hud-bg-deep\)/s);
@@ -424,7 +496,7 @@ test("three-column result layout limits collections to two themed scroll rows", 
   assert.match(styles, /\.result-card-content\s*>\s*p[^}]*-webkit-line-clamp:\s*3/s);
   assert.match(styles, /\.report\s*>\s*\*\s*\{[^}]*min-width:\s*0/s);
   assert.match(styles, /@media\s*\(max-width:\s*1100px\)[\s\S]*?\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
-  assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.result-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.report-main \.result-grid, \.result-grid, \.report-sidebar\s*\{[^}]*grid-template-columns:\s*1fr/);
 });
 
 test("celestial layout preserves a linear AU scale around the star", () => {
@@ -626,6 +698,8 @@ test("right-side media keeps individual public kill pictures after their content
   assert.match(html, /Total value: ISK 240,681,764/);
   assert.match(html, /class="result-grid live-feed-list"/);
   assert.match(html, /class="killmail-preview-copy result-card-content"[\s\S]*class="result-card-media"[\s\S]*class="result-card-image live-kill-image"/);
+  assert.doesNotMatch(html, /View by corporation|Recent interactions by corporation/);
+  assert.doesNotMatch(source, /interaction-groups|RecentInteractionCard|KillmailPreviewModal/);
 });
 
 test("structure losses use the live killmail card format without eviction assessments", () => {
@@ -659,6 +733,10 @@ test("structure losses use the live killmail card format without eviction assess
   assert.match(html, /Total value: ISK 240,681,764/);
   assert.match(html, /types\/35835\/render/);
   assert.doesNotMatch(html, /Eviction assessment|ASSESSMENT|The Order of Omerta/);
+});
+
+test("sidebar kill lists use their full allocated panel height", () => {
+  assert.match(styles, /\.report-sidebar \.live-feed-list\.is-scrollable \{ max-height: none; \}/);
 });
 
 test("section headings omit eyebrow labels and use the requested empty-state copy", () => {

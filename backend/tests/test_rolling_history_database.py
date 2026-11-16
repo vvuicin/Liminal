@@ -78,6 +78,11 @@ def test_rolling_cutoff_clips_ongoing_history_and_expires_ended_and_evictions(mo
         assert first_seen.date() == cutoff
         assert status == "current_resident"
         assert evidence["window_limited"] is True
+        # The public report must preserve the boundary even if a legacy row
+        # lacks the derived marker in its stored evidence.
+        cursor.execute(
+            "UPDATE residency_history SET summary_evidence='{}' WHERE entity_id=20009991"
+        )
         cursor.execute("SELECT count(*) FROM residency_history WHERE entity_id=20009992")
         assert cursor.fetchone()[0] == 0
         cursor.execute("SELECT count(*) FROM residency_observations WHERE entity_id=20009991")
@@ -94,6 +99,7 @@ def test_rolling_cutoff_clips_ongoing_history_and_expires_ended_and_evictions(mo
         )
         report = system_report("J199991")
         assert report["historical_residents"][0]["valid_from"].date() == cutoff
+        assert report["historical_residents"][0]["evidence"]["window_limited"] is True
         assert report["observed_facts"]["structure_losses"] == []
         assert report["eviction_events"] == []
         assert report["possible_past_residents"] == []

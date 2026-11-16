@@ -109,6 +109,7 @@ class Episode:
     status: str = "resident"
     departure_detected: date | None = None
     evidence_kind: str = "activity"
+    window_limited: bool = False
 
 
 @dataclass
@@ -668,7 +669,10 @@ def evaluate_system(
                 old.status = "likely_evicted" if evicted is not None else "likely_moved_out"
                 old.departure_detected = evicted or departure_date(old.last_supported, day)
             if not result.episodes or result.episodes[-1].status != "resident":
-                result.episodes.append(Episode(day, day, evidence_kind=kind))
+                result.episodes.append(Episode(
+                    day, day, evidence_kind=kind,
+                    window_limited=not result.episodes and first in days[i],
+                ))
             else:
                 result.episodes[-1].last_supported = day
         result.last_supported = last_support(i, as_of)
