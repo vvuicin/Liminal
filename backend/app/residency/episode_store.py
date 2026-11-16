@@ -48,6 +48,20 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
         activities = defaultdict(list)
         for r in q:
             activities[r[1]].append(CorporationDailyActivity(*r[:-1], tuple(r[-1])))
+        # Daily rollups intentionally collapse affiliations. Retain explicit
+        # no-alliance and contradictory same-day observations for side checks.
+        q.execute("""SELECT DISTINCT k.solar_system_id,
+          COALESCE(p.event_corporation_id,p.corporation_id),
+          (k.occurred_at AT TIME ZONE 'UTC')::date,
+          COALESCE(p.event_alliance_id,p.alliance_id)
+          FROM killmails k JOIN killmail_participants p USING(killmail_id,occurred_at)
+          WHERE k.occurred_at >= %s AND k.occurred_at < %s
+            AND p.character_id IS NOT NULL
+            AND COALESCE(p.event_corporation_id,p.corporation_id) >= 2000000
+            AND (%s::integer IS NULL OR k.solar_system_id=%s)""", (start,end,system_id,system_id))
+        affiliations = defaultdict(list)
+        for sid, cid, day, alliance in q:
+            affiliations[sid].append((cid,day,alliance))
         q.execute("""SELECT solar_system_id,killmail_id,(occurred_at AT TIME ZONE 'UTC')::date,
           owner_corporation_id,structure_tier,attacker_summary,owner_alliance_id
           FROM structure_loss_events WHERE occurred_at >= %s AND occurred_at < %s
@@ -82,7 +96,7 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
                                        alliance, tuple(alliances or ()), structure))
     return {sid: evaluate_system(activities=activities[sid], losses=losses[sid],
                 combats=combats[sid], covered_dates=covered, eligibility=eligibility[sid],
-                as_of=as_of, config=config, history_start=first)
+                as_of=as_of, config=config, history_start=first, affiliations=affiliations[sid])
             for sid in sorted(set(activities) | set(losses)) if sid in eligibility}
 
 
@@ -90,7 +104,7 @@ def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -121,7 +135,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
@@ -132,6 +146,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
     first = as_of - timedelta(days=config.history_days - 1)
     scores, histories, observations, events, links, correlations = [], [], [], [], [], {}
     excluded_homes = {}
+    excluded_context = {}
     with connection.cursor() as q:
         q.execute("""SELECT count(*) FROM archive_import_runs WHERE status='completed'
           AND day BETWEEN %s AND %s""", (as_of - timedelta(days=config.activity_window_days - 1), as_of))
@@ -141,6 +156,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
         for cid, result in corporations.items():
             e = result.evidence
             excluded_homes.update(e.get("excluded_home_losses", {}))
+            excluded_context.update(e.get("excluded_home_context", {}))
             state = result.status
             if state == "unclassified" and not result.episodes:
                 continue  # Raw facts/evaluator retain visitors; public projections store conclusions.
@@ -236,7 +252,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                   True, json.dumps({"affected_corporation_ids": sorted(set(data[1])), "reason": data[2]}), now, ruleset_id)
                  for kid, data in correlations.items()] + [
                     (kid, None, "not_assessable", False,
-                     json.dumps({"reason": excluded_homes[kid]}), now, ruleset_id)
+                     json.dumps({"reason": excluded_homes[kid]} | excluded_context.get(kid, {})), now, ruleset_id)
                     for kid in sorted(set(excluded_homes) - set(correlations))])
     if commit:
         connection.commit()

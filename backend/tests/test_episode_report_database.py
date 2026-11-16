@@ -7,7 +7,8 @@ import pytest
 
 
 @pytest.mark.integration
-def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_days(monkeypatch):
+@pytest.mark.parametrize("reason",["destroyed_by_established_residents","destroyed_by_resident_alliance","unconfirmed_owner_opposed_local_alliance"])
+def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_days(monkeypatch, reason):
     from app.api.routes import systems
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
@@ -53,8 +54,8 @@ def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_
               VALUES('corporation',21009774,%s,'2026-05-01','2026-06-01','likely_evicted',.8,
               '{}','corp-residency-v12',%s)""", (sid,ruleset))
             q.execute("""UPDATE structure_loss_correlations
-              SET rationale='{"reason":"destroyed_by_established_residents"}'
-              WHERE killmail_id=9999776 AND ruleset_id=%s""", (ruleset,))
+              SET rationale=%s::jsonb
+              WHERE killmail_id=9999776 AND ruleset_id=%s""", (json.dumps({"reason":reason}),ruleset))
             c.commit()
             report = systems.system_report("J997776")
             assert [r["corporation_id"] for r in report["potential_residents"]] == [21009776]

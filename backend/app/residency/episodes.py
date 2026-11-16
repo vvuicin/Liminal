@@ -15,12 +15,13 @@ from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
+from app.residency.affiliations import AllianceObservation, ObservedAlliances
 from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    version: str = "corp-residency-v14"
+    version: str = "corp-residency-v15"
     history_days: int = 365
     activity_window_days: int = 90
     potential_days: int = 3
@@ -47,6 +48,7 @@ class EpisodeConfig:
     visitor_minimum_events: int = 5
     visitor_minimum_days: int = 3
     visitor_opposing_share: float = .7
+    alliance_evidence_days: int = 90
 
     def __post_init__(self):
         for name, value in asdict(self).items():
@@ -144,6 +146,7 @@ def evaluate_system(
     eligibility: SystemEligibility, as_of: date,
     config: EpisodeConfig = DEFAULT_EPISODE_CONFIG,
     history_start: date | None = None,
+    affiliations: Iterable[AllianceObservation] = (),
 ) -> dict[int, CorporationAssessment]:
     """Infer one system using facts known by as_of, including per-entity returns.
 
@@ -154,6 +157,8 @@ def evaluate_system(
     if first > as_of:
         raise ValueError("history_start must not follow as_of")
     coverage = sorted({d for d in covered_dates if first <= d <= as_of})
+    memberships = ObservedAlliances((row for row in affiliations if first <= row[1] <= as_of),
+                                   max_age_days=config.alliance_evidence_days)
     rows: dict[int, list[CorporationDailyActivity]] = defaultdict(list)
     for row in activities:
         if (row.solar_system_id == eligibility.solar_system_id
@@ -254,11 +259,41 @@ def evaluate_system(
                 found.append(i)
         return frozenset(found)
 
+    def attacking_members(home: HomeLoss, corporations: Iterable[int]) -> set[int]:
+        return {i for i in corporations if i in home.attacker_corporation_ids
+                or memberships.at(i, home.day) is not None
+                and memberships.at(i, home.day) in home.attacker_alliance_ids}
+
+    def attacking_local_alliances(home: HomeLoss, corporations: Iterable[int]) -> set[int]:
+        return {a for i in corporations if (a := memberships.at(i, home.day)) is not None
+                and a in home.attacker_alliance_ids and a != home.owner_alliance_id}
+
+    def activity_locals_today() -> set[int]:
+        return {i for i in ids if (last := max(activity_support(residential_days[i]), default=None)) is not None
+                and (as_of - last).days < config.departure_days}
+
+    def ambiguous_local_opposition(home: HomeLoss, current_locals: set[int]) -> set[int]:
+        # Today's validated local context can withhold an unsupported older
+        # ownership suggestion. It does not backdate anyone's establishment.
+        found = set()
+        for i in current_locals:
+            alliance = memberships.at(i, home.day)
+            if (alliance is None or alliance not in home.attacker_alliance_ids
+                    or alliance == home.owner_alliance_id or memberships.at(i, as_of) != alliance):
+                continue
+            earlier_local = [d for d in residential_days[i] if d < home.day and memberships.at(i, d) == alliance]
+            # Earlier owner presence may describe a real takeover. A group's
+            # later success cannot erase the displaced owner's evidence.
+            if earlier_local and not any(d < min(earlier_local) for d in residential_days[home.owner_corporation_id]):
+                found.add(alliance)
+        return found
+
     # Ownership-supported incumbents must be identifiable before later ship
     # combat is filtered. Apply the same local-attacker/staging checks before
     # allowing homes to contribute an anchor; later losses cannot backdate it.
     def seed_home_anchors(excluded: dict[int, set[date]]) -> dict[int, set[date]]:
         accepted: dict[int, set[date]] = defaultdict(set)
+        current_locals = activity_locals_today()
         for home in homes:
             owner = home.owner_corporation_id
             if home.day in excluded.get(owner, set()):
@@ -274,7 +309,9 @@ def evaluate_system(
             independent = activity_support([d for d in residential_days[owner]
                                             if d < conflict_start and d not in opposing_dates])
             prior = bool(independent) or any(d < conflict_start for d in accepted[owner])
-            if locals_at_loss & attackers and not prior:
+            if not prior and (locals_at_loss & attackers
+                    or attacking_local_alliances(home, locals_at_loss)
+                    or ambiguous_local_opposition(home, current_locals)):
                 continue
             offensive = any(h.owner_corporation_id != owner and (
                 owner in h.attacker_corporation_ids or home.owner_alliance_id is not None
@@ -287,7 +324,7 @@ def evaluate_system(
             recent_locals = {i for i in locals_at_loss if any(
                 home.day - timedelta(days=config.association_window_days - 1) <= d <= home.day
                 for d in residential_days[i])}
-            if prior or count >= config.holding_minimum_homes or (recent_locals - attackers - {owner}):
+            if prior or count >= config.holding_minimum_homes or (recent_locals - attacking_members(home, recent_locals) - {owner}):
                 accepted[owner].add(home.day)
                 activity_anchors[owner] = tuple(sorted(set(activity_anchors[owner]) | {home.day}))
                 anchors_at.cache_clear()
@@ -416,6 +453,8 @@ def evaluate_system(
     staging_losses: dict[int, list[int]] = defaultdict(list)
     excluded_homes: dict[int, dict[int, str]] = defaultdict(dict)
     excluded_associations: dict[int, dict[int, str]] = defaultdict(dict)
+    excluded_context: dict[int, dict[int, dict]] = defaultdict(dict)
+    current_locals = activity_locals_today()
     for home in homes:
         owner_homes[home.owner_corporation_id].append(home)
     for home in homes:
@@ -425,6 +464,9 @@ def evaluate_system(
         local_attackers = any(j in ids and resident_at(j, home.day)
                               and not hunter_evidence(j, home.day)[0]
                               for j in home.attacker_corporation_ids)
+        local_corporations = {j for j in ids if resident_at(j, home.day) and not hunter_evidence(j, home.day)[0]}
+        local_alliances = attacking_local_alliances(home, local_corporations)
+        ambiguous_alliances = ambiguous_local_opposition(home, current_locals)
         # An attacker's own staging loss cannot establish its residential role.
         offensive = hunter_evidence(owner, home.day)[0] or any(h.owner_corporation_id != owner and (
             owner in h.attacker_corporation_ids or home.owner_alliance_id is not None
@@ -442,17 +484,25 @@ def evaluate_system(
         conflict_start = min([home.day] + [e.day for e in fights_by_corp[owner]
             if start <= e.day <= home.day and not e.victim_is_structure
             and opposed(owner, e, set(home.attacker_corporation_ids), set(home.attacker_alliance_ids))])
-        if local_attackers and not was_established(owner, conflict_start - timedelta(days=1)):
-            excluded_homes[owner][home.killmail_id] = "destroyed_by_established_residents"
+        if (local_attackers or local_alliances or ambiguous_alliances) and not was_established(owner, conflict_start - timedelta(days=1)):
+            reason = ("destroyed_by_established_residents" if local_attackers else
+                      "destroyed_by_resident_alliance" if local_alliances else
+                      "unconfirmed_owner_opposed_local_alliance")
+            excluded_homes[owner][home.killmail_id] = reason
+            excluded_context[owner][home.killmail_id] = {
+                "resident_alliance_ids": sorted(local_alliances | ambiguous_alliances),
+                "local_established_at_loss": bool(local_attackers or local_alliances),
+                "evidence_as_of": str(as_of), "affiliation_source": "dated_combat_observations"}
             continue
         attackers = set(home.attacker_corporation_ids)
         alliances = set(home.attacker_alliance_ids)
-        established = {i for i in ids if resident_at(i, home.day) and i not in attackers
+        attacking_corporations = attacking_members(home, ids)
+        established = {i for i in ids if resident_at(i, home.day) and i not in attacking_corporations
                        and not hunter_evidence(i, home.day)[0]}
         recent_residents = {i for i in established if any(
             home.day - timedelta(days=config.association_window_days - 1) <= d <= home.day
             for d in residential_days[i])}
-        defenders = {i for i in ids if was_established(i, home.day) and i not in attackers
+        defenders = {i for i in ids if was_established(i, home.day) and i not in attacking_corporations
                      and not hunter_evidence(i, home.day)[0]
                      and any(start <= e.day <= home.day and not e.victim_is_structure
                              and opposed(i, e, attackers, alliances) for e in fights_by_corp[i])}
@@ -587,5 +637,6 @@ def evaluate_system(
             "attacker_staging_loss_ids": staging_losses[i],
             "excluded_home_losses": excluded_homes[i],
             "excluded_home_associations": excluded_associations[i],
+            "excluded_home_context": excluded_context[i],
         }
     return results

@@ -22,10 +22,11 @@ def activities(offsets, corp=CORP, pilots=(1,)):
             kills=1, encounters=1, active_pilot_ids=pilots) for d in offsets]
 
 
-def assess(rows, day, losses=(), combats=(), covered=None, eligibility=ELIGIBILITY, config=DEFAULT_EPISODE_CONFIG):
+def assess(rows, day, losses=(), combats=(), covered=None, eligibility=ELIGIBILITY, config=DEFAULT_EPISODE_CONFIG, affiliations=()):
     return evaluate_system(activities=rows, losses=losses, combats=combats,
         covered_dates=covered if covered is not None else {START + timedelta(days=d) for d in range(day + 1)},
-        eligibility=eligibility, as_of=START + timedelta(days=day), config=config)
+        eligibility=eligibility, as_of=START + timedelta(days=day), config=config,
+        **({"affiliations":affiliations} if affiliations else {}))
 
 
 def test_one_persistent_pilot_and_large_fleet_get_identical_labels():
@@ -426,3 +427,72 @@ def test_qualifying_recovery_on_eviction_deadline_is_not_a_quiet_day():
     assert result.status == "resident"
     assert result.eviction_status == "residency_maintained"
     assert len(result.episodes) == 1
+
+
+def test_allied_attackers_cannot_establish_unknown_pos_or_upwell_owners():
+    for tier in ["medium_utility","high_residency"]:
+        rows = activities(range(0,71,7))
+        affiliations = [(CORP,START+timedelta(days=d),9900001) for d in range(0,71,7)]
+        loss = HomeLoss(1,START+timedelta(days=60),OTHER,tier,(2100003,),(9900001,),9900002)
+        result = assess(rows,70,[loss],affiliations=affiliations)
+        assert result[OTHER].status == "unclassified"
+        assert result[OTHER].evidence["excluded_home_losses"][1] == "destroyed_by_resident_alliance"
+        assert result[CORP].eviction_status is None
+        assert result[CORP].last_supported == START+timedelta(days=70)
+
+
+def test_allied_attack_cannot_renew_a_quiet_residents_evidence_date():
+    rows = activities([0,7,14,21,28,35])
+    affiliations = [(CORP,START+timedelta(days=d),9900001) for d in [0,7,14,21,28,35]]
+    loss = HomeLoss(1,START+timedelta(days=85),OTHER,"high_residency",(2100003,),(9900001,))
+    result = assess(rows,90,[loss],affiliations=affiliations)
+    assert result[CORP].eviction_status is None
+    assert result[CORP].last_supported == START+timedelta(days=35)
+    assert result[OTHER].status == "unclassified"
+
+
+def test_later_local_confirmation_only_withholds_ambiguous_ownership():
+    rows = activities([0,12,35,42,49,56,63,70])
+    affiliations = [(CORP,START+timedelta(days=d),9900001) for d in [0,12,35,42,49,56,63,70]]
+    loss = HomeLoss(1,START+timedelta(days=20),OTHER,"high_residency",(2100003,),(9900001,),9900002)
+    early = assess(rows,20,[loss],affiliations=affiliations)
+    assert early[CORP].status == "unclassified"
+    assert early[OTHER].evidence["excluded_home_losses"] == {}
+    later = assess(rows,70,[loss],affiliations=affiliations)
+    assert later[OTHER].status == "unclassified"
+    assert later[OTHER].evidence["excluded_home_losses"][1] == "unconfirmed_owner_opposed_local_alliance"
+    assert later[CORP].episodes[0].first_supported > loss.day
+
+
+def test_alliance_changes_do_not_rewrite_the_side_at_loss():
+    rows = activities(range(0,85,7))
+    affiliations = [(CORP,START+timedelta(days=d),9900001 if d<42 else 9900002)
+                    for d in range(0,85,7)]
+    loss = HomeLoss(1,START+timedelta(days=60),OTHER,"medium_utility",(2100003,),(9900001,),9900003)
+    result = assess(rows,84,[loss],affiliations=affiliations)
+    assert result[OTHER].evidence["excluded_home_losses"] == {}
+    # Joining an attacker's alliance after the loss cannot affect that loss.
+    affiliations = [(CORP,START+timedelta(days=d),9900002 if d<70 else 9900001)
+                    for d in range(0,85,7)]
+    result = assess(rows,84,[loss],affiliations=affiliations)
+    assert result[OTHER].evidence["excluded_home_losses"] == {}
+
+
+def test_real_prior_resident_is_preserved_when_local_alliance_destroys_home():
+    rows = activities(range(0,71,7)) + activities([-35,-28,-21,-14,-7,0,7],OTHER)
+    affiliations = [(CORP,START+timedelta(days=d),9900001) for d in range(0,71,7)]
+    loss = HomeLoss(1,START+timedelta(days=60),OTHER,"high_residency",(2100003,),(9900001,),9900002)
+    result = assess(rows,65,[loss],affiliations=affiliations)
+    assert result[OTHER].status == "resident"
+    assert result[OTHER].eviction_status == "possible_eviction"
+    assert result[OTHER].evidence["excluded_home_losses"] == {}
+    assert result[CORP].eviction_status is None
+
+
+def test_earlier_owner_presence_is_not_erased_by_later_alliance_takeover():
+    rows = activities(range(20,77,7)) + activities([0,7,14],OTHER)
+    affiliations = [(CORP,START+timedelta(days=d),9900001) for d in range(20,77,7)]
+    loss = HomeLoss(1,START+timedelta(days=25),OTHER,"high_residency",(2100003,),(9900001,),9900002)
+    result = assess(rows,100,[loss],affiliations=affiliations)
+    assert result[OTHER].status == "likely_evicted"
+    assert result[OTHER].evidence["excluded_home_losses"] == {}

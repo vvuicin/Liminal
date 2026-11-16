@@ -1,5 +1,5 @@
 {
-  "version": "corp-residency-v14",
+  "version": "corp-residency-v15",
   "history_days": 365,
   "activity_window_days": 90,
   "potential_days": 3,
@@ -25,5 +25,6 @@
   "visitor_window_days": 90,
   "visitor_minimum_events": 5,
   "visitor_minimum_days": 3,
-  "visitor_opposing_share": 0.7
+  "visitor_opposing_share": 0.7,
+  "alliance_evidence_days": 90
 }

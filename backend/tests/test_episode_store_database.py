@@ -78,7 +78,10 @@ def test_one_holding_campaign_projects_individual_events_for_all_residents():
 
 
 @pytest.mark.integration
-def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback():
+@pytest.mark.parametrize("tier",["medium_utility","high_residency"])
+@pytest.mark.parametrize("allied",[False,True])
+def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback(tier, allied):
+    import json
     from app.residency.episode_store import refresh_episode_projection
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
@@ -94,18 +97,35 @@ def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback():
             day = start + timedelta(days=n)
             q.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
             q.execute("""INSERT INTO corp_system_daily(corporation_id,solar_system_id,day,
-              kills,encounters,active_pilot_ids) VALUES(%s,%s,%s,1,1,ARRAY[1]::bigint[])""", (local,sid,day))
+              kills,encounters,active_pilot_ids,alliance_id) VALUES(%s,%s,%s,1,1,ARRAY[1]::bigint[],9900001)""", (local,sid,day))
+        observed = start+timedelta(days=63)
+        q.execute("""INSERT INTO killmails(killmail_id,occurred_at,solar_system_id,
+          killmail_hash,source_name,payload_hash,normalized_version)
+          VALUES(9999769,%s,%s,'test','test','test','test')""", (observed,sid))
+        q.execute("""INSERT INTO killmail_participants(killmail_id,occurred_at,participant_index,
+          role,character_id,corporation_id,event_corporation_id,alliance_id,event_alliance_id)
+          VALUES(9999769,%s,0,'attacker',1,%s,%s,9900001,9900001)""", (observed,local,local))
         q.execute("""INSERT INTO structure_loss_events(killmail_id,occurred_at,solar_system_id,
           owner_corporation_id,structure_type_id,structure_tier,attacker_summary)
-          VALUES(9999770,%s,%s,%s,12235,'medium_utility',%s::jsonb)""",
-          (start+timedelta(days=70),sid,owner,'{"corporation_ids":[21009771]}'))
+          VALUES(9999770,%s,%s,%s,%s,%s,%s::jsonb)""",
+          (start+timedelta(days=70),sid,owner,35832 if tier=="high_residency" else 12235,tier,json.dumps({
+              "corporation_ids":[21009772 if allied else local],"alliance_ids":[9900001]})))
         refresh_episode_projection(c, as_of=start+timedelta(days=75), ruleset_id="enemy-home-test", commit=False)
         q.execute("""SELECT eligible_for_assessment,rationale->>'reason'
           FROM structure_loss_correlations WHERE ruleset_id='enemy-home-test' AND killmail_id=9999770""")
-        assert q.fetchall() == [(False,"destroyed_by_established_residents")]
+        assert q.fetchall() == [(False,"destroyed_by_resident_alliance" if allied else "destroyed_by_established_residents")]
         q.execute("""SELECT count(*) FROM residency_history
           WHERE ruleset_id='enemy-home-test' AND entity_id=%s""", (owner,))
         assert q.fetchone()[0] == 0
+        if allied:
+            # Keep the stale daily alliance populated while raw observations
+            # show ambiguous same-day membership. The loader must preserve it.
+            q.execute("""INSERT INTO killmail_participants(killmail_id,occurred_at,participant_index,
+              role,character_id,corporation_id,event_corporation_id,alliance_id,event_alliance_id)
+              VALUES(9999769,%s,1,'attacker',2,%s,%s,NULL,NULL)""", (observed,local,local))
+            from app.residency.episode_store import load_assessments
+            assessment = load_assessments(c,as_of=start+timedelta(days=75),system_id=sid)[sid][owner]
+            assert assessment.evidence["excluded_home_losses"] == {}
         c.rollback()
 
 
