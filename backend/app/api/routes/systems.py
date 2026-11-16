@@ -215,8 +215,17 @@ def system_report(
             )
             if system[9] else []
         )
-        timeline_end = coverage_end or history_cutoff
-        timeline_start = timeline_end - timedelta(days=364)
+        cursor.execute(
+            """SELECT max(day) FROM archive_import_runs
+               WHERE status='completed'"""
+        )
+        archive_end = cursor.fetchone()[0]
+        if archive_end is not None:
+            timeline_start = history_cutoff
+            timeline_end = archive_end
+        else:
+            timeline_end = coverage_end or history_cutoff
+            timeline_start = timeline_end - timedelta(days=364)
         timeline_names: dict[int, str | None] = {}
         timeline_ranks: dict[int, int] = {}
         for rank, disposition in enumerate((

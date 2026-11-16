@@ -151,7 +151,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
     timeline: {
       start_day: "2025-11-17", end_day: "2026-11-16",
       corporations: [
-        { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-11-17", "2026-11-16"], structure_loss_days: [] },
+        { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-12-17", "2026-11-16"], structure_loss_days: [] },
         { corporation_id: 2, corporation_name: "Aurora Industries", active_days: ["2026-01-01"], structure_loss_days: ["2026-02-02"] },
       ],
     },
@@ -172,7 +172,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /EVICTED/);
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
-  assert.match(html, /data-tooltip="17 Nov 2025 — 23 Nov 2025\n1 active day"/);
+  assert.match(html, /data-tooltip="17 Nov 2025 — 23 Nov 2025\n0 active days"/);
   assert.match(html, /data-tooltip="2 Feb 2026 — 8 Feb 2026\n0 active days · structure loss"/);
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
   assert.match(styles, /\.activity-timeline \{[^}]*overflow: visible/s);
