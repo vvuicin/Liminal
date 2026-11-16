@@ -99,6 +99,7 @@ def test_rolling_cutoff_clips_ongoing_history_and_expires_ended_and_evictions(mo
         )
         report = system_report("J199991")
         assert report["historical_residents"][0]["valid_from"].date() == cutoff
+        assert report["historical_residents"][0]["last_active_at"].date() == cutoff
         assert report["historical_residents"][0]["evidence"]["window_limited"] is True
         assert report["observed_facts"]["structure_losses"] == []
         assert report["eviction_events"] == []

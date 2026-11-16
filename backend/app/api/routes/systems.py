@@ -185,8 +185,8 @@ def system_report(
         cursor.execute(
             """SELECT history.entity_id,
                       GREATEST(history.valid_from,%s::date::timestamptz),history.valid_to,
-                      history.status,history.confidence,history.summary_evidence,
-                      history.config_version,corporation.name,
+                      history.last_observed_at,history.status,history.confidence,
+                      history.summary_evidence,history.config_version,corporation.name,
                       (history.valid_from <= %s::date OR EXISTS(
                         SELECT 1 FROM corp_system_daily AS daily
                          WHERE daily.solar_system_id=history.solar_system_id
@@ -208,13 +208,14 @@ def system_report(
         historical_residents = [
             {
                 "corporation_id": row[0],
-                "corporation_name": row[7],
+                "corporation_name": row[8],
                 "valid_from": row[1],
                 "valid_to": row[2],
-                "status": row[3],
-                "confidence": row[4],
-                "evidence": {**(row[5] or {}), **({"window_limited": True} if row[8] else {})},
-                "config_version": row[6],
+                "last_active_at": row[3],
+                "status": row[4],
+                "confidence": row[5],
+                "evidence": {**(row[6] or {}), **({"window_limited": True} if row[9] else {})},
+                "config_version": row[7],
             }
             for row in cursor.fetchall()
         ]

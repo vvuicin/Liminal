@@ -323,22 +323,22 @@ test("past cards and timeline agree even when an older eviction event exists", (
   assert.equal(statuses.get(2), "Possible Past Resident");
 });
 
-test("past resident cards retain the resident-card anatomy with a verified residency interval", () => {
+test("past resident cards retain the resident-card anatomy and show their last active date", () => {
   const html = renderToStaticMarkup(React.createElement(HistoricalResidentCard, {
     resident: {
       corporation_id: 1, corporation_name: "Former local", status: "likely_moved_out",
-      confidence: .8, valid_from: "2026-01-01", valid_to: "2026-02-01",
+      confidence: .8, valid_from: "2026-01-01", valid_to: "2026-02-01", last_active_at: "2026-02-03",
     },
   }));
 
   assert.match(html, /class="candidate-card historical-resident result-card"/);
-  assert.match(html, /<dt>Resident between<\/dt><dd>1 Jan 2026 – 1 Feb 2026<\/dd>/);
+  assert.match(html, /<dt>Resident until<\/dt><dd>3 Feb 2026<\/dd>/);
   assert.match(html, /class="result-card-image corporation-logo"/);
   assert.match(styles, /\.historical-resident \.evidence-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   assert.doesNotMatch(html, /class="status-square"|class="confidence"|First confirmed|Last confirmed/);
 });
 
-test("past resident cards do not imply a residency start before the archive", () => {
+test("past resident cards fall back to their final episode date when no last activity timestamp is available", () => {
   const html = renderToStaticMarkup(React.createElement(HistoricalResidentCard, {
     resident: {
       corporation_id: 1, corporation_name: "Older local", status: "likely_moved_out",
@@ -346,7 +346,7 @@ test("past resident cards do not imply a residency start before the archive", ()
     },
   }));
 
-  assert.match(html, /<dt>Resident between<\/dt><dd>unknown – 1 Feb 2026<\/dd>/);
+  assert.match(html, /<dt>Resident until<\/dt><dd>1 Feb 2026<\/dd>/);
 });
 
 test("residents under possible eviction retain resident-first timeline ordering", () => {

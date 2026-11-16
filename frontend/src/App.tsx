@@ -201,7 +201,7 @@ type SystemReport = {
   potential_residents: Candidate[];
   recent_interactions: RecentInteraction[];
   recent_interactions_as_of: string;
-  historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number; evidence: { window_limited?: boolean } }[];
+  historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; last_active_at: string | null; status: string; confidence: number; evidence: { window_limited?: boolean } }[];
   past_residents: SystemReport["historical_residents"];
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
@@ -658,10 +658,10 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
 
 function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
   const status = residencyLabel(resident.status);
-  const residentSince = resident.evidence?.window_limited ? "unknown" : timelineDateLabel(resident.valid_from);
+  const lastActive = resident.last_active_at ?? resident.valid_to;
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content">
     <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} />
-    <dl className="evidence-grid"><div><dt>Resident between</dt><dd>{residentSince} – {resident.valid_to ? timelineDateLabel(resident.valid_to) : "Still observed"}</dd></div></dl>
+    <dl className="evidence-grid"><div><dt>Resident until</dt><dd>{lastActive ? timelineDateLabel(lastActive) : "Not yet available"}</dd></div></dl>
   </div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
 }
 
