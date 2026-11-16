@@ -171,6 +171,8 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /EVICTED/);
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
+  assert.match(html, /data-tooltip="2025-11-17 — 2025-11-23 · 1 active day"/);
+  assert.match(html, /data-tooltip="2026-02-02 — 2026-02-08 · 0 active days · structure loss"/);
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
 });
 
