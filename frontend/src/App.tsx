@@ -143,6 +143,11 @@ type SystemReport = {
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
   eviction_events: EvictionEvent[];
+  activity_timeline: {
+    start_day: string;
+    end_day: string;
+    corporations: { corporation_id: number; corporation_name: string | null; active_days: string[]; structure_loss_days: string[] }[];
+  };
   coverage: { covered_system_days: number; first_day: string | null; last_day: string | null; everef_system_days: number; r2z2_events: number };
   as_of: string | null;
   score_version: string;
@@ -406,6 +411,55 @@ function SystemIdentity({ system }: { system: SystemReport["system"] }) {
   </div>;
 }
 
+function timelineWeek(day: string, startDay: string) {
+  const start = Date.parse(`${startDay.slice(0, 10)}T00:00:00Z`);
+  const observed = Date.parse(`${day.slice(0, 10)}T00:00:00Z`);
+  return Math.floor((observed - start) / (7 * 24 * 60 * 60 * 1000));
+}
+
+function activityTimelineStatuses(report: SystemReport) {
+  const statuses = new Map<number, string>();
+  for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "PAST (POSSIBLE)");
+  for (const resident of report.historical_residents) {
+    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "EVICTED" : "PAST (RECORDED)");
+  }
+  for (const event of report.eviction_events) {
+    if (event.affected_corporation_id && event.status === "likely_evicted") statuses.set(event.affected_corporation_id, "EVICTED");
+  }
+  for (const candidate of report.potential_residents) statuses.set(candidate.corporation_id, "CURRENT (POTENTIAL)");
+  for (const candidate of report.current_likely_residents) statuses.set(candidate.corporation_id, "CURRENT (LIKELY)");
+  return statuses;
+}
+
+function ResidencyActivityTimeline({
+  timeline,
+  statuses,
+}: {
+  timeline: SystemReport["activity_timeline"];
+  statuses: Map<number, string>;
+}) {
+  const weekCount = Math.ceil((Date.parse(`${timeline.end_day.slice(0, 10)}T00:00:00Z`) - Date.parse(`${timeline.start_day.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
+  if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
+  return <section className="activity-timeline" aria-label="Activity timeline">
+    <div className="activity-timeline-heading"><div><p className="eyebrow">ACTIVITY TIMELINE</p><h2>Residency evidence</h2></div><span>{timeline.start_day.slice(0, 10)} — {timeline.end_day.slice(0, 10)}</span></div>
+    <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span role="columnheader">Archive · {weekCount} weeks</span></div>
+      {timeline.corporations.map((corporation) => {
+        const activeWeeks = new Set(corporation.active_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
+        const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
+        const status = statuses.get(corporation.corporation_id) ?? "PAST (RECORDED)";
+        return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
+          <strong role="cell">{corporation.corporation_name ?? "Corporation name pending"}</strong>
+          <span className={`activity-status ${status.startsWith("EVICTED") ? "evicted" : ""}`} role="cell">{status}</span>
+          <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
+            {Array.from({ length: weekCount }, (_, week) => <span key={week} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`Week ${week + 1}${structureLossWeeks.has(week) ? ": structure loss observed" : activeWeeks.has(week) ? ": activity observed" : ": no activity observed"}`} />)}
+          </div>
+        </div>;
+      })}
+    </div>
+  </section>;
+}
+
 function percent(value: number) { return `${Math.round(value * 100)}%`; }
 
 function relativeTime(value: string, now = Date.now()) {
@@ -626,6 +680,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const coverageNotice = report && report.coverage.covered_system_days < 30;
   const displayedResidents = report?.current_likely_residents.slice(0, RESIDENT_LIMIT) ?? [];
   const displayedPotentialResidents = report?.potential_residents.slice(0, VISITOR_LIMIT) ?? [];
+  const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
 
   return <main className="app-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>
@@ -642,6 +697,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     {report && <div className="report" aria-live="polite">
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
+      <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
       <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Likely residents</h2></div><span>{report.current_likely_residents.length > RESIDENT_LIMIT ? `TOP ${RESIDENT_LIMIT} / ${report.current_likely_residents.length}` : `${report.current_likely_residents.length} OBSERVED`}</span></div>{report.current_likely_residents.length ? <ResultGrid count={displayedResidents.length} label="Likely residents">{displayedResidents.map((candidate) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind="resident" />)}</ResultGrid> : <p className="section-empty">{report.historical_residents.length ? "No current resident meets the recent-activity threshold. Past residency appears below." : report.empty_state_message ?? "No corporation meets the resident threshold in the available public evidence."}</p>}</section>
       {report.historical_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">RESIDENCY TIMELINE</p><h2>Recorded residents</h2></div><span>{report.historical_residents.length} RECORDED</span></div><ResultGrid count={report.historical_residents.length} label="Recorded residents">{report.historical_residents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid></section>}
       {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">STRUCTURE EVIDENCE</p><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
@@ -654,5 +710,5 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
 export {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
-  ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout, startRecentFeedPolling, relativeTime,
+  ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

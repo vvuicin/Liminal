@@ -19,7 +19,7 @@ new Function("require", "module", "exports", compiled.code)(
 );
 const {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
-  RecentInteractionsSection, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
+  RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
@@ -144,6 +144,28 @@ test("masthead search controls are aligned to the right edge", () => {
 
 test("system reports omit the telemetry readout strip", () => {
   assert.doesNotMatch(source, /className="system-readout"/);
+});
+
+test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: {
+      start_day: "2025-11-17", end_day: "2026-11-16",
+      corporations: [
+        { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-11-17", "2026-11-16"], structure_loss_days: [] },
+        { corporation_id: 2, corporation_name: "Aurora Industries", active_days: ["2026-01-01"], structure_loss_days: ["2026-02-02"] },
+      ],
+    },
+    statuses: new Map([[1, "CURRENT (LIKELY)"], [2, "EVICTED"]]),
+  }));
+
+  assert.match(html, /ACTIVITY TIMELINE/);
+  assert.match(html, /Void Cartography/);
+  assert.match(html, /Aurora Industries/);
+  assert.match(html, /CURRENT \(LIKELY\)/);
+  assert.match(html, /EVICTED/);
+  assert.match(html, /activity-week active/);
+  assert.match(html, /activity-week structure-loss/);
+  assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
 });
 
 test("resolved corporations show names without numeric ID subtitles", () => {

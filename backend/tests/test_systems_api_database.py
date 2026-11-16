@@ -288,6 +288,16 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     )
     assert payload["score_version"] == "corp-residency-v11"
     assert payload["coverage"]["covered_system_days"] == 90
+    assert payload["activity_timeline"]["start_day"] == "2025-10-31"
+    assert payload["activity_timeline"]["end_day"] == "2026-10-30"
+    assert payload["activity_timeline"]["corporations"] == [
+        {
+            "corporation_id": resident_corporation_id,
+            "corporation_name": None,
+            "active_days": [item.isoformat() for item in activity_days],
+            "structure_loss_days": [],
+        }
+    ]
     displayed_ids = {
         candidate["corporation_id"]
         for group in (payload["current_likely_residents"], payload["recent_interactions"])

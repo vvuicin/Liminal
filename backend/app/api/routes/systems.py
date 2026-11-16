@@ -215,6 +215,93 @@ def system_report(
             )
             if system[9] else []
         )
+        timeline_end = coverage_end or history_cutoff
+        timeline_start = timeline_end - timedelta(days=364)
+        timeline_names: dict[int, str | None] = {}
+        timeline_ranks: dict[int, int] = {}
+        for rank, disposition in enumerate((
+            ResidencyDisposition.RESIDENT_CANDIDATE,
+            ResidencyDisposition.POTENTIAL_RESIDENT,
+        )):
+            for row in score_rows_by_disposition[disposition]:
+                timeline_names[row[0]] = row[1]
+                timeline_ranks[row[0]] = min(timeline_ranks.get(row[0], rank), rank)
+        for resident in historical_residents:
+            corporation_id = resident["corporation_id"]
+            timeline_names.setdefault(corporation_id, resident["corporation_name"])
+            rank = 2 if resident["status"] == "likely_evicted" else 3
+            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, rank), rank)
+        for resident in possible_past_residents:
+            corporation_id = resident["corporation_id"]
+            timeline_names.setdefault(corporation_id, resident["corporation_name"])
+            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
+        structure_loss_days_by_corporation: dict[int, list[date]] = {}
+        for loss in structure_losses:
+            corporation_id = (
+                loss["affected_corporation_id"]
+                or loss["owner_corporation_id"]
+            )
+            if corporation_id is None:
+                continue
+            corporation_name = (
+                loss["affected_corporation_name"]
+                if loss["affected_corporation_id"]
+                else loss["owner_corporation_name"]
+            )
+            timeline_names.setdefault(corporation_id, corporation_name)
+            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
+            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
+                loss["occurred_at"].date()
+            )
+        for event in eviction_events:
+            corporation_id = event["affected_corporation_id"]
+            if corporation_id is None:
+                continue
+            timeline_names.setdefault(corporation_id, event["affected_corporation_name"])
+            if event["status"] != "likely_evicted":
+                timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
+                continue
+            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 2), 2)
+            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
+                event["last_loss_at"].date()
+            )
+        timeline_corporation_ids = sorted(
+            timeline_names,
+            key=lambda corporation_id: (
+                timeline_ranks.get(corporation_id, 4),
+                (timeline_names[corporation_id] or "").lower(),
+                corporation_id,
+            ),
+        )
+        activity_days_by_corporation: dict[int, list[date]] = {}
+        if timeline_corporation_ids:
+            cursor.execute(
+                """SELECT corporation_id,array_agg(day ORDER BY day)
+                   FROM corp_system_daily
+                   WHERE solar_system_id=%s AND corporation_id=ANY(%s)
+                     AND day BETWEEN %s AND %s
+                   GROUP BY corporation_id""",
+                (system_id, timeline_corporation_ids, timeline_start, timeline_end),
+            )
+            activity_days_by_corporation = {
+                row[0]: row[1] for row in cursor.fetchall()
+            }
+        activity_timeline = {
+            "start_day": timeline_start,
+            "end_day": timeline_end,
+            "corporations": [
+                {
+                    "corporation_id": corporation_id,
+                    "corporation_name": timeline_names[corporation_id],
+                    "active_days": activity_days_by_corporation.get(corporation_id, []),
+                    "structure_loss_days": sorted(
+                        day for day in structure_loss_days_by_corporation.get(corporation_id, [])
+                        if timeline_start <= day <= timeline_end
+                    ),
+                }
+                for corporation_id in timeline_corporation_ids
+            ],
+        }
 
     candidates_by_disposition = {
         disposition: [_serialize_score_row(row) for row in rows]
@@ -281,6 +368,7 @@ def system_report(
         "recent_interactions_as_of": recent_interactions_as_of.isoformat().replace("+00:00", "Z"),
         "historical_residents": historical_residents,
         "possible_past_residents": possible_past_residents,
+        "activity_timeline": activity_timeline,
         "observed_facts": {
             "public_structure_loss_count": len(structure_losses),
             "structure_losses": structure_losses,
