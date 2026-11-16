@@ -186,6 +186,19 @@ def test_established_return_uses_new_persistence_without_repeating_newcomer_bar(
     assert len(result.episodes) == 2
 
 
+def test_established_resident_returns_on_two_days_six_days_apart():
+    for gap, expected in [(5, "likely_moved_out"), (6, "resident")]:
+        rows = activities([0, 7, 14, 21, 28, 35, 220, 220 + gap])
+        result = assess(rows, 220 + gap)[CORP]
+        assert result.status == expected
+        assert result.episodes[0].status == "likely_moved_out"
+        if gap == 6:
+            assert len(result.episodes) == 2
+            assert result.last_supported == START + timedelta(days=226)
+    # The shorter continuation span cannot establish a first residency.
+    assert assess(activities([220, 226]), 226)[CORP].status == "unclassified"
+
+
 def test_structure_established_owner_can_recover_without_newcomer_persistence():
     losses = [HomeLoss(1, START + timedelta(days=40), CORP, "high_residency", (OTHER,)),
               HomeLoss(2, START + timedelta(days=41), CORP, "high_residency", (OTHER,))]

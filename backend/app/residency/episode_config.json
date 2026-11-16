@@ -10,7 +10,7 @@
   "resident_span_days": 28,
   "continuation_window_days": 30,
   "continuation_days": 2,
-  "continuation_span_days": 7,
+  "continuation_span_days": 6,
   "continuation_dense_days": 3,
   "resident_recency_days": 60,
   "departure_days": 90,

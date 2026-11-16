@@ -32,7 +32,7 @@ class EpisodeConfig:
     resident_span_days: int = 28
     continuation_window_days: int = 30
     continuation_days: int = 2
-    continuation_span_days: int = 7
+    continuation_span_days: int = 6
     continuation_dense_days: int = 3
     resident_recency_days: int = 60
     departure_days: int = 90

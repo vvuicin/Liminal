@@ -39,5 +39,7 @@
   {"system":"J230959","corporation_id":98656114,"as_of":"2026-11-16","status":"unclassified"},
   {"system":"J230959","corporation_id":98305752,"as_of":"2026-11-16","status":"unclassified"},
   {"system":"J230959","corporation_id":98788616,"as_of":"2026-01-19","status":"unclassified"},
-  {"system":"J230959","corporation_id":98656114,"as_of":"2026-08-09","status":"unclassified"}
+  {"system":"J230959","corporation_id":98656114,"as_of":"2026-08-09","status":"unclassified"},
+  {"system":"J144913","corporation_id":98757336,"as_of":"2026-11-16","status":"resident"},
+  {"system":"J144913","corporation_id":98757336,"as_of":"2026-11-08","status":"likely_moved_out"}
 ]
