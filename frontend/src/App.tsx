@@ -434,6 +434,11 @@ function timelineDateLabel(value: string) {
   return `${day} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} ${year}`;
 }
 
+function localCalendarDay() {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
 function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
   for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "PAST (POSSIBLE)");
@@ -456,11 +461,12 @@ function ResidencyActivityTimeline({
   statuses: Map<number, string>;
 }) {
   const weekCount = Math.ceil((Date.parse(`${timeline.end_day.slice(0, 10)}T00:00:00Z`) - Date.parse(`${timeline.start_day.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
+  const today = localCalendarDay();
   if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
-      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.end_day.slice(0, 10)}>Last data · {timelineDateLabel(timeline.end_day)}</time><span>Archive · {weekCount} weeks</span><strong>Today</strong></span></div>
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {timeline.corporations.map((corporation) => {
         const activeDaysByWeek = new Map<number, number>();
         for (const day of corporation.active_days) {

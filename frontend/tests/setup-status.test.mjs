@@ -160,9 +160,10 @@ test("residency activity timeline maps weekly activity and structure losses by c
 
   assert.match(html, /Activity timeline/);
   assert.doesNotMatch(html, /365-DAY ARCHIVE|2025-11-17 — 2026-11-16/);
-  assert.match(html, /Last data · 16 Nov 2026/);
+  assert.match(html, /17 Nov 2025/);
+  assert.doesNotMatch(html, />Today</);
   assert.match(html, /Archive/);
-  assert.match(html, /Today/);
+  assert.match(html, /class="activity-archive-today" dateTime="\d{4}-\d{2}-\d{2}"/);
   assert.match(html, /Active/);
   assert.match(html, /Structure losses/);
   assert.match(html, /Void Cartography/);
@@ -174,6 +175,8 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /data-tooltip="17 Nov 2025 — 23 Nov 2025\n1 active day"/);
   assert.match(html, /data-tooltip="2 Feb 2026 — 8 Feb 2026\n0 active days · structure loss"/);
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
+  assert.match(styles, /\.activity-timeline \{[^}]*overflow: visible/s);
+  assert.match(styles, /\.activity-timeline-table \{[^}]*overflow: visible/s);
 });
 
 test("resolved corporations show names without numeric ID subtitles", () => {
