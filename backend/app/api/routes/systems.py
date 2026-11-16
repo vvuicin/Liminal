@@ -295,6 +295,14 @@ def system_report(
             activity_days_by_corporation = {
                 row[0]: row[1] for row in cursor.fetchall()
             }
+        timeline_corporation_ids.sort(
+            key=lambda corporation_id: (
+                -len(activity_days_by_corporation.get(corporation_id, [])),
+                -(max(activity_days_by_corporation.get(corporation_id, []), default=date.min).toordinal()),
+                (timeline_names[corporation_id] or "").lower(),
+                corporation_id,
+            )
+        )
         activity_timeline = {
             "start_day": timeline_start,
             "end_day": timeline_end,

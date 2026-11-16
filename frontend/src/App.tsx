@@ -463,11 +463,16 @@ function ResidencyActivityTimeline({
   const weekCount = Math.ceil((Date.parse(`${timeline.end_day.slice(0, 10)}T00:00:00Z`) - Date.parse(`${timeline.start_day.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
   const today = localCalendarDay();
   if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
+  const corporations = [...timeline.corporations].sort((left, right) => {
+    const activityDifference = right.active_days.length - left.active_days.length;
+    if (activityDifference) return activityDifference;
+    return (left.corporation_name ?? "").localeCompare(right.corporation_name ?? "");
+  });
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
       <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
-      {timeline.corporations.map((corporation) => {
+      {corporations.map((corporation) => {
         const activeDaysByWeek = new Map<number, number>();
         for (const day of corporation.active_days) {
           const week = timelineWeek(day, timeline.start_day);
