@@ -32,3 +32,7 @@ Source archives: 365 completed entries from 2025-11-13 to 2026-11-13. Positive l
 Use `python -m app.cli.evaluate_residency --assertions tests/fixtures/residency_calibration_2026_11_16.json`. Pass `--config FILE` to merge candidate JSON parameters without altering public conclusions. Tune against both corrected and newly broken assertions. Add independently confirmed Potential Residents, additional farmholes and unseen hostile campaigns before claiming broad accuracy. Pilot count has zero classification weight. Campaign timing remains provisional at 30-day lookback, 14-day quiet gap and 90-day span.
 
 The active projection is switched only after the existing source-revision/coverage checks succeed. Pre-rollout recovery backup: `/private/tmp/liminal-pre-residency-v12-20261116.dump`; one previous completed projection is retained for rollback.
+
+## Deployment result
+
+Promoted `history-f10277b2f52b1023` after 53 checkpoints. Previous projection `history-90307eb290ee47d5` remains the rollback target. A live-date refresh materialized 3,816 corporation/system conclusions through 2026-11-16. All 22 current expectations passed through the published HTTP API across seven systems; K162'S earlier departure is also preserved in published history. All normal services have resumed. Implementation commit: `59c274f`.
