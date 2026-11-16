@@ -159,7 +159,9 @@ test("residency activity timeline maps weekly activity and structure losses by c
   }));
 
   assert.match(html, /Activity timeline/);
-  assert.match(html, /365-DAY ARCHIVE/);
+  assert.doesNotMatch(html, /365-DAY ARCHIVE|2025-11-17 — 2026-11-16/);
+  assert.match(html, /Last data · 2026-11-16/);
+  assert.match(html, /Archive/);
   assert.match(html, /Today/);
   assert.match(html, /Active/);
   assert.match(html, /Structure losses/);

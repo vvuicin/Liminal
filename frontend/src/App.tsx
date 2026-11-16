@@ -441,9 +441,9 @@ function ResidencyActivityTimeline({
   const weekCount = Math.ceil((Date.parse(`${timeline.end_day.slice(0, 10)}T00:00:00Z`) - Date.parse(`${timeline.start_day.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
   if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
   return <section className="activity-timeline" aria-label="Activity timeline">
-    <div className="activity-timeline-heading"><div><p className="eyebrow">365-DAY ARCHIVE</p><h2>Activity timeline</h2></div><span>{timeline.start_day.slice(0, 10)} — {timeline.end_day.slice(0, 10)}</span></div>
+    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
-      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><span>Archive · {weekCount} weeks</span><strong>Today</strong></span></div>
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.end_day.slice(0, 10)}>Last data · {timeline.end_day.slice(0, 10)}</time><span>Archive · {weekCount} weeks</span><strong>Today</strong></span></div>
       {timeline.corporations.map((corporation) => {
         const activeWeeks = new Set(corporation.active_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
         const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
@@ -457,7 +457,6 @@ function ResidencyActivityTimeline({
         </div>;
       })}
     </div>
-    <div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div>
   </section>;
 }
 
