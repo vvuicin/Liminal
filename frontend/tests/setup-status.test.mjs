@@ -53,9 +53,8 @@ test("occupancy keeps residency and shows a pending eviction assessment", () => 
     candidate: candidate({ eviction_assessment: { status: "possible_eviction", confidence: .6, last_assessed_at: "2026-11-16" } }),
     kind: "resident",
   }));
-  assert.match(html, /Resident/);
-  assert.match(html, /Potentially Evicted/);
-  assert.doesNotMatch(html, /possible eviction/);
+  assert.match(html, /candidate-kicker">Resident<span aria-hidden="true"> - <\/span><span class="candidate-eviction-label">Potentially Evicted<\/span>/);
+  assert.doesNotMatch(html, /Eviction assessment|possible eviction/);
 });
 
 test("returned residents do not show a historical eviction as today's assessment", () => {

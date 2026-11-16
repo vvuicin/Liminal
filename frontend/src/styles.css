@@ -55,6 +55,7 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .masthead-search { margin-left: auto; width: min(100%, 560px); }
 .eyebrow, .candidate-kicker, .entity-id, .section-heading > span, .system-inline-copy > span, dt { font: 500 10px/1.2 var(--font-display); letter-spacing: .24em; text-transform: uppercase; }
 .status-square { width: 6px; height: 6px; background: var(--hud-accent); }
+.candidate-eviction-label { color: var(--liminal-accent-orange); }
 
 .system-hero { position: relative; display: flex; justify-content: flex-start; margin-top: 12px; padding: 16px 24px; border: 1px solid var(--hud-hairline); background: linear-gradient(90deg, rgba(18, 18, 20, .92), rgba(10, 10, 10, .44)); }.system-hero::before, .system-hero::after { position: absolute; width: 16px; height: 16px; content: ""; pointer-events: none; }.system-hero::before { top: -1px; left: -1px; border-top: 2px solid var(--hud-ink); border-left: 2px solid var(--hud-ink); }.system-hero::after { right: -1px; bottom: -1px; border-right: 2px solid var(--hud-ink); border-bottom: 2px solid var(--hud-ink); }.eyebrow, .candidate-kicker { margin: 0 0 8px; color: var(--hud-accent); }
 .search-controls { display: flex; gap: 8px; }

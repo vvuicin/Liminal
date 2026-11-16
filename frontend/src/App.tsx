@@ -580,10 +580,11 @@ function CorporationImage({ corporationId }: { corporationId: number }) {
 
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
   const label = kind === "potential" ? "Potential resident" : kind === "visitor" ? "Observed visitor" : "Resident";
-  const evictionStatus = kind !== "visitor" && candidate.eviction_assessment.status === "likely_evicted"
+  const isPotentiallyEvicted = kind !== "visitor" && candidate.eviction_assessment.status === "possible_eviction";
+  const evictionStatus = (kind !== "visitor" && candidate.eviction_assessment.status === "likely_evicted") || isPotentiallyEvicted
     ? null : candidate.eviction_assessment.status;
   return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
-    <div className="result-card-content"><p className="candidate-kicker">{label}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
+    <div className="result-card-content"><p className="candidate-kicker">{label}{isPotentiallyEvicted && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">Potentially Evicted</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
       {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{evictionStatus && <div><dt>Eviction assessment</dt><dd>{evictionLabel(evictionStatus)}</dd></div>}
     </dl></div>
     <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /><div className="confidence"><strong>{percent(candidate.confidence)}</strong><span>confidence</span></div></div>
