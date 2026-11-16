@@ -429,6 +429,11 @@ function timelineWeekBounds(startDay: string, endDay: string, week: number) {
   ];
 }
 
+function timelineDateLabel(value: string) {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  return `${day} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][month - 1]} ${year}`;
+}
+
 function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
   for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "PAST (POSSIBLE)");
@@ -455,7 +460,7 @@ function ResidencyActivityTimeline({
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
-      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.end_day.slice(0, 10)}>Last data · {timeline.end_day.slice(0, 10)}</time><span>Archive · {weekCount} weeks</span><strong>Today</strong></span></div>
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.end_day.slice(0, 10)}>Last data · {timelineDateLabel(timeline.end_day)}</time><span>Archive · {weekCount} weeks</span><strong>Today</strong></span></div>
       {timeline.corporations.map((corporation) => {
         const activeDaysByWeek = new Map<number, number>();
         for (const day of corporation.active_days) {
@@ -474,7 +479,8 @@ function ResidencyActivityTimeline({
               const activeDays = activeDaysByWeek.get(week) ?? 0;
               const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
               const lossLabel = structureLossWeeks.has(week) ? " · structure loss" : "";
-              return <span key={week} tabIndex={0} data-tooltip={`${weekStart} — ${weekEnd} · ${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${weekStart} to ${weekEnd}: ${activeLabel}${structureLossWeeks.has(week) ? "; structure loss observed" : ""}`} />;
+              const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
+              return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${structureLossWeeks.has(week) ? "; structure loss observed" : ""}`} />;
             })}
           </div>
         </div>;
