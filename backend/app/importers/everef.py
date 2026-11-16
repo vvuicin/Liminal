@@ -12,7 +12,7 @@ from typing import Any, BinaryIO
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
-from app.history.source_revisions import record_source_change
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID, record_source_change
 
 from app.observability.metrics import record_ingestion_result
 
@@ -112,8 +112,14 @@ def ingest(
     *,
     source_name: str = "everef",
 ) -> int:
-    batch = _upsert_entities(connection, events)
+    # Consume/parse archive input before holding the database handoff lock.
+    batch = list(events)
     if not batch: return 0
+    with connection.cursor() as cursor:
+        # Partition DDL and entity/participant writes must follow the same lock
+        # order as daily aggregation and all other source-fact writers.
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
+    batch = _upsert_entities(connection, batch)
     months = {event.occurred_at.date().replace(day=1) for event in batch}
     classifications = _type_classifications(connection, batch)
     killmails = [(e.killmail_id,e.occurred_at,e.solar_system_id,e.killmail_hash,source_name,source_key,e.payload_hash,"v1",json.dumps(e.raw_json)) for e in batch]

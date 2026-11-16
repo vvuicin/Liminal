@@ -20,7 +20,7 @@ from urllib.request import Request, urlopen
 
 from psycopg2.extensions import connection as Connection
 
-from app.history.source_revisions import record_source_change
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID, record_source_change
 from app.importers.everef import ingest, normalize
 from app.observability.metrics import record_ingestion_result
 
@@ -252,6 +252,7 @@ def missing_archive_days(connection: Connection, *, today: date, lookback_days: 
 
 def mark_archive_completed(connection: Connection, day: date, source_url: str) -> None:
     with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute("SELECT status FROM archive_import_runs WHERE day=%s", (day,))
         previous = cursor.fetchone()
         cursor.execute(
@@ -278,6 +279,7 @@ def reconcile_archive_coverage(
     if cursor is None:
         cursor = connection.cursor()
     try:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         if days is None:
             cursor.execute(
                 """INSERT INTO data_coverage_daily

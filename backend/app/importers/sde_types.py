@@ -11,7 +11,7 @@ from typing import Any
 from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
-from app.history.source_revisions import record_source_change
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID, record_source_change
 
 UTILITY_GROUPS = {
     "Blockade Runner",
@@ -138,6 +138,9 @@ def upsert_type_classifications(
     if not rows:
         return 0
     with connection.cursor() as cursor:
+        # Classifications can update structure facts read by daily aggregation.
+        # Follow its handoff-before-row-lock order for the entire transaction.
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute(
             """SELECT type_id,group_id,is_home_utility_signal,is_pod,
                       is_ratting_ship,structure_tier

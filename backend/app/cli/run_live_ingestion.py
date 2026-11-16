@@ -18,7 +18,8 @@ from app.evictions.materialize_events import refresh_eviction_events
 from app.history.materialize import materialize_history_as_of
 from app.history.prune import prune_history_window
 from app.history.ruleset_pointer import previous_ruleset_id, resolve_ruleset_id
-from app.history.window import archive_window_start
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
+from app.history.window import archive_window_start, public_history_cutoff
 from app.importers.everef import ArchiveStats, ingest, iter_archive
 from app.importers.r2z2 import (
     archive_url,
@@ -33,6 +34,26 @@ from app.residency.materialize import refresh_corporation_residency_scores
 logger = logging.getLogger(__name__)
 DEFAULT_EVE_REF_RATE_LIMIT_RETRIES = 20
 EVE_REF_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
+
+
+def refresh_pending_live_aggregates(db: object) -> None:
+    """Materialize changed UTC combat days, including interrupted earlier polls."""
+    # Hold the same lock as source writers until the aggregate revisions commit:
+    # an event committed during aggregation must remain pending for the next poll.
+    with db, db.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
+        cutoff = public_history_cutoff(db)
+        cursor.execute(
+            """SELECT combat.day FROM source_fact_revisions AS combat
+               LEFT JOIN source_fact_revisions AS daily
+                 ON daily.day=combat.day AND daily.kind='daily_aggregates'
+               WHERE combat.kind='combat' AND combat.day >= %s
+                 AND (daily.revision IS NULL OR combat.revision > daily.revision)
+               ORDER BY combat.day""",
+            (cutoff,),
+        )
+        for (day,) in cursor.fetchall():
+            aggregate_day(db, day, commit=False)
 
 
 def refresh_history_after_archive_catchup(db: object, *, as_of: date) -> None:
@@ -147,8 +168,7 @@ def main() -> None:
         jspace_ids = {row[0] for row in cursor}
     if args.mode == "live":
         accepted = poll_once(db, jspace_ids)
-        if accepted:
-            aggregate_day(db, datetime.now(UTC).date())
+        refresh_pending_live_aggregates(db)
         print(f"Processed {accepted} J-space R2Z2 events.")
         return
     today = datetime.now(UTC).date()

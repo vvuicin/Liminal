@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from psycopg2.extensions import connection as Connection
 
-from app.history.source_revisions import record_source_change
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID, record_source_change
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,9 @@ class AggregationResult:
 def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> AggregationResult:
     next_day = day + timedelta(days=1)
     with connection.cursor() as cursor:
+        # Match source writers and live refresh: take the handoff lock before
+        # daily row locks, and keep source revisions stable until commit.
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
         cursor.execute("DELETE FROM character_system_daily WHERE day=%s", (day,))
         cursor.execute("DELETE FROM corp_system_daily WHERE day=%s", (day,))
