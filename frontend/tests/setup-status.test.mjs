@@ -19,7 +19,7 @@ new Function("require", "module", "exports", compiled.code)(
 );
 const {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
-  HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
+  HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
@@ -167,6 +167,25 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.match(source, /historical_residents\.filter\(\(resident\) => resident\.status === "likely_moved_out" \|\| resident\.status === "likely_evicted"\)/);
 });
 
+test("activity timeline uses corporation residency labels", () => {
+  const statuses = activityTimelineStatuses({
+    possible_past_residents: [{ corporation_id: 1 }],
+    historical_residents: [
+      { corporation_id: 2, status: "likely_moved_out" },
+      { corporation_id: 3, status: "likely_evicted" },
+      { corporation_id: 4, status: "current_resident" },
+    ],
+    eviction_events: [{ affected_corporation_id: 5, status: "likely_evicted" }],
+    potential_residents: [{ corporation_id: 6 }],
+    current_likely_residents: [{ corporation_id: 7 }],
+  });
+
+  assert.deepEqual([...statuses.entries()], [
+    [1, "Possible Past Resident"], [2, "Likely Moved Out"], [3, "Likely Evicted"],
+    [4, "Recorded Resident"], [5, "Likely Evicted"], [6, "Potential Resident"], [7, "Resident"],
+  ]);
+});
+
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
   const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
     timeline: {
@@ -176,7 +195,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
         { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-12-17", "2026-11-16"], structure_loss_days: [] },
       ],
     },
-    statuses: new Map([[1, "CURRENT (LIKELY)"], [2, "EVICTED"]]),
+    statuses: new Map([[1, "Resident"], [2, "Likely Evicted"]]),
   }));
 
   assert.match(html, /Activity timeline/);
@@ -190,8 +209,8 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /Void Cartography/);
   assert.match(html, /Aurora Industries/);
   assert.ok(html.indexOf("Void Cartography") < html.indexOf("Aurora Industries"));
-  assert.match(html, /CURRENT \(LIKELY\)/);
-  assert.match(html, /EVICTED/);
+  assert.match(html, /Resident/);
+  assert.match(html, /Likely Evicted/);
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
   assert.match(html, /data-tooltip="17 Nov 2025 — 23 Nov 2025\n0 active days"/);

@@ -474,15 +474,15 @@ function localCalendarDay() {
 
 function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
-  for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "PAST (POSSIBLE)");
+  for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "Possible Past Resident");
   for (const resident of report.historical_residents) {
-    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "EVICTED" : "PAST (RECORDED)");
+    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "Likely Evicted" : resident.status === "likely_moved_out" ? "Likely Moved Out" : "Recorded Resident");
   }
   for (const event of report.eviction_events) {
-    if (event.affected_corporation_id && event.status === "likely_evicted") statuses.set(event.affected_corporation_id, "EVICTED");
+    if (event.affected_corporation_id && event.status === "likely_evicted") statuses.set(event.affected_corporation_id, "Likely Evicted");
   }
-  for (const candidate of report.potential_residents) statuses.set(candidate.corporation_id, "CURRENT (POTENTIAL)");
-  for (const candidate of report.current_likely_residents) statuses.set(candidate.corporation_id, "CURRENT (LIKELY)");
+  for (const candidate of report.potential_residents) statuses.set(candidate.corporation_id, "Potential Resident");
+  for (const candidate of report.current_likely_residents) statuses.set(candidate.corporation_id, "Resident");
   return statuses;
 }
 
@@ -513,10 +513,10 @@ function ResidencyActivityTimeline({
         }
         const activeWeeks = new Set(activeDaysByWeek.keys());
         const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
-        const status = statuses.get(corporation.corporation_id) ?? "PAST (RECORDED)";
+        const status = statuses.get(corporation.corporation_id) ?? "Recorded Resident";
         return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
           <strong role="cell">{corporation.corporation_name ?? "Corporation name pending"}</strong>
-          <span className={`activity-status ${status.startsWith("EVICTED") ? "evicted" : ""}`} role="cell">{status}</span>
+          <span className={`activity-status ${status.includes("Evicted") ? "evicted" : ""}`} role="cell">{status}</span>
           <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
             {Array.from({ length: weekCount }, (_, week) => {
               const [weekStart, weekEnd] = timelineWeekBounds(timeline.start_day, timeline.end_day, week);
