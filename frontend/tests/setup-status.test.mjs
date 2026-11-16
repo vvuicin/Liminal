@@ -66,14 +66,14 @@ test("returned residents do not show a historical eviction as today's assessment
   assert.doesNotMatch(html, /Likely Evicted/);
 });
 
-test("unclassified timeline corporations receive the neutral Recorded label", () => {
+test("unclassified timeline corporations remain represented by their activity", () => {
   const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
     timeline: {start_day:"2025-11-17",end_day:"2026-11-16",corporations:[
       {corporation_id:1,corporation_name:"Unknown tower owner",active_days:[],structure_loss_days:["2026-01-05"]},
     ]}, statuses:new Map(),
   }));
-  assert.match(html, />Recorded</);
-  assert.doesNotMatch(html, /Recorded Resident|Potential Invader/);
+  assert.match(html, /Unknown tower owner/);
+  assert.match(html, /structure loss observed/);
 });
 
 test("recent kill times retain minute precision", () => {
@@ -218,6 +218,21 @@ test("activity timeline uses corporation residency labels", () => {
   ]);
 });
 
+test("activity timeline omits the status column while retaining corporation activity", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: {
+      start_day: "2026-11-10", end_day: "2026-11-16",
+      corporations: [{ corporation_id: 1, corporation_name: "Resident Corp", active_days: ["2026-11-12"], structure_loss_days: [] }],
+    },
+    statuses: new Map([[1, "Resident"]]),
+  }));
+
+  assert.match(html, /Corporation/);
+  assert.match(html, /Resident Corp/);
+  assert.match(html, /href="https:\/\/zkillboard\.com\/corporation\/1\/"/);
+  assert.doesNotMatch(html, /role="columnheader">Status|class="activity-status"|>Resident</);
+});
+
 function cardStatus(Component, props) {
   const html = renderToStaticMarkup(React.createElement(Component, props));
   return html.match(/class="candidate-kicker">(.*?)<\/p>/s)[1].replace(/<[^>]*>/g, "");
@@ -274,7 +289,7 @@ test("residents under possible eviction retain resident-first timeline ordering"
     ] }, statuses: new Map([[2, "Resident - Potentially Evicted"]]),
   }));
   assert.ok(html.indexOf("Defender") < html.indexOf("Visitor"));
-  assert.match(html, />Resident - Potentially Evicted</);
+  assert.doesNotMatch(html, /Resident - Potentially Evicted/);
 });
 
 test("timeline ends with today's seven-day window and keeps a partial oldest week", () => {
@@ -326,8 +341,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /Void Cartography/);
   assert.match(html, /Aurora Industries/);
   assert.ok(html.indexOf("Aurora Industries") < html.indexOf("Void Cartography"));
-  assert.match(html, /Resident/);
-  assert.match(html, /Likely Evicted/);
+  assert.doesNotMatch(html, /role="columnheader">Status|class="activity-status"/);
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
   assert.match(html, /data-tooltip="17 Nov 2025 — 17 Nov 2025\n0 active days"/);

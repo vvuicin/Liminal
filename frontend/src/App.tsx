@@ -563,7 +563,7 @@ function ResidencyActivityTimeline({
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
-      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span role="columnheader">Status</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {corporations.map((corporation) => {
         const activeDaysByWeek = new Map<number, number>();
         for (const day of corporation.active_days) {
@@ -572,10 +572,8 @@ function ResidencyActivityTimeline({
         }
         const activeWeeks = new Set(activeDaysByWeek.keys());
         const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day, timeline.end_day)).filter((week) => week >= 0 && week < weekCount));
-        const status = statuses.get(corporation.corporation_id) ?? residencyLabel("recorded");
         return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
-          <strong role="cell">{corporation.corporation_name ?? "Corporation name pending"}</strong>
-          <span className={`activity-status ${status.includes("Evicted") ? "evicted" : ""}`} role="cell">{status}</span>
+          <strong role="cell"><a href={`https://zkillboard.com/corporation/${corporation.corporation_id}/`} target="_blank" rel="noreferrer">{corporation.corporation_name ?? "Corporation name pending"}</a></strong>
           <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
             {Array.from({ length: weekCount }, (_, week) => {
               const [weekStart, weekEnd] = timelineWeekBounds(timeline.start_day, timeline.end_day, week);
