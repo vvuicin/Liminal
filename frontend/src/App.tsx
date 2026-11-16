@@ -481,17 +481,37 @@ function localCalendarDay() {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 }
 
+function residencyLabel(status: string) {
+  switch (status) {
+    case "resident": return "Resident";
+    case "potential_resident": return "Potential Resident";
+    case "likely_moved_out": return "Likely Moved Out";
+    case "likely_evicted": return "Likely Evicted";
+    case "possible_past_resident": return "Possible Past Resident";
+    default: return "Recorded";
+  }
+}
+
+function candidateStatusLabels(candidate: Candidate, kind: "resident" | "potential" | "visitor") {
+  return {
+    label: kind === "visitor" ? "Observed visitor" : residencyLabel(kind === "potential" ? "potential_resident" : "resident"),
+    warning: kind !== "visitor" && candidate.eviction_assessment.status === "possible_eviction"
+      ? evictionLabel("possible_eviction") : null,
+  };
+}
+
 function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
-  for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "Possible Past Resident");
+  for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, residencyLabel("possible_past_resident"));
   for (const resident of report.past_residents) {
-    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "Likely Evicted" : resident.status === "likely_moved_out" ? "Likely Moved Out" : "Recorded");
+    statuses.set(resident.corporation_id, residencyLabel(resident.status));
   }
-  for (const event of report.eviction_events) {
-    if (event.affected_corporation_id && event.status === "likely_evicted") statuses.set(event.affected_corporation_id, "Likely Evicted");
+  for (const [candidates, kind] of [[report.potential_residents, "potential"], [report.current_likely_residents, "resident"]] as const) {
+    for (const candidate of candidates) {
+      const { label, warning } = candidateStatusLabels(candidate, kind);
+      statuses.set(candidate.corporation_id, warning ? `${label} - ${warning}` : label);
+    }
   }
-  for (const candidate of report.potential_residents) statuses.set(candidate.corporation_id, "Potential Resident");
-  for (const candidate of report.current_likely_residents) statuses.set(candidate.corporation_id, "Resident");
   return statuses;
 }
 
@@ -506,7 +526,7 @@ function ResidencyActivityTimeline({
   const today = localCalendarDay();
   if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
   const corporations = [...timeline.corporations].sort((left, right) => {
-    const residentDifference = Number(statuses.get(right.corporation_id) === "Resident") - Number(statuses.get(left.corporation_id) === "Resident");
+    const residentDifference = Number((statuses.get(right.corporation_id) ?? "").startsWith("Resident")) - Number((statuses.get(left.corporation_id) ?? "").startsWith("Resident"));
     if (residentDifference) return residentDifference;
     const activityDifference = right.active_days.length - left.active_days.length;
     if (activityDifference) return activityDifference;
@@ -524,7 +544,7 @@ function ResidencyActivityTimeline({
         }
         const activeWeeks = new Set(activeDaysByWeek.keys());
         const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
-        const status = statuses.get(corporation.corporation_id) ?? "Recorded";
+        const status = statuses.get(corporation.corporation_id) ?? residencyLabel("recorded");
         return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
           <strong role="cell">{corporation.corporation_name ?? "Corporation name pending"}</strong>
           <span className={`activity-status ${status.includes("Evicted") ? "evicted" : ""}`} role="cell">{status}</span>
@@ -588,17 +608,17 @@ function CorporationImage({ corporationId }: { corporationId: number }) {
 
 function evictionLabel(status: string) {
   if (status === "possible_eviction") return "Potentially Evicted";
-  if (status === "likely_evicted") return "Likely Evicted";
+  if (status === "likely_evicted") return residencyLabel(status);
   return status.replaceAll("_", " ");
 }
 
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
-  const label = kind === "potential" ? "Potential resident" : kind === "visitor" ? "Observed visitor" : "Resident";
-  const isPotentiallyEvicted = kind !== "visitor" && candidate.eviction_assessment.status === "possible_eviction";
+  const { label, warning } = candidateStatusLabels(candidate, kind);
+  const isPotentiallyEvicted = warning !== null;
   const evictionStatus = (kind !== "visitor" && candidate.eviction_assessment.status === "likely_evicted") || isPotentiallyEvicted
     ? null : candidate.eviction_assessment.status;
   return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
-    <div className="result-card-content"><p className="candidate-kicker">{label}{isPotentiallyEvicted && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">Potentially Evicted</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
+    <div className="result-card-content"><p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
       {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{evictionStatus && <div><dt>Eviction assessment</dt><dd>{evictionLabel(evictionStatus)}</dd></div>}
     </dl></div>
     <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /><div className="confidence"><strong>{percent(candidate.confidence)}</strong><span>confidence</span></div></div>
@@ -606,9 +626,7 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
 }
 
 function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
-  const status = resident.status === "likely_evicted" ? "Likely evicted"
-    : resident.status === "likely_moved_out" ? "Likely moved out"
-    : "Recorded";
+  const status = residencyLabel(resident.status);
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content">
     <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} />
     <dl className="evidence-grid"><div><dt>{resident.evidence?.window_limited ? "Observed since at least" : "First confirmed"}</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
@@ -616,7 +634,7 @@ function HistoricalResidentCard({ resident }: { resident: SystemReport["historic
 }
 
 function PossiblePastResidentCard({ resident }: { resident: SystemReport["possible_past_residents"][number] }) {
-  return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Possible past resident · structure evidence only</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates and eviction are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
+  return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates and eviction are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
 }
 
 function KillmailPreviewModal({ interaction, onClose }: { interaction: RecentInteraction; onClose: () => void }) {
@@ -818,6 +836,6 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 }
 
 export {
-  App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
+  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

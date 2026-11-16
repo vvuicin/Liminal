@@ -18,7 +18,7 @@ new Function("require", "module", "exports", compiled.code)(
   require, componentModule, componentModule.exports
 );
 const {
-  App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
+  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
@@ -193,14 +193,73 @@ test("activity timeline uses corporation residency labels", () => {
       { corporation_id: 3, status: "likely_evicted" },
     ],
     eviction_events: [{ affected_corporation_id: 5, status: "likely_evicted" }],
-    potential_residents: [{ corporation_id: 6 }],
-    current_likely_residents: [{ corporation_id: 7 }],
+    potential_residents: [candidate({ corporation_id: 6 })],
+    current_likely_residents: [candidate({ corporation_id: 7 })],
   });
 
   assert.deepEqual([...statuses.entries()], [
     [1, "Possible Past Resident"], [2, "Likely Moved Out"], [3, "Likely Evicted"],
-    [5, "Likely Evicted"], [6, "Potential Resident"], [7, "Resident"],
+    [6, "Potential Resident"], [7, "Resident"],
   ]);
+});
+
+function cardStatus(Component, props) {
+  const html = renderToStaticMarkup(React.createElement(Component, props));
+  return html.match(/class="candidate-kicker">(.*?)<\/p>/s)[1].replace(/<[^>]*>/g, "");
+}
+
+test("occupancy cards and timeline share their complete current labels", () => {
+  for (const [kind, eviction, expected] of [
+    ["resident", null, "Resident"],
+    ["potential", null, "Potential Resident"],
+    ["resident", "possible_eviction", "Resident - Potentially Evicted"],
+    ["potential", "possible_eviction", "Potential Resident - Potentially Evicted"],
+    ["resident", "likely_evicted", "Resident"],
+  ]) {
+    const row = candidate({ eviction_assessment: { status: eviction } });
+    const statuses = activityTimelineStatuses({
+      possible_past_residents: [], past_residents: [], eviction_events: [],
+      current_likely_residents: kind === "resident" ? [row] : [],
+      potential_residents: kind === "potential" ? [row] : [],
+    });
+    assert.equal(cardStatus(CandidateCard, { candidate: row, kind }), expected);
+    assert.equal(statuses.get(row.corporation_id), expected);
+  }
+});
+
+test("past cards and timeline agree even when an older eviction event exists", () => {
+  for (const [status, expected] of [
+    ["likely_moved_out", "Likely Moved Out"],
+    ["likely_evicted", "Likely Evicted"],
+    ["historical_last_observed", "Recorded"],
+  ]) {
+    const row = { corporation_id: 1, corporation_name: "Former local", status,
+      confidence: .8, valid_from: "2026-01-01", valid_to: "2026-02-01" };
+    const statuses = activityTimelineStatuses({
+      possible_past_residents: [], past_residents: [row],
+      eviction_events: [{ affected_corporation_id: 1, status: "likely_evicted" }],
+      current_likely_residents: [], potential_residents: [],
+    });
+    assert.equal(cardStatus(HistoricalResidentCard, { resident: row }), expected);
+    assert.equal(statuses.get(1), expected);
+  }
+  const possible = { corporation_id: 2, corporation_name: "Uncertain owner", structure_loss_count: 1,
+    tier_1_losses: 1, tier_2_losses: 0, first_loss_at: "2026-01-01", last_loss_at: "2026-01-01" };
+  const statuses = activityTimelineStatuses({ possible_past_residents: [possible], past_residents: [],
+    eviction_events: [], current_likely_residents: [], potential_residents: [] });
+  assert.equal(cardStatus(PossiblePastResidentCard, { resident: possible }), "Possible Past Resident");
+  assert.equal(statuses.get(2), "Possible Past Resident");
+});
+
+test("residents under possible eviction retain resident-first timeline ordering", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: { start_day: "2026-11-01", end_day: "2026-11-16", corporations: [
+      { corporation_id: 1, corporation_name: "Visitor", active_days: ["2026-11-01", "2026-11-02"], structure_loss_days: [] },
+      { corporation_id: 2, corporation_name: "Defender", active_days: ["2026-11-01"], structure_loss_days: [] },
+    ] }, statuses: new Map([[2, "Resident - Potentially Evicted"]]),
+  }));
+  assert.ok(html.indexOf("Defender") < html.indexOf("Visitor"));
+  assert.match(html, />Resident - Potentially Evicted</);
 });
 
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
