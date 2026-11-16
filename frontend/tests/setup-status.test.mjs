@@ -146,6 +146,14 @@ test("system reports omit the telemetry readout strip", () => {
   assert.doesNotMatch(source, /className="system-readout"/);
 });
 
+test("residency sections use current and past resident labels", () => {
+  assert.match(source, /<h2>Residents<\/h2>/);
+  assert.match(source, /<h2>Past residents<\/h2>/);
+  assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>/);
+  assert.ok(source.indexOf("<h2>Residents</h2>") < source.indexOf("<h2>Potential residents</h2>"));
+  assert.ok(source.indexOf("<h2>Potential residents</h2>") < source.indexOf("<h2>Past residents</h2>"));
+});
+
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
   const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
     timeline: {
