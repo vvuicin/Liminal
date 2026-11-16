@@ -38,6 +38,9 @@ def refresh_structure_loss_correlations(
     """Correlate each loss with residents observed before that loss."""
     cutoff = as_of or datetime.now(UTC)
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    from app.residency.episode_store import uses_episode_model
+    if uses_episode_model(connection, ruleset_id):
+        return CorrelationMaterializationResult("corp-residency-v12", 0, 0)
     with connection.cursor() as cursor:
         cursor.execute(
             """SELECT loss.killmail_id,loss.solar_system_id,loss.owner_corporation_id,

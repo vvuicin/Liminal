@@ -48,6 +48,16 @@ function candidate(overrides = {}) {
   };
 }
 
+test("occupancy keeps residency and shows a pending eviction assessment", () => {
+  const html = renderToStaticMarkup(React.createElement(CandidateCard, {
+    candidate: candidate({ eviction_assessment: { status: "possible_eviction", confidence: .6, last_assessed_at: "2026-11-16" } }),
+    kind: "resident",
+  }));
+  assert.match(html, /Resident/);
+  assert.match(html, /Potentially Evicted/);
+  assert.doesNotMatch(html, /possible eviction/);
+});
+
 test("recent kill times retain minute precision", () => {
   const now = Date.parse("2026-11-15T12:00:00Z");
   assert.equal(relativeTime("2026-11-15T11:13:00Z", now), "47 minutes ago");

@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 
 import psycopg2
@@ -218,6 +219,20 @@ def main() -> None:
     config = _config_for_window(args.window_days)
     with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
         as_of = args.as_of or _default_as_of(connection)
+        from app.history.ruleset_pointer import resolve_ruleset_id
+        from app.residency.episode_store import has_episode_projection, load_assessments
+        if args.window_days is None and has_episode_projection(connection, resolve_ruleset_id(connection, None)):
+            for system in args.system:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT solar_system_id FROM wormhole_systems WHERE lower(j_name)=lower(%s)", (system,))
+                    row = cursor.fetchone()
+                    if row is None:
+                        parser.error(f"unknown system {system}")
+                results = load_assessments(connection, as_of=as_of, system_id=row[0]).get(row[0], {})
+                selected = [r for r in results.values() if args.corporation_id is None or r.corporation_id == args.corporation_id]
+                print(json.dumps({"system": system, "as_of": str(as_of),
+                    "corporations": [asdict(r) for r in selected[:args.limit]]}, default=str))
+            return
         for index, system_name in enumerate(args.system):
             if index:
                 print()

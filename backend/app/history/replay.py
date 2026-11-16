@@ -71,6 +71,9 @@ def _clear_candidate(connection: Connection, ruleset_id: str) -> None:
 def _run_checkpoint(connection: Connection, *, ruleset_id: str, day: date) -> None:
     cutoff = datetime.combine(day, time.max, UTC)
     materialize_history_as_of(connection, as_of=day, ruleset_id=ruleset_id, commit=False)
+    from app.residency.episode_store import uses_episode_model
+    if uses_episode_model(connection, ruleset_id):
+        return  # V12 computes residency, campaigns and their outcomes together.
     refresh_structure_loss_correlations(
         connection, as_of=cutoff, ruleset_id=ruleset_id, commit=False
     )

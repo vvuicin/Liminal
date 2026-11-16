@@ -15,9 +15,9 @@ from app.history.character_scoring import (
     CharacterHistoryConfig,
     score_character_system,
 )
+from app.history.ruleset_pointer import resolve_ruleset_id
 from app.residency.materialize import refresh_corporation_residency_scores
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
-from app.history.ruleset_pointer import resolve_ruleset_id
 
 
 @dataclass(frozen=True)
@@ -30,17 +30,22 @@ def materialize_history_as_of(
     connection: Connection,
     *,
     as_of: date,
-    corporation_config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
+    corporation_config: ResidencyScoringConfig | None = None,
     character_config: CharacterHistoryConfig = DEFAULT_CHARACTER_HISTORY_CONFIG,
     ruleset_id: str | None = None,
     commit: bool = True,
 ) -> HistoryMaterializationResult:
     """Write one idempotent public observation per qualifying entity/system."""
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    from app.residency.episode_store import uses_episode_model
+    from app.residency.episodes import DEFAULT_EPISODE_CONFIG
+    episode_model = corporation_config is None and uses_episode_model(connection, ruleset_id)
     refresh_corporation_residency_scores(
         connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id,
         commit=commit,
     )
+    corporation_config = corporation_config or DEFAULT_RESIDENCY_CONFIG
+    score_version = DEFAULT_EPISODE_CONFIG.version if episode_model else corporation_config.version
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
     observed_at = datetime.combine(as_of, time.min, UTC)
     written = 0
@@ -51,12 +56,14 @@ def materialize_history_as_of(
                  FROM corp_residency_scores
                  WHERE config_version=%s AND ruleset_id=%s
                    AND feature_breakdown->>'disposition'='resident_candidate'""",
-            (corporation_config.version, ruleset_id),
+            (score_version, ruleset_id),
         )
         corporation_scores = cursor.fetchall()
         corporation_evidence: dict[int, dict[int, float]] = defaultdict(dict)
         for corporation_id, system_id, score, confidence in corporation_scores:
             corporation_evidence[corporation_id][system_id] = float(score)
+            if episode_model:
+                continue  # The episode projection already persisted corporation history.
             _upsert_observation(
                 cursor, "corporation", corporation_id, system_id, observed_at,
                 first_day, as_of, float(score), 0.0, float(score), float(confidence),
@@ -101,7 +108,7 @@ def materialize_history_as_of(
                 )
                 _ensure_current_history(cursor, "character", character_id, system_id, observed_at, score.confidence, character_config.version, ruleset_id)
                 written += 1
-        _close_inactive_history(cursor, as_of, ruleset_id=ruleset_id)
+        _close_inactive_history(cursor, as_of, ruleset_id=ruleset_id, characters_only=episode_model)
     if commit:
         connection.commit()
     return HistoryMaterializationResult(as_of, written)
@@ -161,7 +168,7 @@ def _ensure_current_history(cursor: Any, entity_type: str, entity_id: int, syste
     )
 
 
-def _close_inactive_history(cursor: Any, as_of: date, *, ruleset_id: str = "legacy") -> None:
+def _close_inactive_history(cursor: Any, as_of: date, *, ruleset_id: str = "legacy", characters_only: bool = False) -> None:
     """Close only established episodes with 21 completed EVE Ref archive days.
 
     Archive completion is global coverage evidence. R2Z2 rows are deliberately
@@ -170,8 +177,9 @@ def _close_inactive_history(cursor: Any, as_of: date, *, ruleset_id: str = "lega
     cursor.execute(
         """SELECT history_id,entity_type,entity_id,solar_system_id,last_observed_at
            FROM residency_history WHERE status='current_resident' AND valid_to IS NULL
-             AND last_observed_at IS NOT NULL AND ruleset_id=%s""",
-        (ruleset_id,),
+             AND last_observed_at IS NOT NULL AND ruleset_id=%s
+             AND (NOT %s OR entity_type='character')""",
+        (ruleset_id, characters_only),
     )
     for history_id, entity_type, entity_id, system_id, last_observed_at in cursor.fetchall():
         cursor.execute(

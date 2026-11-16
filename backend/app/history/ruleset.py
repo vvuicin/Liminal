@@ -9,21 +9,24 @@ from app.history.character_scoring import (
     DEFAULT_CHARACTER_HISTORY_CONFIG,
     CharacterHistoryConfig,
 )
+from app.residency.episodes import DEFAULT_EPISODE_CONFIG, EpisodeConfig
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
 
-ALGORITHM_VERSION = "history-projection-v1"
+ALGORITHM_VERSION = "history-projection-v2-episodes"
 
 
 def current_ruleset_id(
     *, corporation_config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     character_config: CharacterHistoryConfig = DEFAULT_CHARACTER_HISTORY_CONFIG,
     eviction_config: EvictionAssessmentConfig = DEFAULT_EVICTION_CONFIG,
+    episode_config: EpisodeConfig = DEFAULT_EPISODE_CONFIG,
 ) -> str:
     payload = {
         "algorithm": ALGORITHM_VERSION,
         "corporation": asdict(corporation_config),
         "character": asdict(character_config),
         "eviction": asdict(eviction_config),
+        "episodes": asdict(episode_config),
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return "history-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]

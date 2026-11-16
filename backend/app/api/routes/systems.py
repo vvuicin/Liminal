@@ -131,16 +131,17 @@ def system_report(
             cursor.execute(
                 """SELECT score.corporation_id,corporation.name,score.score,score.confidence,
                           score.feature_breakdown,
-                          score.computed_at,corporation.alliance_id,alliance.name
+                          score.computed_at,corporation.alliance_id,alliance.name,score.config_version
                    FROM corp_residency_scores AS score
                    LEFT JOIN corporations AS corporation USING(corporation_id)
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
-                     AND score.config_version=%s
+                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'='corp-residency-v12')
                      AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
-                     AND COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
+                     AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
+                       OR score.feature_breakdown->'evidence'->>'algorithm'='corp-residency-v12')
                    ORDER BY score.score DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
@@ -399,7 +400,9 @@ def system_report(
             "r2z2_events": r2z2_events or 0,
         },
         "as_of": latest_computed_at,
-        "score_version": DEFAULT_RESIDENCY_CONFIG.version,
+        "score_version": next((row[8] for rows in score_rows_by_disposition.values()
+                               for row in rows if len(row) > 8),
+                              next((r["config_version"] for r in historical_residents), DEFAULT_RESIDENCY_CONFIG.version)),
         "empty_state_message": (
             "No groups met the minimum three-day activity threshold."
             if not current_likely_residents and not potential_residents and not recent_interactions
@@ -534,6 +537,7 @@ def _load_possible_past_residents(
              AND loss.occurred_at >= %s::date
              AND loss.owner_corporation_id >= 2000000
              AND loss.structure_tier IN ('high_residency','medium_utility')
+             AND COALESCE(correlation.rationale->>'reason','') <> 'attacker_staging'
              AND NOT EXISTS (
                SELECT 1 FROM residency_history AS history
                WHERE history.solar_system_id=loss.solar_system_id
@@ -604,6 +608,8 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
             "absence_is_not_evidence_of_absence": limitations["absence_is_not_evidence_of_absence"],
         },
         "computed_at": row[5],
+        **({"residency_evidence": feature_breakdown["evidence"]}
+           if feature_breakdown["evidence"].get("algorithm") == "corp-residency-v12" else {}),
         "alliance": (
             {"alliance_id": row[6], "alliance_name": row[7]}
             if row[6] is not None

@@ -35,6 +35,9 @@ def refresh_eviction_events(
     """Idempotently group eligible public losses, then append one assessment."""
     as_of = as_of or datetime.now(UTC)
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    from app.residency.episode_store import uses_episode_model
+    if uses_episode_model(connection, ruleset_id):
+        return EvictionMaterializationResult(0, 0, 0)
     grouped = _group_eligible_losses(connection, config, as_of, ruleset_id, commit)
     assessed = 0
     likely = 0

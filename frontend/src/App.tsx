@@ -579,7 +579,7 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
   const label = kind === "potential" ? "Potential resident" : kind === "visitor" ? "Observed visitor" : "Resident";
   return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
     <div className="result-card-content"><p className="candidate-kicker">{label}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} /><dl className="evidence-grid">
-      {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{candidate.eviction_assessment.status && <div><dt>Eviction assessment</dt><dd>{candidate.eviction_assessment.status.replaceAll("_", " ")}</dd></div>}
+      {candidate.activity_window && <><div><dt>Timezone</dt><dd>{candidate.activity_window.timezone}</dd></div><div><dt>Typical activity</dt><dd>{eveTime(candidate.activity_window.start_hour_utc)}–{eveTime(candidate.activity_window.end_hour_utc)}</dd></div></>}<div><dt>Last active in system</dt><dd>{candidate.persistence.days_since_last_active}d ago</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{candidate.eviction_assessment.status && <div><dt>Eviction assessment</dt><dd>{evictionLabel(candidate.eviction_assessment.status)}</dd></div>}
     </dl></div>
     <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /><div className="confidence"><strong>{percent(candidate.confidence)}</strong><span>confidence</span></div></div>
   </div></article>;
@@ -609,7 +609,7 @@ function RecentInteractionCard({ interaction }: { interaction: RecentInteraction
   return <><article className="candidate-card visitor result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Observed visitor</p><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Public killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></div><div className="result-card-media"><CorporationImage corporationId={interaction.corporation_id} /></div></div></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
 }
 
-function evictionLabel(status: EvictionEvent["status"]) {
+function evictionLabel(status: string) {
   if (status === "possible_eviction") return "Potentially Evicted";
   if (status === "likely_evicted") return "Likely Evicted";
   return status.replaceAll("_", " ");

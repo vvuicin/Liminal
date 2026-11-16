@@ -12,7 +12,6 @@ from psycopg2.extensions import connection as Connection
 from psycopg2.extras import execute_values
 
 from app.history.ruleset_pointer import resolve_ruleset_id
-
 from app.residency.scoring import (
     DEFAULT_RESIDENCY_CONFIG,
     ConflictEvidence,
@@ -36,7 +35,7 @@ def refresh_corporation_residency_scores(
     connection: Connection,
     *,
     as_of: date | None = None,
-    config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
+    config: ResidencyScoringConfig | None = None,
     computed_at: datetime | None = None,
     ruleset_id: str | None = None,
     commit: bool = True,
@@ -49,6 +48,14 @@ def refresh_corporation_residency_scores(
     Follow data is never consulted.
     """
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    if config is None:
+        from app.residency.episode_store import (
+            refresh_episode_projection,
+            uses_episode_model,
+        )
+        if uses_episode_model(connection, ruleset_id):
+            return refresh_episode_projection(connection, as_of=as_of, ruleset_id=ruleset_id, commit=commit)
+        config = DEFAULT_RESIDENCY_CONFIG
     with connection.cursor() as cursor:
         if as_of is None:
             cursor.execute("SELECT max(day) FROM corp_system_daily")
