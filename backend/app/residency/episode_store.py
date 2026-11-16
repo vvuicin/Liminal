@@ -20,6 +20,12 @@ from app.residency.episodes import (
 from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 
+
+def lock_projection(connection, ruleset_id: str) -> None:
+    """Serialize snapshot replacements, including manual/worker catch-up races."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(673913109,hashtext(%s))",(ruleset_id,))
+
 def load_assessments(connection, *, as_of: date, system_id: int | None = None,
                      config: EpisodeConfig = DEFAULT_EPISODE_CONFIG):
     """SELECT-only evaluator, also usable inside a read-only transaction."""
@@ -120,6 +126,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
     from app.residency.materialize import MaterializationResult
 
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    lock_projection(connection,ruleset_id)
     if as_of is None:
         with connection.cursor() as q:
             q.execute("SELECT max(day) FROM corp_system_daily")
@@ -139,6 +146,8 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
+        if commit:
+            connection.commit()
         return MaterializationResult(previous[0][2] or as_of, previous[0][0],
                                      sum(row[1] for row in previous))
     assessments = load_assessments(connection, as_of=as_of, config=config)

@@ -13,7 +13,7 @@ from app.cli.run_live_ingestion import import_day
 from app.evictions.materialize import refresh_structure_loss_correlations
 from app.evictions.materialize_events import refresh_eviction_events
 from app.history.character_scoring import DEFAULT_CHARACTER_HISTORY_CONFIG
-from app.history.everef_index import available_archive_days
+from app.history.daily_coverage import available_daily_history_days
 from app.history.materialize import materialize_history_as_of
 from app.history.ruleset import current_ruleset_id
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
@@ -57,7 +57,7 @@ def rebuild_historical_foundation(
     import_day_fn: Callable[[Connection, set[int], date], object] = import_day,
     aggregate_day_fn: Callable[[Connection, date], object] = aggregate_day,
     materialize_fn: Callable[..., object] = materialize_history_as_of,
-    archive_days_fn: Callable[[date, int, Collection[date]], tuple[date, ...]] = available_archive_days,
+    archive_days_fn: Callable[[date, int, Collection[date]], tuple[date, ...]] = available_daily_history_days,
     resume: bool = False,
 ) -> HistoricalFoundationResult:
     """Import the newest available archive days, preserving uncovered gaps."""

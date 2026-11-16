@@ -12,7 +12,7 @@ from app.history.character_scoring import (
 from app.residency.episodes import DEFAULT_EPISODE_CONFIG, EpisodeConfig
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
 
-ALGORITHM_VERSION = "history-projection-v2-episodes"
+ALGORITHM_VERSION = "history-projection-v3-reconciled-coverage"
 
 
 def current_ruleset_id(

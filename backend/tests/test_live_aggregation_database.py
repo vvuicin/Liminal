@@ -296,7 +296,7 @@ def test_archive_writers_wait_for_handoff_before_locking_rows(live_db, standalon
     day = date(2035, 4, 1)
     with live_db.cursor() as cursor:
         cursor.execute("""INSERT INTO archive_import_runs(day,source_url,status)
-            VALUES (%s,'late-live-test','failed')""", (day,))
+            VALUES (%s,'late-live-test',%s)""", (day, 'completed' if standalone_coverage else 'failed'))
         cursor.execute("""INSERT INTO data_coverage_daily(solar_system_id,day,everef_imported)
             VALUES (31002599,%s,false)""", (day,))
     live_db.commit()

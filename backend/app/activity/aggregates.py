@@ -220,7 +220,8 @@ def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> 
             """INSERT INTO data_coverage_daily
                  (solar_system_id,day,everef_imported,r2z2_count)
                SELECT solar_system_id,%s::date,
-                      bool_or(source_name='everef'),
+                      EXISTS(SELECT 1 FROM archive_import_runs
+                        WHERE day=%s AND status='completed' AND coverage_source='everef'),
                       count(*) FILTER (WHERE source_name='r2z2')
                FROM killmails WHERE occurred_at >= %s AND occurred_at < %s
                GROUP BY solar_system_id
@@ -228,7 +229,7 @@ def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> 
                  everef_imported=data_coverage_daily.everef_imported
                    OR EXCLUDED.everef_imported,
                  r2z2_count=GREATEST(data_coverage_daily.r2z2_count,EXCLUDED.r2z2_count)""",
-            (day, day, next_day),
+            (day, day, day, next_day),
         )
         coverage_rows = cursor.rowcount
     # A manual aggregate rebuild changes replay inputs even when combat rows

@@ -6,8 +6,8 @@ import logging
 import os
 import time
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
-from urllib.error import HTTPError
+from datetime import UTC, date, datetime
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 import psycopg2
@@ -24,9 +24,7 @@ from app.importers.everef import ArchiveStats, ingest, iter_archive
 from app.importers.r2z2 import (
     archive_url,
     mark_archive_completed,
-    missing_archive_days,
     poll_once,
-    reconcile_archive_coverage,
 )
 from app.observability.metrics import record_ingestion_result
 from app.residency.materialize import refresh_corporation_residency_scores
@@ -95,11 +93,15 @@ def open_archive_with_rate_limit_retry(
     retry_limit: int | None = None,
     transport: Callable = urlopen,
     sleep: Callable[[float], None] = time.sleep,
+    compressed: bool = False,
 ):
     """Open an EVE Ref archive, pausing only for temporary rate limits."""
     if retry_limit is None:
         retry_limit = eve_ref_rate_limit_retry_limit()
-    request = Request(url, headers={"User-Agent": "Liminal/0.1"}, method=method)
+    headers = {"User-Agent": "Liminal/0.1 (+https://github.com/vvuicin/Liminal)"}
+    if compressed:
+        headers["Accept-Encoding"] = "gzip"
+    request = Request(url, headers=headers, method=method)
     for attempt in range(retry_limit + 1):
         try:
             return transport(request, timeout=timeout)
@@ -117,27 +119,46 @@ def open_archive_with_rate_limit_retry(
     raise RuntimeError("unreachable")
 
 
-def import_day(db: object, jspace_ids: set[int], day: date) -> int:
+def import_day(db: object, jspace_ids: set[int], day: date, *, totals: dict | None = None) -> int:
+    from app.importers.zkill_history import history_totals, reconstruct_day
     url = archive_url(day)
     stats = ArchiveStats()
     try:
-        with open_archive_with_rate_limit_retry(url) as response:
-            count = ingest(db, iter_archive(response, jspace_ids, stats), url)
-        record_ingestion_result(
-            db,
-            source_name="everef",
-            seen=stats.rejected,
-            rejected=stats.rejected,
-        )
+        try:
+            with open_archive_with_rate_limit_retry(url) as response:
+                count = ingest(db, iter_archive(response, jspace_ids, stats), url)
+        except (HTTPError, URLError, TimeoutError) as error:
+            if isinstance(error, HTTPError) and error.code not in (404,410,500,502,503,504):
+                raise
+            logger.warning("EVE Ref unavailable for %s (%s); checking zKillboard history", day, error)
+            available = totals if totals is not None else history_totals()
+            key = day.strftime('%Y%m%d')
+            if key not in available:
+                raise HTTPError(url, 404, "No published daily history from either source", {}, None) from error
+            # A previously verified fallback with the same append-only total
+            # needs no second raw download after another EVE Ref 404.
+            with db.cursor() as cursor:
+                cursor.execute("""SELECT source_total FROM archive_import_runs
+                    WHERE day=%s AND status='completed' AND coverage_source='zkill_history'""", (day,))
+                prior = cursor.fetchone()
+                if prior and prior[0] == available[key]:
+                    cursor.execute('UPDATE archive_import_runs SET checked_at=now() WHERE day=%s',(day,))
+                    db.commit()
+                    return 0
+            return reconstruct_day(db, jspace_ids, day, total=available[key],
+                                   open_raw=open_archive_with_rate_limit_retry)
+        record_ingestion_result(db, source_name="everef", seen=stats.rejected, rejected=stats.rejected)
         db.commit()
-        mark_archive_completed(db, day, url)
+        mark_archive_completed(db, day, url, source_total=count+stats.rejected)
         return count
     except Exception as error:
+        db.rollback()
         with db.cursor() as cursor:
             cursor.execute(
-                """INSERT INTO archive_import_runs(day,source_url,status,error)
-                   VALUES (%s,%s,'failed',%s) ON CONFLICT(day)
-                   DO UPDATE SET status='failed', error=EXCLUDED.error""",
+                """INSERT INTO archive_import_runs(day,source_url,status,error,checked_at)
+                   VALUES (%s,%s,'failed',%s,now()) ON CONFLICT(day)
+                   DO UPDATE SET status='failed',error=EXCLUDED.error,checked_at=EXCLUDED.checked_at
+                   WHERE archive_import_runs.status<>'completed'""",
                 (day, url, str(error)[:1000]),
             )
         db.commit()
@@ -159,6 +180,7 @@ def import_available_catchup_days(db: object, jspace_ids: set[int], days: list[d
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("live", "catchup"))
     parser.add_argument("--lookback-days", type=int, default=90)
@@ -172,14 +194,9 @@ def main() -> None:
         print(f"Processed {accepted} J-space R2Z2 events.")
         return
     today = datetime.now(UTC).date()
-    # Repair coverage rows created before coverage was made source-based.
-    reconcile_archive_coverage(db)
-    db.commit()
-    days = missing_archive_days(db, today=today, lookback_days=args.lookback_days)
-    import_available_catchup_days(db, jspace_ids, days)
-    # R2Z2 live polls intentionally do not call this: only a completed archive
-    # reconciliation can supply the full-day absence coverage required by history.
-    refresh_history_after_archive_catchup(db, as_of=today - timedelta(days=1))
+    from app.history.daily_coverage import reconcile_completed_days
+    if not reconcile_completed_days(db, jspace_ids, today=today, lookback_days=args.lookback_days):
+        raise SystemExit("The latest completed UTC day is not yet available; catch-up will retry")
 
 
 if __name__ == "__main__":

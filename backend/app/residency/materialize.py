@@ -48,6 +48,8 @@ def refresh_corporation_residency_scores(
     Follow data is never consulted.
     """
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    from app.residency.episode_store import lock_projection
+    lock_projection(connection,ruleset_id)
     if config is None:
         from app.residency.episode_store import (
             refresh_episode_projection,
@@ -109,7 +111,7 @@ def refresh_corporation_residency_scores(
             """SELECT solar_system_id,count(DISTINCT day)
                FROM data_coverage_daily
                WHERE day BETWEEN %s AND %s
-                 AND (everef_imported OR r2z2_count > 0)
+                 AND (everef_imported OR zkill_reconciled OR r2z2_count > 0)
                GROUP BY solar_system_id""",
             (first_day, as_of),
         )

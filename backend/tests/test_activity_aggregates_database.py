@@ -163,7 +163,7 @@ def test_daily_aggregates_are_idempotent_exact_and_exclude_npc_corps() -> None:
                WHERE solar_system_id=31000005 AND day=%s""",
             (day,),
         )
-        assert cursor.fetchone()[0] is True
+        assert cursor.fetchone()[0] is False  # An event is not a reconciled daily archive.
 
         cursor.execute(
             "UPDATE eve_type_classifications SET structure_tier=NULL WHERE type_id=102"

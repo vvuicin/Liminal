@@ -37,15 +37,19 @@ def materialize_history_as_of(
 ) -> HistoryMaterializationResult:
     """Write one idempotent public observation per qualifying entity/system."""
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
+    from app.residency.episode_store import lock_projection
+    lock_projection(connection,ruleset_id)
     from app.residency.episode_store import uses_episode_model
     from app.residency.episodes import DEFAULT_EPISODE_CONFIG
     episode_model = corporation_config is None and uses_episode_model(connection, ruleset_id)
     refreshed = refresh_corporation_residency_scores(
         connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id,
-        commit=commit,
+        commit=False,
     )
     corporation_config = corporation_config or DEFAULT_RESIDENCY_CONFIG
     if episode_model and refreshed.config_version != DEFAULT_EPISODE_CONFIG.version:
+        if commit:
+            connection.commit()
         return HistoryMaterializationResult(as_of, 0)  # Frozen old projection during replay/rollback.
     score_version = refreshed.config_version
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
@@ -119,7 +123,7 @@ def materialize_history_as_of(
 def _everef_coverage(cursor: Any, first_day: date, as_of: date) -> dict[int, int]:
     cursor.execute(
         """SELECT solar_system_id,count(*) FROM data_coverage_daily
-           WHERE day BETWEEN %s AND %s AND everef_imported
+           WHERE day BETWEEN %s AND %s AND (everef_imported OR zkill_reconciled)
            GROUP BY solar_system_id""",
         (first_day, as_of),
     )

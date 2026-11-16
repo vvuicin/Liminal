@@ -62,7 +62,7 @@ def load_system_verification(
             """SELECT count(DISTINCT day)
                FROM data_coverage_daily
                WHERE solar_system_id=%s AND day BETWEEN %s AND %s
-                 AND (everef_imported OR r2z2_count > 0)""",
+                 AND (everef_imported OR zkill_reconciled OR r2z2_count > 0)""",
             (system_id, first_day, as_of),
         )
         covered_days = cursor.fetchone()[0]

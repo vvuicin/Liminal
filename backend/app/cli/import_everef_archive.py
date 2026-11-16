@@ -40,7 +40,7 @@ def main() -> None:
             rejected=stats.rejected,
         )
         db.commit()
-        mark_archive_completed(db, archive_day, args.archive_url)
+        mark_archive_completed(db, archive_day, args.archive_url, source_total=count+stats.rejected)
     print(f"Processed {count} J-space killmails.")
 
 

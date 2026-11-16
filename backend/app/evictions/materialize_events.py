@@ -178,7 +178,7 @@ def _activity_window(
         """WITH coverage AS (
                  SELECT day FROM data_coverage_daily
                  WHERE solar_system_id=%s AND day >= %s AND day < %s
-                   AND everef_imported
+                   AND (everef_imported OR zkill_reconciled)
                ), activity AS (
                  SELECT day,active_pilot_ids,encounters,losses FROM corp_system_daily
                  WHERE corporation_id=%s AND solar_system_id=%s AND day >= %s AND day < %s

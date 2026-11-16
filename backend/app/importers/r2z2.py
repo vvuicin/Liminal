@@ -250,58 +250,51 @@ def missing_archive_days(connection: Connection, *, today: date, lookback_days: 
         return [row[0] for row in cursor.fetchall()]
 
 
-def mark_archive_completed(connection: Connection, day: date, source_url: str) -> None:
+def mark_archive_completed(connection: Connection, day: date, source_url: str, *,
+                           coverage_source: str = "everef", source_total: int | None = None,
+                           index_digest: str | None = None) -> None:
+    if coverage_source not in ("everef", "zkill_history"):
+        raise ValueError("unknown coverage source")
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
-        cursor.execute("SELECT status FROM archive_import_runs WHERE day=%s", (day,))
+        cursor.execute("SELECT status,coverage_source,source_total,index_digest FROM archive_import_runs WHERE day=%s", (day,))
         previous = cursor.fetchone()
         cursor.execute(
-            """INSERT INTO archive_import_runs(day,source_url,status,completed_at)
-               VALUES (%s,%s,'completed',now())
+            """INSERT INTO archive_import_runs
+                 (day,source_url,status,completed_at,coverage_source,source_total,index_digest,checked_at)
+               VALUES (%s,%s,'completed',now(),%s,%s,%s,now())
                ON CONFLICT(day) DO UPDATE SET source_url=EXCLUDED.source_url,
-                 status='completed', completed_at=EXCLUDED.completed_at, error=NULL""",
-            (day, source_url),
+                 status='completed',completed_at=EXCLUDED.completed_at,error=NULL,
+                 coverage_source=EXCLUDED.coverage_source,source_total=EXCLUDED.source_total,
+                 index_digest=EXCLUDED.index_digest,checked_at=EXCLUDED.checked_at""",
+            (day, source_url, coverage_source, source_total, index_digest),
         )
         reconcile_archive_coverage(connection, days=(day,), cursor=cursor)
-        if previous is None or previous[0] != "completed":
-            record_source_change(connection, day, "everef_archive")
+        if previous != ("completed", coverage_source, source_total, index_digest):
+            record_source_change(connection, day, "everef_archive" if coverage_source == "everef" else "zkill_archive")
     connection.commit()
 
 
-def reconcile_archive_coverage(
-    connection: Connection,
-    *,
-    days: tuple[date, ...] | None = None,
-    cursor: Any | None = None,
-) -> None:
-    """Mark every J-system covered by completed archives, including legacy runs."""
+def reconcile_archive_coverage(connection: Connection, *, days: tuple[date, ...] | None = None,
+                               cursor: Any | None = None) -> None:
+    """Cover all J-systems only after a daily archive was fully reconciled."""
     owns_cursor = cursor is None
     if cursor is None:
         cursor = connection.cursor()
     try:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
-        if days is None:
-            cursor.execute(
-                """INSERT INTO data_coverage_daily
-                     (solar_system_id,day,everef_imported,r2z2_count)
-                   SELECT system.solar_system_id,runs.day,TRUE,0
-                   FROM wormhole_systems AS system
-                   CROSS JOIN archive_import_runs AS runs
-                   WHERE runs.status='completed'
-                   ON CONFLICT(solar_system_id,day) DO UPDATE SET
-                     everef_imported=TRUE"""
-            )
-        else:
-            cursor.execute(
-                """INSERT INTO data_coverage_daily
-                     (solar_system_id,day,everef_imported,r2z2_count)
-                   SELECT system.solar_system_id,archive_days.day,TRUE,0
-                   FROM wormhole_systems AS system
-                   CROSS JOIN unnest(%s::date[]) AS archive_days(day)
-                   ON CONFLICT(solar_system_id,day) DO UPDATE SET
-                     everef_imported=TRUE""",
-                (list(days),),
-            )
+        cursor.execute(
+            """INSERT INTO data_coverage_daily
+                 (solar_system_id,day,everef_imported,zkill_reconciled,r2z2_count)
+               SELECT system.solar_system_id,runs.day,
+                      runs.coverage_source='everef',runs.coverage_source='zkill_history',0
+               FROM wormhole_systems AS system CROSS JOIN archive_import_runs AS runs
+               WHERE runs.status='completed' AND (%s::date[] IS NULL OR runs.day=ANY(%s))
+               ON CONFLICT(solar_system_id,day) DO UPDATE SET
+                 everef_imported=data_coverage_daily.everef_imported OR EXCLUDED.everef_imported,
+                 zkill_reconciled=data_coverage_daily.zkill_reconciled OR EXCLUDED.zkill_reconciled""",
+            (list(days) if days is not None else None, list(days) if days is not None else None),
+        )
     finally:
         if owns_cursor:
             cursor.close()

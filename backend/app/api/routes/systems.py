@@ -111,12 +111,14 @@ def system_report(
         celestial_layout = _serialize_celestial_layout(cursor.fetchall())
         cursor.execute(
             """SELECT count(DISTINCT day),min(day),max(day),
-                      count(*) FILTER (WHERE everef_imported),sum(r2z2_count)
+                      count(*) FILTER (WHERE everef_imported),sum(r2z2_count),
+                      count(*) FILTER (WHERE zkill_reconciled),
+                      count(*) FILTER (WHERE everef_imported OR zkill_reconciled)
                FROM data_coverage_daily
                WHERE solar_system_id=%s""",
             (system_id,),
         )
-        coverage_days, coverage_start, coverage_end, everef_days, r2z2_events = (
+        coverage_days, coverage_start, coverage_end, everef_days, r2z2_events, zkill_days, reconciled_days = (
             cursor.fetchone()
         )
         structure_losses, eviction_events = _load_eviction_intelligence(
@@ -427,6 +429,8 @@ def system_report(
             "first_day": coverage_start,
             "last_day": coverage_end,
             "everef_system_days": everef_days,
+            "zkill_reconciled_system_days": zkill_days,
+            "reconciled_system_days": reconciled_days,
             "r2z2_events": r2z2_events or 0,
         },
         "as_of": latest_computed_at,

@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 
 import psycopg2
 
+from catchup import CatchupSupervisor
+
 from app.esi.client import EsiCircuitOpen, EsiClient
 from app.identity.resolver import BulkNameResolver, PostgresResolutionRepository
 from app.observability.metrics import collect_operational_metrics
@@ -60,7 +62,8 @@ def stop_worker(_signal: int, _frame: object) -> None:
 signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
 last_housekeeping_minute: int | None = None
-last_catchup_day = None
+catchup_supervisor = CatchupSupervisor()
+last_catchup_check_minute = None
 last_maintenance_day = None
 last_reference_day = None
 reference_process: subprocess.Popen | None = None
@@ -98,13 +101,18 @@ while running:
             ["python", "-m", "app.cli.backfill_recent_kill_values", "--max-systems", "30"],
             env=os.environ.copy(),
         )
-    if now.hour == 2 and last_catchup_day != now.date():
-        last_catchup_day = now.date()
-        subprocess.run(
-            ["python", "-m", "app.cli.run_live_ingestion", "catchup", "--lookback-days", "90"],
-            check=False,
-            env=os.environ.copy(),
-        )
+    if now.minute != last_catchup_check_minute:
+        last_catchup_check_minute = now.minute
+        try:
+            with psycopg2.connect(os.environ["DATABASE_URL"]) as connection, connection.cursor() as cursor:
+                cursor.execute('SELECT completed_through,retry_required FROM daily_reconciliation_state WHERE singleton')
+                completed_through,retry_required = cursor.fetchone()
+            catchup_supervisor.tick(now=now,monotonic=monotonic_now,completed_through=completed_through,retry_required=retry_required,
+                launch=lambda: subprocess.Popen(
+                    ["python", "-m", "app.cli.run_live_ingestion", "catchup", "--lookback-days", "90"],
+                    env=os.environ.copy()))
+        except Exception:
+            logger.exception('Could not launch daily reconciliation')
     if now.hour >= 4 and last_reference_day != now.date() and (reference_process is None or reference_process.poll() is not None):
         last_reference_day = now.date()
         try:
@@ -154,4 +162,5 @@ while running:
             env=os.environ.copy(),
         )
     time.sleep(1)
+catchup_supervisor.stop()
 logger.info("Liminal worker stopped")
