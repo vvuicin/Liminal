@@ -136,12 +136,12 @@ def system_report(
                    LEFT JOIN corporations AS corporation USING(corporation_id)
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
-                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15'))
+                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16'))
                      AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
                      AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
-                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15'))
+                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16'))
                    ORDER BY score.score DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
@@ -237,12 +237,30 @@ def system_report(
                WHERE status='completed'"""
         )
         archive_end = cursor.fetchone()[0]
+        # Archive completeness bounds retained history, not timely positive facts.
+        # The newest cell always ends on the report's UTC date.
+        timeline_end = recent_interactions_as_of.date()
         if archive_end is not None:
             timeline_start = history_cutoff
-            timeline_end = archive_end
         else:
-            timeline_end = coverage_end or history_cutoff
-            timeline_start = timeline_end - timedelta(days=364)
+            cursor.execute(
+                """SELECT min(day) FROM (
+                     SELECT day FROM corp_system_daily WHERE solar_system_id=%s
+                     UNION ALL
+                     SELECT (occurred_at AT TIME ZONE 'UTC')::date
+                     FROM killmails WHERE solar_system_id=%s AND occurred_at<=%s
+                     UNION ALL
+                     SELECT (occurred_at AT TIME ZONE 'UTC')::date
+                     FROM structure_loss_events WHERE solar_system_id=%s AND occurred_at<=%s
+                   ) AS available_facts""",
+                (system_id, system_id, recent_interactions_as_of,
+                 system_id, recent_interactions_as_of),
+            )
+            available_start = cursor.fetchone()[0]
+            timeline_start = min(
+                day for day in (coverage_start, available_start, timeline_end)
+                if day is not None
+            )
         timeline_names: dict[int, str | None] = {}
         timeline_ranks: dict[int, int] = {}
         for rank, disposition in enumerate((
@@ -263,6 +281,8 @@ def system_report(
             timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
         structure_loss_days_by_corporation: dict[int, list[date]] = {}
         for loss in structure_losses:
+            if loss["occurred_at"] > recent_interactions_as_of:
+                continue
             corporation_id = (
                 loss["affected_corporation_id"]
                 or loss["owner_corporation_id"]
@@ -280,6 +300,8 @@ def system_report(
                 loss["occurred_at"].date()
             )
         for event in eviction_events:
+            if event["last_loss_at"] > recent_interactions_as_of:
+                continue
             corporation_id = event["affected_corporation_id"]
             if corporation_id is None:
                 continue
@@ -299,19 +321,10 @@ def system_report(
                 corporation_id,
             ),
         )
-        activity_days_by_corporation: dict[int, list[date]] = {}
-        if timeline_corporation_ids:
-            cursor.execute(
-                """SELECT corporation_id,array_agg(day ORDER BY day)
-                   FROM corp_system_daily
-                   WHERE solar_system_id=%s AND corporation_id=ANY(%s)
-                     AND day BETWEEN %s AND %s
-                   GROUP BY corporation_id""",
-                (system_id, timeline_corporation_ids, timeline_start, timeline_end),
-            )
-            activity_days_by_corporation = {
-                row[0]: row[1] for row in cursor.fetchall()
-            }
+        activity_days_by_corporation = _load_activity_timeline(
+            cursor, system_id=system_id, corporation_ids=timeline_corporation_ids,
+            start_day=timeline_start, observed_at=recent_interactions_as_of,
+        )
         timeline_corporation_ids.sort(
             key=lambda corporation_id: (
                 -len(activity_days_by_corporation.get(corporation_id, [])),
@@ -602,7 +615,7 @@ def _load_possible_past_residents(
                WHERE score.solar_system_id=loss.solar_system_id
                  AND score.corporation_id=loss.owner_corporation_id
                  AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
-                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15'))
+                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16'))
                  AND score.ruleset_id=%s
                  AND score.feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident'))
              AND NOT COALESCE(correlation.eligible_for_assessment
@@ -662,13 +675,43 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
         },
         "computed_at": row[5],
         **({"residency_evidence": feature_breakdown["evidence"]}
-           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13", "corp-residency-v14", "corp-residency-v15"} else {}),
+           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13", "corp-residency-v14", "corp-residency-v15", "corp-residency-v16"} else {}),
         "alliance": (
             {"alliance_id": row[6], "alliance_name": row[7]}
             if row[6] is not None
             else None
         ),
     }
+
+
+def _load_activity_timeline(
+    cursor: Any, *, system_id: int, corporation_ids: list[int],
+    start_day: date, observed_at: datetime,
+) -> dict[int, list[date]]:
+    """Combine retained daily history and ingested facts without double-counting days."""
+    if not corporation_ids:
+        return {}
+    cursor.execute(
+        """SELECT corporation_id,array_agg(day ORDER BY day)
+           FROM (
+             SELECT corporation_id,day FROM corp_system_daily
+             WHERE solar_system_id=%s AND corporation_id=ANY(%s)
+               AND day BETWEEN %s AND %s
+             UNION
+             SELECT COALESCE(participant.event_corporation_id,participant.corporation_id),
+                    (killmail.occurred_at AT TIME ZONE 'UTC')::date
+             FROM killmails AS killmail
+             JOIN killmail_participants AS participant USING(killmail_id,occurred_at)
+             WHERE killmail.solar_system_id=%s
+               AND killmail.occurred_at >= %s::date
+               AND killmail.occurred_at <= %s
+               AND COALESCE(participant.event_corporation_id,participant.corporation_id)=ANY(%s)
+           ) AS observed_days
+           GROUP BY corporation_id""",
+        (system_id, corporation_ids, start_day, observed_at.date(),
+         system_id, start_day, observed_at, corporation_ids),
+    )
+    return {row[0]: row[1] for row in cursor.fetchall()}
 
 
 def _load_resident_activity_windows(

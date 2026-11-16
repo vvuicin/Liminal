@@ -21,7 +21,7 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    version: str = "corp-residency-v15"
+    version: str = "corp-residency-v16"
     history_days: int = 365
     activity_window_days: int = 90
     potential_days: int = 3
@@ -34,6 +34,10 @@ class EpisodeConfig:
     continuation_days: int = 2
     continuation_span_days: int = 6
     continuation_dense_days: int = 3
+    recovery_window_days: int = 30
+    recovery_days: int = 2
+    recovery_weeks: int = 2
+    recovery_span_days: int = 14
     resident_recency_days: int = 60
     departure_days: int = 90
     eviction_inactivity_days: int = 60
@@ -42,6 +46,9 @@ class EpisodeConfig:
     association_window_days: int = 30
     campaign_gap_days: int = 14
     campaign_max_days: int = 90
+    campaign_attacker_minimum_events: int = 5
+    campaign_attacker_minimum_days: int = 3
+    campaign_attacker_minimum_homes: int = 1
     structure_support_days: int = 180
     holding_minimum_homes: int = 2
     visitor_window_days: int = 90
@@ -213,6 +220,22 @@ def evaluate_system(
                 len(recent) >= config.continuation_days and
                 (recent[-1] - recent[0]).days >= config.continuation_span_days)
 
+    def recovery_dates(i: int, campaign: CampaignAssessment, end: date) -> list[date]:
+        eligible = []
+        recovered = []
+        for day in residential_days[i]:
+            if not campaign.last_loss < day <= end:
+                continue
+            events = [e for e in fights_by_corp[i] if e.day == day and not e.victim_is_structure]
+            campaign_only = (events and all(opposed(i, e, campaign.attackers, campaign.alliances) for e in events))
+            if day <= campaign.last_loss + timedelta(days=config.campaign_gap_days) and campaign_only:
+                continue
+            eligible.append(day)
+            recent = eligible[bisect_left(eligible, day-timedelta(days=config.recovery_window_days-1)):]
+            if _pattern(recent, config.recovery_days, config.recovery_weeks, config.recovery_span_days):
+                recovered.append(day)
+        return recovered
+
     def activity_support(ds: list[date]) -> dict[date, str]:
         supported = {}
         prior = None
@@ -236,10 +259,11 @@ def evaluate_system(
         return max((d for d in supporting[i] if d <= day), default=None)
 
     def was_established(i: int, day: date) -> bool:
-        return last_support(i, day) is not None
+        return any(d <= day and kind != "ownership_only_home_loss" for d, kind in supporting[i].items())
 
     def resident_at(i: int, day: date) -> bool:
-        last = last_support(i, day)
+        last = max((d for d, kind in supporting[i].items()
+                    if d <= day and kind != "ownership_only_home_loss"), default=None)
         return last is not None and (day - last).days < config.departure_days
 
     def opposed(i: int, event: Combat, corps: set[int], alliances: set[int]) -> bool:
@@ -275,6 +299,13 @@ def evaluate_system(
     def ambiguous_local_opposition(home: HomeLoss, current_locals: set[int]) -> set[int]:
         # Today's validated local context can withhold an unsupported older
         # ownership suggestion. It does not backdate anyone's establishment.
+        # Later local confirmation can withhold a weak single-owner suggestion,
+        # but cannot erase independently supported earlier infrastructure.
+        own_homes = [h for h in homes if h.owner_corporation_id == home.owner_corporation_id
+                     and home.day-timedelta(days=config.campaign_lookback_days) <= h.day
+                     <= home.day+timedelta(days=config.campaign_gap_days)]
+        if len(own_homes) >= config.holding_minimum_homes:
+            return set()
         found = set()
         for i in current_locals:
             alliance = memberships.at(i, home.day)
@@ -346,6 +377,35 @@ def evaluate_system(
         return assessable, opposing
 
     @cache
+    def attacker_campaigns(i: int, rejected: tuple[date, ...]) -> tuple[tuple[date, date, tuple[int, ...]], ...]:
+        attacks = [h for h in homes if i in h.attacker_corporation_ids]
+        groups: list[list[HomeLoss]] = []
+        for home in attacks:
+            if (not groups or (home.day-groups[-1][-1].day).days > config.campaign_gap_days
+                    or (home.day-groups[-1][0].day).days > config.campaign_max_days):
+                groups.append([])
+            groups[-1].append(home)
+        _, opposition = opposition_history(i)
+        windows = []
+        for group in groups:
+            start = group[0].day-timedelta(days=config.campaign_lookback_days)
+            end = min(as_of, group[-1].day+timedelta(days=config.campaign_gap_days))
+            hostile = [e for e in opposition if start <= e.day <= end]
+            hostile_days = {e.day for e in hostile} | {h.day for h in group}
+            if (len(group) < config.campaign_attacker_minimum_homes
+                    or len(hostile) < config.campaign_attacker_minimum_events
+                    or len(hostile_days) < config.campaign_attacker_minimum_days):
+                continue
+            conflict = min(hostile_days)
+            # Reject earlier qualifying hunting, not every isolated clash.
+            independent = activity_support([d for d in days[i] if d < conflict and d not in rejected])
+            prior = max(set(independent) | {d for d in home_anchors[i] if d < conflict}, default=None)
+            if prior is not None and (conflict-prior).days < config.departure_days:
+                continue
+            windows.append((start, end, tuple(h.killmail_id for h in group)))
+        return tuple(windows)
+
+    @cache
     def hunter_evidence(i: int, cutoff: date):
         assessable_history, opposing_history = opposition_history(i)
         all_opposing = [e for e in opposing_history if e.day <= cutoff]
@@ -394,6 +454,8 @@ def evaluate_system(
     # Evaluate opposition at its actual dates, not only today's cutoff. Otherwise
     # an expired hostile window would resurrect the visitor's old "residency".
     blocked_days: dict[int, set[date]] = {}
+    campaign_blocked_days: dict[int, set[date]] = {}
+    campaign_windows: dict[int, tuple] = {}
     ambiguous: set[int] = set()
     ambiguous_days: dict[int, set[date]] = defaultdict(set)
     ambiguous_homes: dict[int, set[date]] = defaultdict(set)
@@ -425,6 +487,7 @@ def evaluate_system(
             anchors_at.cache_clear()
             opposition_history.cache_clear()
             hunter_evidence.cache_clear()
+            attacker_campaigns.cache_clear()
             continue
         seen[state] = len(states)
         states.append(state)
@@ -438,6 +501,10 @@ def evaluate_system(
                 if hunter_evidence(i, cutoff)[0]:
                     start = cutoff - timedelta(days=config.visitor_window_days - 1)
                     blocked.update(d for d in days[i] if start <= d <= cutoff)
+            campaign_windows[i] = attacker_campaigns(i, tuple(sorted(blocked)))
+            campaign_blocked_days[i] = {d for start, end, _ in campaign_windows[i]
+                                        for d in days[i] if start <= d <= end}
+            blocked.update(campaign_blocked_days[i])
             blocked_days[i] = blocked
             residential_days[i] = [d for d in days[i] if d not in blocked]
             supporting[i] = activity_support(residential_days[i])
@@ -446,6 +513,7 @@ def evaluate_system(
         home_anchors = seed_home_anchors(ambiguous_homes)
         opposition_history.cache_clear()
         hunter_evidence.cache_clear()
+        attacker_campaigns.cache_clear()
         if anchor_state() == state:
             break
 
@@ -454,6 +522,7 @@ def evaluate_system(
     excluded_homes: dict[int, dict[int, str]] = defaultdict(dict)
     excluded_associations: dict[int, dict[int, str]] = defaultdict(dict)
     excluded_context: dict[int, dict[int, dict]] = defaultdict(dict)
+    ownership_only: set[int] = set()
     current_locals = activity_locals_today()
     for home in homes:
         owner_homes[home.owner_corporation_id].append(home)
@@ -514,16 +583,25 @@ def evaluate_system(
         for i in established - affected:
             excluded_associations[i][home.killmail_id] = "no_recent_activity_or_defense_link"
         if not owner_supported:
-            continue
+            # A quiet single-home farm need not have combat or a second home.
+            # Mature only its own weaker ownership inference; it cannot seed
+            # co-residents or clear the earlier side/attacker exclusions.
+            provisional = CampaignAssessment(home.day, home.day, attackers=attackers, alliances=alliances)
+            resumed = recovery_dates(owner, provisional, as_of)
+            quiet_end = min(resumed+[as_of+timedelta(days=1)])-timedelta(days=1)
+            if inactivity_date(home.day, quiet_end, config.eviction_inactivity_days) is None:
+                continue
+            affected = {owner}
+            ownership_only.add(owner)
         for i in affected:
             # Shared evidence never forwards another corporation's future activity.
-            supporting[i][home.day] = "owned_home_loss" if i == owner else "associated_home_loss"
+            supporting[i][home.day] = ("ownership_only_home_loss" if not owner_supported else
+                                      "owned_home_loss" if i == owner else "associated_home_loss")
             campaigns = results[i].campaigns
             def connected(c, home=home, affected=affected):
                 # Campaign connectivity is individual. An active associate can
                 # bridge fights while this owner has already been evicted.
-                post_days = [d for d in residential_days[i] if c.last_loss < d <= home.day]
-                recovered = [d for d in post_days if continuing_at(post_days, d)]
+                recovered = recovery_dates(i, c, home.day)
                 renewed_homes = [d for d, kind in supporting[i].items()
                                  if c.last_loss < d < home.day and kind != "activity"]
                 cutoff = min(recovered + renewed_homes + [home.day]) - timedelta(days=1)
@@ -550,7 +628,7 @@ def evaluate_system(
 
         # Infrastructure establishment grants the same continuation/return route
         # as activity establishment. Replay only actual days after this home loss.
-        for i in affected:
+        for i in affected if owner_supported else ():
             for day in residential_days[i]:
                 if day <= home.day:
                     continue
@@ -566,9 +644,7 @@ def evaluate_system(
         # can close an episode before the ordinary 90-day departure deadline;
         # later recovery must open a new period without undoing that eviction.
         for campaign in result.campaigns:
-            post_loss_days = [d for d in residential_days[i] if d > campaign.last_loss]
-            recovery = [d for d, kind in supporting[i].items()
-                        if d > campaign.last_loss and kind == "activity" and continuing_at(post_loss_days, d)]
+            recovery = recovery_dates(i, campaign, as_of)
             later_homes = [d for d, kind in supporting[i].items()
                            if d > campaign.last_loss and kind != "activity"]
             resumed = min(recovery + later_homes, default=None)
@@ -631,8 +707,12 @@ def evaluate_system(
             "opposition_window_start": str(as_of - timedelta(days=config.visitor_window_days - 1)),
             "opposition_window_end": str(as_of),
             "opposition_excluded_activity_days": sorted(map(str, blocked_days[i])),
+            "campaign_excluded_activity_days": sorted(map(str, campaign_blocked_days.get(i, ()))),
+            "attacker_campaigns": [{"start": str(start), "end": str(end), "home_loss_ids": list(loss_ids)}
+                                  for start, end, loss_ids in campaign_windows.get(i, ())],
             "residency_conflict_ambiguous": i in ambiguous,
             "structure_supported": any(k != "activity" for k in supporting[i].values()),
+            "ownership_only_eviction": i in ownership_only and not activity_support(residential_days[i]),
             "confidence_is_probability": False,
             "attacker_staging_loss_ids": staging_losses[i],
             "excluded_home_losses": excluded_homes[i],

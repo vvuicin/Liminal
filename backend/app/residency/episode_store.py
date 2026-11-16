@@ -104,7 +104,7 @@ def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -135,7 +135,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
@@ -163,8 +163,9 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             disposition = {"resident": "resident_candidate", "potential_resident": "potential_resident"}.get(state, "visitor")
             # Compatibility numeric field measures rule evidence, never pilot size
             # or an asserted probability. Labels are driven by the pure rules.
-            score = 80. if result.episodes else 45. if state == "potential_resident" else min(40., e.get("active_days", 0) * 5.)
-            confidence = (.8 if result.episodes else .45) * ratio
+            score = (45. if e.get("ownership_only_eviction") else 80. if result.episodes
+                     else 45. if state == "potential_resident" else min(40., e.get("active_days", 0) * 5.))
+            confidence = (.45 if e.get("ownership_only_eviction") else .8 if result.episodes else .45) * ratio
             age = (as_of - result.last_activity).days if result.last_activity else config.history_days
             detail = e | {
                 "observed_activity": {"active_days": e.get("active_days", 0), "active_weeks": e.get("active_weeks", 0),

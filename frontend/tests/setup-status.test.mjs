@@ -262,6 +262,32 @@ test("residents under possible eviction retain resident-first timeline ordering"
   assert.match(html, />Resident - Potentially Evicted</);
 });
 
+test("timeline ends with today's seven-day window and keeps a partial oldest week", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: { start_day: "2026-10-31", end_day: "2026-11-16", corporations: [
+      { corporation_id: 1, corporation_name: "Recent defender", active_days: ["2026-10-30", "2026-10-31", "2026-11-09", "2026-11-10", "2026-11-16", "2026-11-17"], structure_loss_days: ["2026-11-15"] },
+    ] }, statuses: new Map(),
+  }));
+  const cells = [...html.matchAll(/class="activity-week[^"]*" aria-label="([^"]+)"/g)];
+  assert.deepEqual(cells.map((cell) => cell[1]), [
+    "31 Oct 2026 — 2 Nov 2026: 1 active day",
+    "3 Nov 2026 — 9 Nov 2026: 1 active day",
+    "10 Nov 2026 — 16 Nov 2026: 2 active days; structure loss observed",
+  ]);
+  assert.match(cells[2][0], /activity-week structure-loss/);
+  assert.match(html, /class="activity-archive-today" dateTime="2026-11-16"/);
+});
+
+test("a short timeline clips its only week to the available start", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: { start_day: "2026-11-14", end_day: "2026-11-16", corporations: [
+      { corporation_id: 1, corporation_name: "New archive", active_days: ["2026-11-13", "2026-11-14"], structure_loss_days: ["2026-11-13"] },
+    ] }, statuses: new Map(),
+  }));
+  assert.match(html, /aria-label="14 Nov 2026 — 16 Nov 2026: 1 active day"/);
+  assert.doesNotMatch(html, /activity-week structure-loss/);
+});
+
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
   const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
     timeline: {
@@ -289,8 +315,8 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /Likely Evicted/);
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
-  assert.match(html, /data-tooltip="17 Nov 2025 — 23 Nov 2025\n0 active days"/);
-  assert.match(html, /data-tooltip="2 Feb 2026 — 8 Feb 2026\n0 active days · structure loss"/);
+  assert.match(html, /data-tooltip="17 Nov 2025 — 17 Nov 2025\n0 active days"/);
+  assert.match(html, /data-tooltip="27 Jan 2026 — 2 Feb 2026\n0 active days · structure loss"/);
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
   assert.match(styles, /\.activity-timeline \{[^}]*overflow: visible/s);
   assert.match(styles, /\.activity-timeline-table \{[^}]*overflow: visible/s);

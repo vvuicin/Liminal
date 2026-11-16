@@ -202,9 +202,9 @@ def test_established_resident_returns_on_two_days_six_days_apart():
 def test_structure_established_owner_can_recover_without_newcomer_persistence():
     losses = [HomeLoss(1, START + timedelta(days=40), CORP, "high_residency", (OTHER,)),
               HomeLoss(2, START + timedelta(days=41), CORP, "high_residency", (OTHER,))]
-    rows = activities([50, 57])
+    rows = activities([50, 64])
     result = assess(rows, 100, losses)[CORP]
-    assert result.last_supported == START + timedelta(days=57)
+    assert result.last_supported == START + timedelta(days=64)
     assert result.eviction_status == "residency_maintained"
 
 
@@ -378,12 +378,12 @@ def test_eviction_at_sixty_days_is_separate_from_ninety_day_departure():
     assert assess(rows,100)[CORP].status == "potential_resident"
 
 
-def test_dense_post_loss_recovery_prevents_eviction():
+def test_brief_post_loss_activity_without_sustained_recovery_does_not_prevent_eviction():
     rows = activities([0,7,14,21,28,35,50,53,56])
     loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
     result = assess(rows,105,[loss])[CORP]
-    assert result.eviction_status == "residency_maintained"
-    assert result.status == "resident"
+    assert result.eviction_status == "likely_evicted"
+    assert result.episodes[0].status == "likely_evicted"
 
 
 def test_return_after_sixty_day_eviction_preserves_old_episode():
@@ -434,7 +434,7 @@ def test_another_members_fights_cannot_merge_away_a_confirmed_holding_eviction()
 
 
 def test_qualifying_recovery_on_eviction_deadline_is_not_a_quiet_day():
-    rows = activities([0,7,14,21,28,35,94,97,100])
+    rows = activities([0,7,14,21,28,35,86,97,100])
     loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
     result = assess(rows,100,[loss])[CORP]
     assert result.status == "resident"
@@ -509,3 +509,133 @@ def test_earlier_owner_presence_is_not_erased_by_later_alliance_takeover():
     result = assess(rows,100,[loss],affiliations=affiliations)
     assert result[OTHER].status == "likely_evicted"
     assert result[OTHER].evidence["excluded_home_losses"] == {}
+
+
+def test_structure_campaign_excludes_attackers_despite_diluted_opposition():
+    rows = activities(range(0, 100, 7)) + activities([60, 67, 74], OTHER)
+    fights = [Combat(n, START+timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate([60, 60, 67, 67, 74, 74])]
+    fights += [Combat(100+n, START+timedelta(days=d), 2100003, (OTHER,))
+               for n, d in enumerate([60]*10+[67]*10+[74]*10)]
+    losses = [HomeLoss(200+n, START+timedelta(days=d), CORP, "high_residency", (OTHER,))
+              for n, d in enumerate([67, 74])]
+    result = assess(rows, 80, losses, fights)
+    assert result[OTHER].status == "unclassified"
+    assert result[OTHER].evidence["campaign_excluded_activity_days"]
+    assert result[CORP].status == "resident"
+    # Later independent establishment is allowed without reviving the operation.
+    returned = assess(rows+activities(range(200, 236, 7), OTHER), 240, losses, fights)[OTHER]
+    assert returned.status == "resident"
+    assert returned.episodes[0].first_supported >= START+timedelta(days=200)
+
+
+def test_structure_attack_days_complement_concentrated_hostile_ship_combat():
+    rows = activities(range(0, 100, 7)) + activities([60, 67, 74], OTHER)
+    fights = [Combat(n, START+timedelta(days=60), CORP, (OTHER,)) for n in range(6)]
+    losses = [HomeLoss(100+n, START+timedelta(days=d), CORP, "medium_utility", (OTHER,))
+              for n, d in enumerate([67, 74])]
+    assert assess(rows, 80, losses, fights)[OTHER].status == "unclassified"
+
+
+def test_campaign_exclusion_preserves_independently_established_incumbents():
+    rows = activities(range(0, 100, 7)) + activities(range(0, 100, 7), OTHER)
+    fights = [Combat(n, START+timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate([60, 60, 67, 67, 74, 74])]
+    losses = [HomeLoss(100, START+timedelta(days=74), CORP, "high_residency", (OTHER,))]
+    assert assess(rows, 80, losses, fights)[OTHER].status == "resident"
+
+
+def test_old_filtered_hunting_cannot_supply_a_campaign_incumbent_exemption():
+    visits = [20, 27, 34, 41, 48, 55, 90, 97, 104]
+    rows = activities(range(0, 150, 7)) + activities(visits, OTHER)
+    fights = [Combat(n, START+timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate([day for day in visits for _ in range(2)])]
+    fights += [Combat(100+n, START+timedelta(days=d), 2100003, (OTHER,))
+               for n, d in enumerate([90]*10+[97]*10+[104]*10)]
+    loss = HomeLoss(200, START+timedelta(days=104), CORP, "high_residency", (OTHER,))
+    result = assess(rows, 110, [loss], fights)[OTHER]
+    assert result.status == "unclassified"
+    assert str(START+timedelta(days=90)) in result.evidence["campaign_excluded_activity_days"]
+
+
+def test_one_old_accident_does_not_revoke_a_minimally_established_incumbent():
+    rows = activities(range(-50, 120, 7)) + activities([0, 7, 14, 21, 28, 35, 60, 67, 74], OTHER)
+    fights = [Combat(1, START+timedelta(days=14), CORP, (OTHER,))]
+    fights += [Combat(10+n, START+timedelta(days=d), CORP, (OTHER,))
+               for n, d in enumerate([60, 60, 67, 67, 74, 74])]
+    fights += [Combat(100+n, START+timedelta(days=d), 2100003, (OTHER,))
+               for n, d in enumerate([60]*10+[67]*10+[74]*10)]
+    loss = HomeLoss(200, START+timedelta(days=74), CORP, "high_residency", (OTHER,))
+    assert assess(rows, 35, [loss], fights)[OTHER].status == "resident"
+    result = assess(rows, 110, [loss], fights)[OTHER]
+    assert result.status == "resident"
+    assert result.last_supported == START+timedelta(days=74)
+
+
+def test_multiple_earlier_homes_are_not_erased_by_future_local_confirmation():
+    rows = activities([0, 12, 35, 42, 49, 56, 63, 70])
+    affiliations = [(CORP, START+timedelta(days=d), 9900001) for d in [0, 12, 35, 42, 49, 56, 63, 70]]
+    losses = [HomeLoss(n, START+timedelta(days=d), OTHER, "high_residency", (2100003,), (9900001,))
+              for n, d in [(1, 20), (2, 21)]]
+    before = assess(rows, 25, losses, affiliations=affiliations)[OTHER]
+    later = assess(rows, 70, losses, affiliations=affiliations)[OTHER]
+    assert before.status == later.status == "resident"
+    assert later.evidence["excluded_home_losses"] == {}
+
+
+def test_short_aftermath_burst_keeps_eviction_pending_without_erasing_residency():
+    rows = activities([0, 7, 14, 21, 28, 35, 41, 42, 43, 44])
+    loss = HomeLoss(1, START+timedelta(days=40), CORP, "high_residency", (OTHER,))
+    result = assess(rows, 45, [loss])[CORP]
+    assert result.status == "resident"
+    assert result.eviction_status == "possible_eviction"
+
+
+def test_sustained_sparse_recovery_is_separate_from_ordinary_continuation():
+    loss = HomeLoss(1, START+timedelta(days=40), CORP, "high_residency", (OTHER,))
+    rows = activities([0, 7, 14, 21, 28, 35, 50, 64])
+    assert assess(rows, 65, [loss])[CORP].eviction_status == "residency_maintained"
+    # Even a long interval must not reuse a campaign-only aftermath day.
+    fights = [Combat(n+100, START+timedelta(days=d), CORP, (OTHER,)) for n, d in enumerate([41, 55])]
+    rows = activities([0, 7, 14, 21, 28, 35, 41, 55])
+    assert assess(rows, 60, [loss], fights)[CORP].eviction_status == "possible_eviction"
+
+
+def test_single_quiet_home_can_support_ownership_based_eviction_after_covered_inactivity():
+    loss = HomeLoss(1, START+timedelta(days=40), CORP, "medium_utility", (OTHER,))
+    assert assess([], 99, [loss])[CORP].status == "unclassified"
+    result = assess([], 100, [loss])[CORP]
+    assert result.status == "likely_evicted"
+    assert result.episodes[0].first_supported == loss.day
+    assert result.episodes[0].departure_detected == START+timedelta(days=100)
+    assert result.evidence["ownership_only_eviction"] is True
+    # One isolated return cannot erase the old eviction.
+    later = assess(activities([150]), 150, [loss])[CORP]
+    assert later.status == "likely_evicted"
+    assert later.episodes[0].departure_detected == START+timedelta(days=100)
+
+
+def test_ownership_only_eviction_cannot_seed_other_owners_or_revive_on_one_shared_fight():
+    attacker = 2100003
+    loss = HomeLoss(1, START, CORP, "medium_utility", (attacker,))
+    later = HomeLoss(2, START+timedelta(days=15), OTHER, "high_residency", (attacker,))
+    rows = activities([10])
+    fights = [Combat(3, START+timedelta(days=10), CORP, (attacker,))]
+    result = assess(rows, 65, [loss, later], fights)
+    assert result[OTHER].status == "unclassified"
+    assert result[CORP].last_supported == START
+    assert len(result[CORP].campaigns) == 1
+    # The ordinary six-day return shortcut also requires stronger prior
+    # establishment than this ownership-only past inference.
+    result = assess(activities([20, 26]), 65,
+                    [loss, HomeLoss(6, START+timedelta(days=30), OTHER, "high_residency", (attacker,))])
+    assert result[OTHER].status == "unclassified"
+    assert result[CORP].last_supported == START
+    # A weak former owner's isolated later presence cannot associate it with a
+    # different resident's eviction and manufacture a new resident episode.
+    rows = activities([150]) + activities(range(100, 150, 7), OTHER)
+    late_loss = HomeLoss(4, START+timedelta(days=150), OTHER, "high_residency", (attacker,))
+    fights = [Combat(5, START+timedelta(days=150), CORP, (attacker,))]
+    result = assess(rows, 155, [loss, late_loss], fights)[CORP]
+    assert result.status == "likely_evicted"
+    assert len(result.episodes) == len(result.campaigns) == 1
