@@ -43,11 +43,27 @@ def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_
               VALUES(9999776,NULL,'not_assessable',false,'{"reason":"attacker_staging"}',now(),%s)""", (ruleset,))
             c.commit()
             monkeypatch.setattr(systems, "connect_database", lambda: psycopg2.connect(url))
+            for cid in [21009776, 21009775, 21009774]:
+                q.execute("""INSERT INTO residency_history(entity_type,entity_id,solar_system_id,
+                  valid_from,valid_to,status,confidence,summary_evidence,config_version,ruleset_id)
+                  VALUES('corporation',%s,%s,'2026-01-01','2026-04-01','likely_moved_out',.8,
+                  '{}','corp-residency-v12',%s)""", (cid,sid,ruleset))
+            q.execute("""INSERT INTO residency_history(entity_type,entity_id,solar_system_id,
+              valid_from,valid_to,status,confidence,summary_evidence,config_version,ruleset_id)
+              VALUES('corporation',21009774,%s,'2026-05-01','2026-06-01','likely_evicted',.8,
+              '{}','corp-residency-v12',%s)""", (sid,ruleset))
+            q.execute("""UPDATE structure_loss_correlations
+              SET rationale='{"reason":"destroyed_by_established_residents"}'
+              WHERE killmail_id=9999776 AND ruleset_id=%s""", (ruleset,))
+            c.commit()
             report = systems.system_report("J997776")
             assert [r["corporation_id"] for r in report["potential_residents"]] == [21009776]
             assert [r["corporation_id"] for r in report["current_likely_residents"]] == [21009775]
             assert report["score_version"] == "corp-residency-v12"
             assert report["possible_past_residents"] == []
+            assert len(report["historical_residents"]) == 4
+            assert [(r["corporation_id"],r["status"]) for r in report["past_residents"]] == [
+                (21009774,"likely_evicted")]
             assert report["potential_residents"][0]["residency_evidence"]["algorithm"] == "corp-residency-v12"
             q.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s", (ruleset,))
             q.execute("""INSERT INTO residency_history(entity_type,entity_id,solar_system_id,

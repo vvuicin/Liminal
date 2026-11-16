@@ -21,5 +21,12 @@
   {"system":"J113059","corporation_id":98535519,"as_of":"2026-11-16","status":"resident","eviction_status":"possible_eviction"},
   {"system":"J113059","corporation_id":98720153,"as_of":"2026-11-16","status":"resident","eviction_status":"possible_eviction"},
   {"system":"J113059","corporation_id":98739705,"as_of":"2026-11-16","status":"unclassified"},
-  {"system":"J141043","corporation_id":98788100,"as_of":"2026-11-16","status":"resident","eviction_status":"possible_eviction"}
+  {"system":"J141043","corporation_id":98788100,"as_of":"2026-11-16","status":"resident","eviction_status":"possible_eviction"},
+  {"system":"J231710","corporation_id":98751148,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J105433","corporation_id":98560621,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J105433","corporation_id":98604007,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J105433","corporation_id":98177708,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J105433","corporation_id":98846632,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J105433","corporation_id":98843894,"as_of":"2026-11-16","status":"unclassified"},
+  {"system":"J211908","corporation_id":98682466,"as_of":"2026-11-16","status":"resident"}
 ]

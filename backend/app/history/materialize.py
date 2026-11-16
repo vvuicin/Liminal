@@ -40,12 +40,14 @@ def materialize_history_as_of(
     from app.residency.episode_store import uses_episode_model
     from app.residency.episodes import DEFAULT_EPISODE_CONFIG
     episode_model = corporation_config is None and uses_episode_model(connection, ruleset_id)
-    refresh_corporation_residency_scores(
+    refreshed = refresh_corporation_residency_scores(
         connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id,
         commit=commit,
     )
     corporation_config = corporation_config or DEFAULT_RESIDENCY_CONFIG
-    score_version = DEFAULT_EPISODE_CONFIG.version if episode_model else corporation_config.version
+    if episode_model and refreshed.config_version != DEFAULT_EPISODE_CONFIG.version:
+        return HistoryMaterializationResult(as_of, 0)  # Frozen old projection during replay/rollback.
+    score_version = refreshed.config_version
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
     observed_at = datetime.combine(as_of, time.min, UTC)
     written = 0

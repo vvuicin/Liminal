@@ -1,5 +1,5 @@
 {
-  "version": "corp-residency-v12",
+  "version": "corp-residency-v13",
   "history_days": 365,
   "activity_window_days": 90,
   "potential_days": 3,
@@ -19,7 +19,8 @@
   "campaign_max_days": 90,
   "structure_support_days": 180,
   "holding_minimum_homes": 2,
-  "visitor_minimum_events": 10,
+  "visitor_window_days": 90,
+  "visitor_minimum_events": 5,
   "visitor_minimum_days": 3,
-  "visitor_opposing_share": 0.8
+  "visitor_opposing_share": 0.7
 }

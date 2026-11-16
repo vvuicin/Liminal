@@ -136,12 +136,12 @@ def system_report(
                    LEFT JOIN corporations AS corporation USING(corporation_id)
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
-                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'='corp-residency-v12')
+                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13'))
                      AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
                      AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
-                       OR score.feature_breakdown->'evidence'->>'algorithm'='corp-residency-v12')
+                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13'))
                    ORDER BY score.score DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
@@ -209,6 +209,22 @@ def system_report(
             }
             for row in cursor.fetchall()
         ]
+        # Use all current assessments, not the limited cards shown above. A
+        # returned resident beyond the card limit must not become "past".
+        cursor.execute(
+            """SELECT corporation_id FROM corp_residency_scores
+               WHERE solar_system_id=%s AND ruleset_id=%s
+                 AND feature_breakdown->>'disposition'
+                   IN ('resident_candidate','potential_resident')""",
+            (system_id, ruleset_id),
+        )
+        current_corporation_ids = {row[0] for row in cursor.fetchall()}
+        latest_episodes = {}
+        for episode in historical_residents:  # newest first
+            latest_episodes.setdefault(episode["corporation_id"], episode)
+        past_residents = [episode for cid, episode in latest_episodes.items()
+                          if cid not in current_corporation_ids
+                          and episode["status"] in {"likely_moved_out", "likely_evicted"}]
         possible_past_residents = (
             _load_possible_past_residents(
                 cursor, system_id=system_id, ruleset_id=ruleset_id,
@@ -385,6 +401,7 @@ def system_report(
         "recent_interactions": recent_interactions,
         "recent_interactions_as_of": recent_interactions_as_of.isoformat().replace("+00:00", "Z"),
         "historical_residents": historical_residents,
+        "past_residents": past_residents,
         "possible_past_residents": possible_past_residents,
         "activity_timeline": activity_timeline,
         "observed_facts": {
@@ -537,7 +554,8 @@ def _load_possible_past_residents(
              AND loss.occurred_at >= %s::date
              AND loss.owner_corporation_id >= 2000000
              AND loss.structure_tier IN ('high_residency','medium_utility')
-             AND COALESCE(correlation.rationale->>'reason','') <> 'attacker_staging'
+             AND COALESCE(correlation.rationale->>'reason','') NOT IN
+               ('attacker_staging','destroyed_by_established_residents')
              AND NOT EXISTS (
                SELECT 1 FROM residency_history AS history
                WHERE history.solar_system_id=loss.solar_system_id
@@ -549,9 +567,10 @@ def _load_possible_past_residents(
                SELECT 1 FROM corp_residency_scores AS score
                WHERE score.solar_system_id=loss.solar_system_id
                  AND score.corporation_id=loss.owner_corporation_id
-                 AND score.config_version=%s
+                 AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
+                   IN ('corp-residency-v12','corp-residency-v13'))
                  AND score.ruleset_id=%s
-                 AND score.feature_breakdown->>'disposition'='resident_candidate')
+                 AND score.feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident'))
              AND NOT COALESCE(correlation.eligible_for_assessment
                AND correlation.affected_corporation_id IS DISTINCT FROM loss.owner_corporation_id,false)
            GROUP BY loss.owner_corporation_id,corporation.name
@@ -609,7 +628,7 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
         },
         "computed_at": row[5],
         **({"residency_evidence": feature_breakdown["evidence"]}
-           if feature_breakdown["evidence"].get("algorithm") == "corp-residency-v12" else {}),
+           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13"} else {}),
         "alliance": (
             {"alliance_id": row[6], "alliance_name": row[7]}
             if row[6] is not None

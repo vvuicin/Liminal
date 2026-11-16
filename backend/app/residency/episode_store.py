@@ -89,8 +89,8 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
 def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
-          WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'=%s)""",
-                  (ruleset_id, DEFAULT_EPISODE_CONFIG.version))
+          WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
+            IN ('corp-residency-v12','corp-residency-v13'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -112,11 +112,26 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             as_of = q.fetchone()[0]
         if as_of is None:
             raise ValueError("no corporation daily aggregates are available")
+    # A new binary must not rewrite the old public projection while its own
+    # candidate is replaying (or after an explicit rollback to an old version).
+    with connection.cursor() as q:
+        q.execute("""SELECT score.config_version,count(*),
+                    min((score.feature_breakdown->>'as_of')::date)
+          FROM corp_residency_scores score JOIN active_history_ruleset active
+            ON active.singleton=true AND active.ruleset_id=score.ruleset_id
+          WHERE score.ruleset_id=%s
+            AND score.feature_breakdown->'evidence'->>'algorithm'
+              IN ('corp-residency-v12','corp-residency-v13')
+          GROUP BY score.config_version""", (ruleset_id,))
+        previous = q.fetchall()
+    if previous and all(row[0] != config.version for row in previous):
+        return MaterializationResult(previous[0][2] or as_of, previous[0][0],
+                                     sum(row[1] for row in previous))
     assessments = load_assessments(connection, as_of=as_of, config=config)
     now = datetime.now(UTC)
     first = as_of - timedelta(days=config.history_days - 1)
     scores, histories, observations, events, links, correlations = [], [], [], [], [], {}
-    staging = set()
+    excluded_homes = {}
     with connection.cursor() as q:
         q.execute("""SELECT count(*) FROM archive_import_runs WHERE status='completed'
           AND day BETWEEN %s AND %s""", (as_of - timedelta(days=config.activity_window_days - 1), as_of))
@@ -125,7 +140,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
     for sid, corporations in assessments.items():
         for cid, result in corporations.items():
             e = result.evidence
-            staging.update(e.get("attacker_staging_loss_ids", []))
+            excluded_homes.update(e.get("excluded_home_losses", {}))
             state = result.status
             if state == "unclassified" and not result.episodes:
                 continue  # Raw facts/evaluator retain visitors; public projections store conclusions.
@@ -213,15 +228,15 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             execute_values(q, """INSERT INTO eviction_events(event_id,affected_corporation_id,structure_owner_corp_ids,
               solar_system_id,first_loss_at,last_loss_at,status,confidence,rationale,last_assessed_at,ruleset_id) VALUES %s""", events)
             execute_values(q, "INSERT INTO eviction_event_structure_losses(event_id,killmail_id,ruleset_id) VALUES %s", links)
-        if correlations or staging:
+        if correlations or excluded_homes:
             execute_values(q, """INSERT INTO structure_loss_correlations(killmail_id,affected_corporation_id,
               correlation_kind,eligible_for_assessment,rationale,computed_at,ruleset_id) VALUES %s""",
                 [(kid, data[0], "direct_resident_owner" if data[2] == "direct_owner" else "co_defender_resident",
                   True, json.dumps({"affected_corporation_ids": sorted(set(data[1])), "reason": data[2]}), now, ruleset_id)
                  for kid, data in correlations.items()] + [
                     (kid, None, "not_assessable", False,
-                     json.dumps({"reason": "attacker_staging"}), now, ruleset_id)
-                    for kid in sorted(staging - set(correlations))])
+                     json.dumps({"reason": excluded_homes[kid]}), now, ruleset_id)
+                    for kid in sorted(set(excluded_homes) - set(correlations))])
     if commit:
         connection.commit()
     return MaterializationResult(as_of, config.version, len(scores))

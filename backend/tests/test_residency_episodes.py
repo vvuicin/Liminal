@@ -213,3 +213,134 @@ def test_infill_fights_bridge_home_losses_in_one_campaign():
     result = assess(rows, 75, losses, fights)[CORP]
     assert len(result.campaigns) == 1
     assert result.campaigns[0].losses == [1, 2]
+
+
+def test_five_opposing_kills_on_three_days_exclude_a_potential_visitor():
+    rows = activities(range(-35, 63, 7)) + activities([0, 14, 43], OTHER)
+    fights = [Combat(n, START + timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate([0, 0, 14, 43, 43])]
+    result = assess(rows, 60, combats=fights)[OTHER]
+    assert result.status == "unclassified"
+    assert result.evidence["visitor_filter_applied"]
+    assert result.evidence["opposing_events"] == 5
+
+
+def test_seventy_percent_opposition_excludes_a_false_established_resident():
+    rows = activities(range(-35, 91, 7)) + activities(range(0, 91, 7), OTHER)
+    fights = [Combat(n, START + timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate([0, 7, 14, 21, 28, 35, 42])]
+    fights += [Combat(100 + n, START + timedelta(days=d), 2100003, (OTHER,))
+               for n, d in enumerate([49, 56, 63])]
+    result = assess(rows, 70, combats=fights)[OTHER]
+    assert result.status == "unclassified"
+    assert result.episodes == []
+
+
+def test_one_large_battle_and_two_friendly_fire_days_do_not_exclude():
+    rows = activities(range(-35, 91, 7)) + activities(range(0, 91, 7), OTHER)
+    for dates in [[42] * 50, [42] * 25 + [49] * 25]:
+        fights = [Combat(n, START + timedelta(days=d), CORP, (OTHER,))
+                  for n, d in enumerate(dates)]
+        assert assess(rows, 70, combats=fights)[OTHER].status == "resident"
+
+
+def test_opposition_window_expires_without_reviving_hostile_establishment():
+    rows = activities(range(-35, 201, 7)) + activities(range(0, 64, 7), OTHER)
+    fights = [Combat(n, START + timedelta(days=d), CORP, (OTHER,))
+              for n, d in enumerate(range(0, 64, 7))]
+    result = assess(rows, 200, combats=fights)[OTHER]
+    assert result.evidence["opposing_events"] == 0
+    assert result.episodes == []
+    assert result.status == "unclassified"
+    # A later independent period can establish residency afresh.
+    result = assess(rows + activities(range(140, 183, 7), OTHER), 200, combats=fights)[OTHER]
+    assert result.status == "resident"
+    assert result.episodes[0].first_supported >= START + timedelta(days=140)
+
+
+def test_multiple_unknown_homes_killed_by_locals_cannot_establish_owner():
+    rows = activities(range(-35, 91, 7))
+    losses = [HomeLoss(n, START + timedelta(days=d), OTHER, "medium_utility", (CORP,))
+              for n, d in [(1, 60), (2, 61)]]
+    result = assess(rows, 70, losses)
+    assert result[OTHER].status == "unclassified"
+    assert result[OTHER].episodes == []
+    assert result[OTHER].evidence["excluded_home_losses"] == {
+        1: "destroyed_by_established_residents", 2: "destroyed_by_established_residents"}
+    assert result[CORP].campaigns == []
+
+
+def test_recently_established_locals_still_exclude_unknown_towers():
+    rows = activities([0, 7, 14, 21, 28, 35])
+    losses = [HomeLoss(n, START + timedelta(days=d), OTHER, "medium_utility", (CORP,))
+              for n, d in [(1, 40), (2, 41)]]
+    result = assess(rows, 45, losses)
+    assert result[OTHER].status == "unclassified"
+    assert len(result[OTHER].evidence["excluded_home_losses"]) == 2
+
+
+def test_symmetric_combat_does_not_choose_a_resident_by_corporation_id():
+    rows = activities(range(0, 71, 7)) + activities(range(0, 71, 7), OTHER)
+    outcomes = []
+    for victim, attacker in [(CORP, OTHER), (OTHER, CORP)]:
+        fights = [Combat(n, START + timedelta(days=d), victim, (attacker,))
+                  for n, d in enumerate(range(0, 71, 7))]
+        result = assess(rows, 75, combats=fights)
+        outcomes.append((result[victim].status, result[attacker].status))
+    assert outcomes[0] == outcomes[1]
+
+
+def test_early_accident_does_not_erase_later_independent_establishment():
+    rows = activities(range(-35, 181, 7)) + activities([0,7,14,21,28,35,42,80,87], OTHER)
+    fights = [Combat(1, START, CORP, (OTHER,))]
+    fights += [Combat(10+n, START+timedelta(days=d), 2100003, (OTHER,))
+               for n,d in enumerate([7,14,21,28,35,42])]
+    fights += [Combat(100+n, START+timedelta(days=80+n//10*7), CORP, (OTHER,))
+               for n in range(20)]
+    assert assess(rows,42,combats=fights)[OTHER].status == "resident"
+    for cutoff in [87,180]:
+        assert assess(rows,cutoff,combats=fights)[OTHER].episodes
+
+
+def test_ownership_established_incumbent_is_a_local_anchor_before_combat():
+    rows = activities(range(10,81,7)) + activities(range(10,81,7), OTHER)
+    losses = [HomeLoss(n,START+timedelta(days=d),CORP,"medium_utility",(2100003,))
+              for n,d in [(1,0),(2,1)]]
+    fights = [Combat(100+n,START+timedelta(days=d),CORP,(OTHER,))
+              for n,d in enumerate(range(10,81,7))]
+    result = assess(rows,100,losses,fights)
+    assert result[CORP].status == "resident"
+    assert result[CORP].eviction_status == "residency_maintained"
+    assert result[OTHER].status == "unclassified"
+
+
+def test_fighting_a_rejected_visitor_does_not_count_as_fighting_residents():
+    third = 2100003
+    rows = activities(range(-35,161,7)) + activities(range(0,78,7), OTHER) + activities(range(90,154,7), third)
+    fights = [Combat(n,START+timedelta(days=d),CORP,(OTHER,)) for n,d in enumerate(range(0,78,7))]
+    fights += [Combat(100+n,START+timedelta(days=d),OTHER,(third,)) for n,d in enumerate(range(90,154,7))]
+    result = assess(rows,160,combats=fights)
+    assert result[OTHER].status == "unclassified"
+    assert result[third].status == "resident"
+    assert result[third].evidence["opposition_excluded_activity_days"] == []
+
+
+def test_rejected_towers_cannot_protect_a_second_hostile_visit():
+    rows = activities(range(-35,181,7)) + activities([0,7,14,21,28,35,140,147,154,161,168,175], OTHER)
+    fights = [Combat(n,START+timedelta(days=d),CORP,(OTHER,))
+              for n,d in enumerate([0,7,14,21,28,35,140,147,154,161,168,175])]
+    losses = [HomeLoss(n,START+timedelta(days=d),OTHER,"medium_utility",(CORP,)) for n,d in [(100,80),(101,81)]]
+    result = assess(rows,180,losses,fights)[OTHER]
+    assert result.status == "unclassified"
+    assert len(result.evidence["excluded_home_losses"]) == 2
+
+
+def test_ambiguous_return_preserves_both_genuine_earlier_episodes():
+    dates = [0,7,14,21,28,35] + list(range(200,271,7))
+    rows = activities(dates) + activities(dates, OTHER)
+    fights = [Combat(n,START+timedelta(days=d),CORP,(OTHER,))
+              for n,d in enumerate(range(200,271,7))]
+    result = assess(rows,275,combats=fights)
+    for cid in [CORP,OTHER]:
+        assert result[cid].status == "likely_moved_out"
+        assert result[cid].episodes[0].last_supported == START + timedelta(days=35)
