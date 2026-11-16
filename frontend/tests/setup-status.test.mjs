@@ -66,6 +66,16 @@ test("returned residents do not show a historical eviction as today's assessment
   assert.doesNotMatch(html, /Likely Evicted/);
 });
 
+test("unclassified timeline corporations receive the neutral Recorded label", () => {
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: {start_day:"2025-11-17",end_day:"2026-11-16",corporations:[
+      {corporation_id:1,corporation_name:"Unknown tower owner",active_days:[],structure_loss_days:["2026-01-05"]},
+    ]}, statuses:new Map(),
+  }));
+  assert.match(html, />Recorded</);
+  assert.doesNotMatch(html, /Recorded Resident|Potential Invader/);
+});
+
 test("recent kill times retain minute precision", () => {
   const now = Date.parse("2026-11-15T12:00:00Z");
   assert.equal(relativeTime("2026-11-15T11:13:00Z", now), "47 minutes ago");
@@ -468,9 +478,10 @@ test("recent interactions section shows a rolling 24-hour window", () => {
   const html = renderToStaticMarkup(React.createElement(RecentInteractionsSection, {
     interactions: [], asOf: "2026-10-30T18:00:00Z",
   }));
-  assert.match(html, /Recent interactions/);
+  assert.match(html, /Recent activity/);
   assert.match(html, /LAST 24 HOURS/);
-  assert.match(html, /No public kills were observed in this system in the last 24 hours/);
+  assert.match(html, /No recent activity recorded in the last 24h\./);
+  assert.doesNotMatch(html, /LIVE KILL FEED/);
   assert.doesNotMatch(html, /90-day window/);
 });
 
@@ -491,7 +502,7 @@ test("right-side media keeps individual public kill pictures after their content
       }],
     }],
   }));
-  assert.match(html, /LIVE KILL FEED/);
+  assert.doesNotMatch(html, /LIVE KILL FEED/);
   assert.match(html, /Killmail 88009993/);
   assert.match(html, /Resident Pilot/);
   assert.match(html, /Visitor Corp/);
@@ -534,6 +545,19 @@ test("structure losses use the live killmail card format without eviction assess
   assert.match(html, /Total value: ISK 240,681,764/);
   assert.match(html, /types\/35835\/render/);
   assert.doesNotMatch(html, /Eviction assessment|ASSESSMENT|The Order of Omerta/);
+});
+
+test("section headings omit eyebrow labels and use the requested empty-state copy", () => {
+  const structureLossHtml = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+    report: { observed_facts: { structure_losses: [] }, eviction_events: [] },
+  }));
+
+  assert.match(structureLossHtml, /<h2>Structure losses<\/h2>/);
+  assert.match(structureLossHtml, /No structure loses records in this system\./);
+  assert.doesNotMatch(structureLossHtml, /OBSERVED STRUCTURE KILLMAILS/);
+  assert.match(source, /<h2>Occupancy<\/h2><\/div><span>\{occupancyCount\} OBSERVED<\/span><\/div>\{occupancyCandidates\.length \?[^:]+: <p className="section-empty">Likely unoccupied or Farm\.<\/p>\}/);
+  assert.match(source, /<h2>Past residents<\/h2><\/div><span>\{pastResidents\.length\} RECORDED<\/span><\/div>\{pastResidents\.length \? <ResultGrid[\s\S]*?: <p className="section-empty">No past residents records in this system\.<\/p>\}/);
+  assert.doesNotMatch(source, /01 · RESIDENCY INFERENCE|RESIDENCY TIMELINE|STRUCTURE EVIDENCE/);
 });
 
 test("structure loss cards keep a right-side placeholder when media IDs are missing", () => {

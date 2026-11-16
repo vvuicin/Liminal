@@ -136,12 +136,12 @@ def system_report(
                    LEFT JOIN corporations AS corporation USING(corporation_id)
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
-                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13'))
+                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14'))
                      AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
                      AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
-                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13'))
+                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14'))
                    ORDER BY score.score DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
@@ -601,7 +601,7 @@ def _load_possible_past_residents(
                WHERE score.solar_system_id=loss.solar_system_id
                  AND score.corporation_id=loss.owner_corporation_id
                  AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
-                   IN ('corp-residency-v12','corp-residency-v13'))
+                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14'))
                  AND score.ruleset_id=%s
                  AND score.feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident'))
              AND NOT COALESCE(correlation.eligible_for_assessment
@@ -661,7 +661,7 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
         },
         "computed_at": row[5],
         **({"residency_evidence": feature_breakdown["evidence"]}
-           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13"} else {}),
+           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13", "corp-residency-v14"} else {}),
         "alliance": (
             {"alliance_id": row[6], "alliance_name": row[7]}
             if row[6] is not None

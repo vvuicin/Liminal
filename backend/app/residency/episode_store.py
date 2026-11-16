@@ -90,7 +90,7 @@ def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -121,7 +121,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
@@ -189,7 +189,8 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                 rationale = {"attribution": campaign.attribution, "attacker_corporation_ids": sorted(campaign.attackers),
                     "attacker_alliance_ids": sorted(campaign.alliances), "parameters": asdict(config),
                     "latest_occupancy_evidence": str(result.last_supported), "individual_assessment": True,
-                    "confidence_is_probability": False}
+                    "confidence_is_probability": False,
+                    "detected_at": str(campaign.detected_at) if campaign.detected_at else None}
                 events.append((eid, cid, sorted(campaign.owners), sid, campaign.first_loss, campaign.last_loss,
                     campaign.status, confidence, json.dumps(rationale), now, ruleset_id))
                 links.extend((eid, kid, ruleset_id) for kid in campaign.losses)

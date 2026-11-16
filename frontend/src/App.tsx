@@ -485,7 +485,7 @@ function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
   for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "Possible Past Resident");
   for (const resident of report.past_residents) {
-    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "Likely Evicted" : resident.status === "likely_moved_out" ? "Likely Moved Out" : "Recorded Resident");
+    statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "Likely Evicted" : resident.status === "likely_moved_out" ? "Likely Moved Out" : "Recorded");
   }
   for (const event of report.eviction_events) {
     if (event.affected_corporation_id && event.status === "likely_evicted") statuses.set(event.affected_corporation_id, "Likely Evicted");
@@ -524,7 +524,7 @@ function ResidencyActivityTimeline({
         }
         const activeWeeks = new Set(activeDaysByWeek.keys());
         const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day)).filter((week) => week >= 0 && week < weekCount));
-        const status = statuses.get(corporation.corporation_id) ?? "Recorded Resident";
+        const status = statuses.get(corporation.corporation_id) ?? "Recorded";
         return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
           <strong role="cell">{corporation.corporation_name ?? "Corporation name pending"}</strong>
           <span className={`activity-status ${status.includes("Evicted") ? "evicted" : ""}`} role="cell">{status}</span>
@@ -608,7 +608,7 @@ function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resid
 function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
   const status = resident.status === "likely_evicted" ? "Likely evicted"
     : resident.status === "likely_moved_out" ? "Likely moved out"
-    : "Recorded resident";
+    : "Recorded";
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content">
     <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} />
     <dl className="evidence-grid"><div><dt>{resident.evidence?.window_limited ? "Observed since at least" : "First confirmed"}</dt><dd>{formatDate(resident.valid_from)}</dd></div><div><dt>Last confirmed</dt><dd>{resident.valid_to ? formatDate(resident.valid_to) : "Still observed"}</dd></div></dl>
@@ -636,7 +636,7 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  return <section className="section-block structure-losses"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED STRUCTURE KILLMAILS</p><h2>Structure losses</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"}</span></div>
+  return <section className="section-block structure-losses"><div className="section-heading"><div><h2>Structure losses</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"}</span></div>
     {losses.length ? <ResultGrid count={losses.length} label="Structure losses" className="live-feed-list">{losses.map((loss) => <LiveKillCard key={loss.killmail_id} killmail={{
       killmail_id: loss.killmail_id,
       occurred_at: loss.occurred_at,
@@ -648,7 +648,7 @@ function EvictionIntelligence({ report }: { report: SystemReport }) {
       final_blow_corporation_name: loss.final_blow_corporation_name,
       final_blow_ship_name: loss.final_blow_ship_name,
       total_value: loss.total_value,
-    }} clock={clock} />)}</ResultGrid> : <p className="section-empty">No public structure killmails are recorded for this system.</p>}
+    }} clock={clock} />)}</ResultGrid> : <p className="section-empty">No structure loses records in this system.</p>}
   </section>;
 }
 
@@ -693,11 +693,11 @@ function RecentInteractionsSection({ interactions, asOf, systemName, regionName 
   const displayedKills = kills.slice(0, LIVE_FEED_LIMIT);
   const displayedInteractions = interactions.slice(0, VISITOR_LIMIT);
   return <section className="section-block visitors">
-    <div className="section-heading"><div><p className="eyebrow">03 · LIVE KILL FEED</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
+    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
     <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
     {kills.length ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map(({ killmail }) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
-    )}</ResultGrid> : <p className="section-empty">No public kills were observed in this system in the last 24 hours.</p>}
+    )}</ResultGrid> : <p className="section-empty">No recent activity recorded in the last 24h.</p>}
     {interactions.length > 0 && <details className="interaction-groups"><summary>View by corporation</summary><ResultGrid count={displayedInteractions.length} label="Recent interactions by corporation" className="compact">{displayedInteractions.map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</ResultGrid></details>}
   </section>;
 }
@@ -808,9 +808,9 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> This system is not eligible for permanent-residency inference from combat evidence.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
       <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
-      <section className="section-block"><div className="section-heading"><div><p className="eyebrow">01 · RESIDENCY INFERENCE</p><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">{pastResidents.length ? "No current occupancy meets the resident or potential-resident threshold. Past residents appear below." : report.empty_state_message ?? "No corporation meets the occupancy threshold in the available public evidence."}</p>}</section>
-      {pastResidents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">RESIDENCY TIMELINE</p><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div><ResultGrid count={pastResidents.length} label="Past residents">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid></section>}
-      {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><p className="eyebrow">STRUCTURE EVIDENCE</p><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
+      <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
+      <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
+      {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
       <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
       <EvictionIntelligence report={report} />
     </div>}

@@ -344,3 +344,85 @@ def test_ambiguous_return_preserves_both_genuine_earlier_episodes():
     for cid in [CORP,OTHER]:
         assert result[cid].status == "likely_moved_out"
         assert result[cid].episodes[0].last_supported == START + timedelta(days=35)
+
+
+def test_three_dense_days_renew_an_established_resident_without_establishing_a_newcomer():
+    assert assess(activities([100,103,106]),115)[CORP].status == "unclassified"
+    result = assess(activities([0,7,14,21,28,35,100,103,106]),115)[CORP]
+    assert result.status == "resident"
+    assert result.last_supported == START + timedelta(days=106)
+
+
+def test_eviction_at_sixty_days_is_separate_from_ninety_day_departure():
+    rows = activities([0,7,14,21,28,35])
+    loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
+    assert assess(rows,99,[loss])[CORP].eviction_status == "possible_eviction"
+    result = assess(rows,100,[loss])[CORP]
+    assert result.status == "likely_evicted"
+    assert result.episodes[-1].status == "likely_evicted"
+    assert result.episodes[-1].departure_detected == START + timedelta(days=100)
+    assert assess(rows,100)[CORP].status == "potential_resident"
+
+
+def test_dense_post_loss_recovery_prevents_eviction():
+    rows = activities([0,7,14,21,28,35,50,53,56])
+    loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
+    result = assess(rows,105,[loss])[CORP]
+    assert result.eviction_status == "residency_maintained"
+    assert result.status == "resident"
+
+
+def test_return_after_sixty_day_eviction_preserves_old_episode():
+    rows = activities([0,7,14,21,28,35,110,113,116])
+    loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
+    result = assess(rows,120,[loss])[CORP]
+    assert result.status == "resident"
+    assert len(result.episodes) == 2
+    assert result.episodes[0].status == "likely_evicted"
+    assert result.episodes[0].departure_detected == START + timedelta(days=100)
+
+
+def test_stale_same_system_residency_cannot_inherit_a_holding_loss():
+    rows = activities([0,7,14,21,28,35]) + activities(range(50,121,7),OTHER)
+    loss = HomeLoss(1,START+timedelta(days=115),2100003,"high_residency",(2100004,))
+    result = assess(rows,185,[loss])
+    assert result[CORP].status == "likely_moved_out"
+    assert result[CORP].eviction_status is None
+    assert result[CORP].last_supported == START + timedelta(days=35)
+    assert result[OTHER].eviction_status == "likely_evicted"
+
+
+def test_missing_post_loss_coverage_cannot_confirm_early_eviction():
+    rows = activities([0,7,14,21,28,35])
+    loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
+    result = assess(rows,110,[loss],covered={START+timedelta(days=d) for d in range(50)})[CORP]
+    assert result.eviction_status == "possible_eviction"
+    assert result.status == "potential_resident"
+
+
+def test_another_members_fights_cannot_merge_away_a_confirmed_holding_eviction():
+    holder, attacker = OTHER, 2100003
+    rows = activities(range(0,113,7))
+    losses = [HomeLoss(n,START+timedelta(days=d),holder,"high_residency",(attacker,))
+              for n,d in [(1,40),(2,41),(3,110)]]
+    fights = [Combat(100+n,START+timedelta(days=d),CORP,(attacker,))
+              for n,d in enumerate(range(42,113,7))]
+    before = assess(rows,101,losses,fights)[holder]
+    assert before.status == "likely_evicted"
+    returned = assess(rows,110,losses,fights)[holder]
+    assert returned.status == "resident"
+    assert len(returned.episodes) == 2
+    assert returned.episodes[0].status == "likely_evicted"
+    assert returned.episodes[0].departure_detected == START+timedelta(days=101)
+    assert returned.campaigns[0].detected_at == START+timedelta(days=101)
+    later = assess(rows,180,losses,fights)[holder]
+    assert later.campaigns[0].detected_at == START+timedelta(days=101)
+
+
+def test_qualifying_recovery_on_eviction_deadline_is_not_a_quiet_day():
+    rows = activities([0,7,14,21,28,35,94,97,100])
+    loss = HomeLoss(1,START+timedelta(days=40),CORP,"high_residency",(OTHER,))
+    result = assess(rows,100,[loss])[CORP]
+    assert result.status == "resident"
+    assert result.eviction_status == "residency_maintained"
+    assert len(result.episodes) == 1
