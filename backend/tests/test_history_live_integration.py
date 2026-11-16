@@ -11,7 +11,7 @@ def test_daily_archive_refreshes_history_only_after_all_downstream_facts(monkeyp
     monkeypatch.setattr("app.cli.run_live_ingestion.refresh_eviction_events", lambda db: calls.append(("evictions", None)))
     monkeypatch.setattr("app.cli.run_live_ingestion.materialize_history_as_of", lambda db, as_of: calls.append(("history", as_of)))
     monkeypatch.setattr("app.cli.run_live_ingestion.archive_window_start", lambda db: date(2025, 11, 14))
-    monkeypatch.setattr("app.cli.run_live_ingestion.resolve_ruleset_id", lambda db: "legacy")
+    monkeypatch.setattr("app.cli.run_live_ingestion.resolve_ruleset_id", lambda db, requested: "legacy")
     monkeypatch.setattr("app.cli.run_live_ingestion.previous_ruleset_id", lambda db: "previous")
     monkeypatch.setattr("app.cli.run_live_ingestion.prune_history_window", lambda db, cutoff, ruleset_id: calls.append(("prune", cutoff, ruleset_id)))
 
