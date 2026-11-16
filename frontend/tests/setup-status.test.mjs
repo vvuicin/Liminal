@@ -164,6 +164,7 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.match(source, /<h2>Past residents<\/h2>/);
   assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>|<h2>Potential residents<\/h2>/);
   assert.ok(source.indexOf("<h2>Occupancy</h2>") < source.indexOf("<h2>Past residents</h2>"));
+  assert.match(source, /historical_residents\.filter\(\(resident\) => resident\.status === "likely_moved_out" \|\| resident\.status === "likely_evicted"\)/);
 });
 
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
