@@ -321,3 +321,17 @@ def test_projection_writer_waits_before_loading_its_snapshot(
             db.commit()
         pending.result(timeout=5)
     assert entered.is_set()
+
+
+def test_real_post_catchup_refresh_prunes_the_active_projection(db):
+    from app.importers.r2z2 import reconcile_archive_coverage
+    with db.cursor() as q:
+        q.execute("""INSERT INTO archive_import_runs(day,source_url,status)
+          SELECT d::date,'test','completed' FROM generate_series(
+            '2025-07-14'::date,'2026-07-13'::date,interval '1 day') d""")
+    reconcile_archive_coverage(db)
+    db.commit()
+    live.refresh_history_after_archive_catchup(db,as_of=DAY)
+    with db.cursor() as q:
+        q.execute('SELECT count(*) FROM archive_import_runs WHERE status=\'completed\'')
+        assert q.fetchone()[0]==365

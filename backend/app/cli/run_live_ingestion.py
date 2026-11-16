@@ -61,7 +61,7 @@ def refresh_history_after_archive_catchup(db: object, *, as_of: date) -> None:
     refresh_eviction_events(db)
     materialize_history_as_of(db, as_of=as_of)
     cutoff = archive_window_start(db)
-    prune_history_window(db, cutoff, resolve_ruleset_id(db))
+    prune_history_window(db, cutoff, resolve_ruleset_id(db, None))
     previous = previous_ruleset_id(db)
     if previous:
         prune_history_window(db, cutoff, previous)
