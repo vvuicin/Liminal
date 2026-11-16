@@ -473,8 +473,16 @@ def _load_eviction_intelligence(
                   loss.structure_tier,loss.co_defender_corp_ids,
                   correlation.affected_corporation_id,affected.name,
                   correlation.correlation_kind,correlation.eligible_for_assessment,
-                  correlation.rationale
+                  correlation.rationale,
+                  victim_character.name,victim_corporation.name,victim_ship.type_name,
+                  victim.ship_type_id,final_blow_character.name,
+                  final_blow_corporation.name,final_blow_ship.type_name,
+                  COALESCE(killmail.total_value_isk,
+                    NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric,
+                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
              FROM structure_loss_events AS loss
+             LEFT JOIN killmails AS killmail
+               ON (killmail.killmail_id,killmail.occurred_at)=(loss.killmail_id,loss.occurred_at)
              LEFT JOIN corporations AS owner ON owner.corporation_id=loss.owner_corporation_id
              LEFT JOIN eve_type_classifications AS type_classification
                ON type_classification.type_id=loss.structure_type_id
@@ -482,6 +490,27 @@ def _load_eviction_intelligence(
                ON correlation.killmail_id=loss.killmail_id AND correlation.ruleset_id=%s
              LEFT JOIN corporations AS affected
                ON affected.corporation_id=correlation.affected_corporation_id
+             LEFT JOIN killmail_participants AS victim
+               ON (victim.killmail_id,victim.occurred_at)=(loss.killmail_id,loss.occurred_at)
+              AND victim.role='victim'
+             LEFT JOIN characters AS victim_character
+               ON victim_character.character_id=victim.character_id
+             LEFT JOIN corporations AS victim_corporation
+               ON victim_corporation.corporation_id=COALESCE(victim.event_corporation_id,victim.corporation_id)
+             LEFT JOIN eve_type_classifications AS victim_ship
+               ON victim_ship.type_id=victim.ship_type_id
+             LEFT JOIN LATERAL (
+               SELECT participant.* FROM killmail_participants AS participant
+               WHERE (participant.killmail_id,participant.occurred_at)=(loss.killmail_id,loss.occurred_at)
+                 AND participant.role='final_blow'
+               LIMIT 1
+             ) AS final_blow ON TRUE
+             LEFT JOIN characters AS final_blow_character
+               ON final_blow_character.character_id=final_blow.character_id
+             LEFT JOIN corporations AS final_blow_corporation
+               ON final_blow_corporation.corporation_id=COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
+             LEFT JOIN eve_type_classifications AS final_blow_ship
+               ON final_blow_ship.type_id=final_blow.ship_type_id
              WHERE loss.solar_system_id=%s
                AND loss.occurred_at >= %s::date
                AND loss.structure_tier IN ('high_residency','medium_utility')
@@ -497,6 +526,10 @@ def _load_eviction_intelligence(
             "affected_corporation_id": row[8], "affected_corporation_name": row[9],
             "correlation_kind": row[10], "eligible_for_assessment": row[11],
             "correlation_rationale": row[12],
+            "victim_name": row[13], "victim_corporation_name": row[14],
+            "ship_name": row[15], "ship_type_id": row[16],
+            "final_blow_name": row[17], "final_blow_corporation_name": row[18],
+            "final_blow_ship_name": row[19], "total_value": row[20],
         }
         for row in cursor.fetchall()
     ]

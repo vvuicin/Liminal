@@ -503,7 +503,7 @@ test("right-side media keeps individual public kill pictures after their content
   assert.match(html, /class="killmail-preview-copy result-card-content"[\s\S]*class="result-card-media"[\s\S]*class="result-card-image live-kill-image"/);
 });
 
-test("result sections give structure losses and assessments right-side media", () => {
+test("structure losses use the live killmail card format without eviction assessments", () => {
   const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
     report: {
       observed_facts: { structure_losses: [{
@@ -512,6 +512,10 @@ test("result sections give structure losses and assessments right-side media", (
         structure_type_id: 35835, structure_name: "Athanor", structure_tier: "high_residency",
         affected_corporation_id: 98648714, affected_corporation_name: "The Order of Omerta",
         correlation_kind: "direct_owner", eligible_for_assessment: true,
+        victim_name: null, victim_corporation_name: "Structure Owner",
+        ship_name: "Athanor", ship_type_id: 35835,
+        final_blow_name: "Attacking Pilot", final_blow_corporation_name: "Attack Corp",
+        final_blow_ship_name: "Loki", total_value: 240681763.95,
       }] },
       eviction_events: [{
         event_id: "event-1", affected_corporation_id: 98648714,
@@ -522,14 +526,17 @@ test("result sections give structure losses and assessments right-side media", (
     },
   }));
 
-  assert.match(html, /class="result-grid eviction-grid"/);
-  assert.match(html, /class="result-card-content"[\s\S]*Athanor[\s\S]*class="result-card-media"[\s\S]*types\/35835\/render/);
-  assert.match(html, /class="result-grid eviction-events"/);
-  assert.match(html, /class="result-card-content"[\s\S]*The Order of Omerta[\s\S]*class="result-card-media"[\s\S]*corporations\/98648714\/logo/);
-  assert.doesNotMatch(html, /<aside/);
+  assert.match(html, /<h2>Structure losses<\/h2>/);
+  assert.match(html, /class="result-grid live-feed-list"/);
+  assert.match(html, /class="killmail-preview live-kill result-card"/);
+  assert.match(html, /Structure Owner \(Structure Owner\) \| Athanor \| Killmail/);
+  assert.match(html, /Final blow by Attacking Pilot \(Attack Corp\) flying a Loki/);
+  assert.match(html, /Total value: ISK 240,681,764/);
+  assert.match(html, /types\/35835\/render/);
+  assert.doesNotMatch(html, /Eviction assessment|ASSESSMENT|The Order of Omerta/);
 });
 
-test("result sections keep a right-side placeholder when media IDs are missing", () => {
+test("structure loss cards keep a right-side placeholder when media IDs are missing", () => {
   const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
     report: {
       observed_facts: { structure_losses: [{
@@ -539,16 +546,11 @@ test("result sections keep a right-side placeholder when media IDs are missing",
         affected_corporation_id: null, affected_corporation_name: null,
         correlation_kind: null, eligible_for_assessment: false,
       }] },
-      eviction_events: [{
-        event_id: "event-2", affected_corporation_id: null, affected_corporation_name: null,
-        first_loss_at: "2026-11-10T22:42:42Z", last_loss_at: "2026-11-10T22:42:42Z",
-        status: "uncertain", confidence: .2, structure_loss_count: 1, last_assessed_at: null,
-      }],
+      eviction_events: [],
     },
   }));
 
-  assert.equal((html.match(/class="result-card-placeholder"/g) ?? []).length, 2);
-  assert.match(html, /class="result-card-placeholder" aria-hidden="true">◇<\/div>/);
+  assert.equal((html.match(/class="result-card-placeholder live-kill-image-placeholder"/g) ?? []).length, 1);
 });
 
 test("an open system polls its kill feed every ten seconds", async () => {

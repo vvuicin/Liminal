@@ -215,6 +215,14 @@ type StructureLoss = {
   affected_corporation_name: string | null;
   correlation_kind: string | null;
   eligible_for_assessment: boolean | null;
+  victim_name: string | null;
+  victim_corporation_name: string | null;
+  ship_name: string | null;
+  ship_type_id: number | null;
+  final_blow_name: string | null;
+  final_blow_corporation_name: string | null;
+  final_blow_ship_name: string | null;
+  total_value: number | null;
 };
 
 type EvictionEvent = {
@@ -578,6 +586,12 @@ function CorporationImage({ corporationId }: { corporationId: number }) {
   return <img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=128`} alt="" />;
 }
 
+function evictionLabel(status: string) {
+  if (status === "possible_eviction") return "Potentially Evicted";
+  if (status === "likely_evicted") return "Likely Evicted";
+  return status.replaceAll("_", " ");
+}
+
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
   const label = kind === "potential" ? "Potential resident" : kind === "visitor" ? "Observed visitor" : "Resident";
   const isPotentiallyEvicted = kind !== "visitor" && candidate.eviction_assessment.status === "possible_eviction";
@@ -615,20 +629,45 @@ function RecentInteractionCard({ interaction }: { interaction: RecentInteraction
   return <><article className="candidate-card visitor result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Observed visitor</p><CorporationIdentity corporationId={interaction.corporation_id} name={interaction.corporation_name} alliance={interaction.alliance} /><dl className="evidence-grid"><div><dt>Latest interaction</dt><dd>{relativeTime(interaction.latest_interaction_at)}</dd></div><div><dt>Interaction days in system</dt><dd>{interaction.interaction_days}</dd></div><div><dt>Public killmails</dt><dd><button className="killmail-toggle" type="button" onClick={() => setShowKillmails(true)} aria-haspopup="dialog">{interaction.opposing_killmails}</button></dd></div></dl></div><div className="result-card-media"><CorporationImage corporationId={interaction.corporation_id} /></div></div></article>{showKillmails && <KillmailPreviewModal interaction={interaction} onClose={() => setShowKillmails(false)} />}</>;
 }
 
-function evictionLabel(status: string) {
-  if (status === "possible_eviction") return "Potentially Evicted";
-  if (status === "likely_evicted") return "Likely Evicted";
-  return status.replaceAll("_", " ");
-}
-
 function EvictionIntelligence({ report }: { report: SystemReport }) {
   const losses = report.observed_facts.structure_losses;
-  const events = report.eviction_events;
-  return <section className="section-block evictions"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED FACTS + SEPARATE INFERENCE</p><h2>Structure loss & eviction assessment</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"} OBSERVED</span></div><p className="section-empty eviction-warning"><strong>A structure loss is confirmed public evidence, not proof of an eviction.</strong> Assessments compare later public activity and coverage; they can remain pending or uncertain.</p>
-    {losses.length > 0 && <ResultGrid count={losses.length} label="Observed structure losses" className="eviction-grid">{losses.map((loss) => <article className="eviction-card observed-loss result-card" key={loss.killmail_id}><div className="result-card-layout"><div className="result-card-content"><p className="eyebrow">OBSERVED STRUCTURE LOSS · {loss.structure_tier === "high_residency" ? "UPWELL" : "POS CONTROL TOWER"}</p><h3>{loss.structure_name ?? "Unknown structure"}</h3><p>{loss.owner_corporation_name ?? (loss.owner_corporation_id ? "Corporation name pending" : "Unknown owner")} · {formatDate(loss.occurred_at, true)}</p><a href={`https://zkillboard.com/kill/${loss.killmail_id}/`} target="_blank" rel="noreferrer">Killmail {loss.killmail_id} ↗</a>{loss.affected_corporation_id && <p className="correlation">Correlated resident: {loss.affected_corporation_name ?? "Corporation name pending"}</p>}{loss.eligible_for_assessment === false && <p className="correlation">Not eligible for assessment.</p>}</div><div className="result-card-media">{loss.structure_type_id ? <img className="result-card-image" src={`https://images.evetech.net/types/${loss.structure_type_id}/render?size=128`} alt="" /> : <div className="result-card-placeholder" aria-hidden="true">◇</div>}</div></div></article>)}</ResultGrid>}
-    {events.length > 0 && <ResultGrid count={events.length} label="Eviction assessments" className="eviction-events">{events.map((event) => <article className={`eviction-card assessment status-${event.status} result-card`} key={event.event_id}><div className="result-card-layout"><div className="result-card-content"><p className="eyebrow">ASSESSMENT · {event.structure_loss_count} RELATED LOSS{event.structure_loss_count === 1 ? "" : "ES"}</p><div className="assessment-heading"><h3>{event.affected_corporation_name ?? (event.affected_corporation_id ? "Corporation name pending" : "Resident correlation unavailable")}</h3><strong>{evictionLabel(event.status)}</strong></div><p>Loss window: {formatDate(event.first_loss_at)} — {formatDate(event.last_loss_at)}</p><p className="correlation">Assessment confidence: {Math.round(event.confidence * 100)}%{event.last_assessed_at ? ` · checked ${formatDate(event.last_assessed_at, true)}` : ""}</p></div><div className="result-card-media">{event.affected_corporation_id ? <CorporationImage corporationId={event.affected_corporation_id} /> : <div className="result-card-placeholder" aria-hidden="true">◇</div>}</div></div></article>)}</ResultGrid>}
-    {losses.length === 0 && <p className="section-empty">No public Upwell or POS Control Tower losses are recorded for this system.</p>}
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <section className="section-block structure-losses"><div className="section-heading"><div><p className="eyebrow">04 · OBSERVED STRUCTURE KILLMAILS</p><h2>Structure losses</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"}</span></div>
+    {losses.length ? <ResultGrid count={losses.length} label="Structure losses" className="live-feed-list">{losses.map((loss) => <LiveKillCard key={loss.killmail_id} killmail={{
+      killmail_id: loss.killmail_id,
+      occurred_at: loss.occurred_at,
+      victim_name: loss.victim_name ?? loss.owner_corporation_name,
+      victim_corporation_name: loss.victim_corporation_name ?? loss.owner_corporation_name,
+      ship_name: loss.ship_name ?? loss.structure_name,
+      ship_type_id: loss.ship_type_id ?? loss.structure_type_id,
+      final_blow_name: loss.final_blow_name,
+      final_blow_corporation_name: loss.final_blow_corporation_name,
+      final_blow_ship_name: loss.final_blow_ship_name,
+      total_value: loss.total_value,
+    }} clock={clock} />)}</ResultGrid> : <p className="section-empty">No public structure killmails are recorded for this system.</p>}
   </section>;
+}
+
+function LiveKillCard({
+  killmail, systemName, regionName, clock,
+}: {
+  killmail: KillmailPreview;
+  systemName?: string;
+  regionName?: string | null;
+  clock: number;
+}) {
+  return <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer">
+    <div className="killmail-preview-copy result-card-content">
+      <h3>{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
+      <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
+      <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
+    </div>
+    <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
+  </a>;
 }
 
 function RecentInteractionsSection({ interactions, asOf, systemName, regionName }: { interactions: RecentInteraction[]; asOf: string; systemName?: string; regionName?: string | null }) {
@@ -657,14 +696,7 @@ function RecentInteractionsSection({ interactions, asOf, systemName, regionName 
     <div className="section-heading"><div><p className="eyebrow">03 · LIVE KILL FEED</p><h2>Recent interactions</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
     <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
     {kills.length ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map(({ killmail }) =>
-      <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer" key={killmail.killmail_id}>
-        <div className="killmail-preview-copy result-card-content">
-          <h3>{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
-          <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
-          <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
-        </div>
-        <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
-      </a>
+      <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
     )}</ResultGrid> : <p className="section-empty">No public kills were observed in this system in the last 24 hours.</p>}
     {interactions.length > 0 && <details className="interaction-groups"><summary>View by corporation</summary><ResultGrid count={displayedInteractions.length} label="Recent interactions by corporation" className="compact">{displayedInteractions.map((interaction) => <RecentInteractionCard key={interaction.corporation_id} interaction={interaction} />)}</ResultGrid></details>}
   </section>;
