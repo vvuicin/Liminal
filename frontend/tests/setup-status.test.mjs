@@ -158,7 +158,11 @@ test("residency activity timeline maps weekly activity and structure losses by c
     statuses: new Map([[1, "CURRENT (LIKELY)"], [2, "EVICTED"]]),
   }));
 
-  assert.match(html, /ACTIVITY TIMELINE/);
+  assert.match(html, /Activity timeline/);
+  assert.match(html, /365-DAY ARCHIVE/);
+  assert.match(html, /Today/);
+  assert.match(html, /Active/);
+  assert.match(html, /Structure losses/);
   assert.match(html, /Void Cartography/);
   assert.match(html, /Aurora Industries/);
   assert.match(html, /CURRENT \(LIKELY\)/);
