@@ -164,16 +164,15 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.match(source, /<h2>Past residents<\/h2>/);
   assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>|<h2>Potential residents<\/h2>/);
   assert.ok(source.indexOf("<h2>Occupancy</h2>") < source.indexOf("<h2>Past residents</h2>"));
-  assert.match(source, /historical_residents\.filter\(\(resident\) => resident\.status === "likely_moved_out" \|\| resident\.status === "likely_evicted"\)/);
+  assert.match(source, /const pastResidents = report\?\.past_residents \?\? \[\]/);
 });
 
 test("activity timeline uses corporation residency labels", () => {
   const statuses = activityTimelineStatuses({
     possible_past_residents: [{ corporation_id: 1 }],
-    historical_residents: [
+    past_residents: [
       { corporation_id: 2, status: "likely_moved_out" },
       { corporation_id: 3, status: "likely_evicted" },
-      { corporation_id: 4, status: "current_resident" },
     ],
     eviction_events: [{ affected_corporation_id: 5, status: "likely_evicted" }],
     potential_residents: [{ corporation_id: 6 }],
@@ -182,7 +181,7 @@ test("activity timeline uses corporation residency labels", () => {
 
   assert.deepEqual([...statuses.entries()], [
     [1, "Possible Past Resident"], [2, "Likely Moved Out"], [3, "Likely Evicted"],
-    [4, "Recorded Resident"], [5, "Likely Evicted"], [6, "Potential Resident"], [7, "Resident"],
+    [5, "Likely Evicted"], [6, "Potential Resident"], [7, "Resident"],
   ]);
 });
 
@@ -195,7 +194,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
         { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-12-17", "2026-11-16"], structure_loss_days: [] },
       ],
     },
-    statuses: new Map([[1, "Resident"], [2, "Likely Evicted"]]),
+    statuses: new Map([[1, "Likely Evicted"], [2, "Resident"]]),
   }));
 
   assert.match(html, /Activity timeline/);
@@ -208,7 +207,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /Structure losses/);
   assert.match(html, /Void Cartography/);
   assert.match(html, /Aurora Industries/);
-  assert.ok(html.indexOf("Void Cartography") < html.indexOf("Aurora Industries"));
+  assert.ok(html.indexOf("Aurora Industries") < html.indexOf("Void Cartography"));
   assert.match(html, /Resident/);
   assert.match(html, /Likely Evicted/);
   assert.match(html, /activity-week active/);

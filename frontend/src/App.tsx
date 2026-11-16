@@ -173,6 +173,7 @@ type SystemReport = {
   recent_interactions: RecentInteraction[];
   recent_interactions_as_of: string;
   historical_residents: { corporation_id: number; corporation_name: string | null; valid_from: string; valid_to: string | null; status: string; confidence: number; evidence: { window_limited?: boolean } }[];
+  past_residents: SystemReport["historical_residents"];
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
   eviction_events: EvictionEvent[];
@@ -475,7 +476,7 @@ function localCalendarDay() {
 function activityTimelineStatuses(report: SystemReport) {
   const statuses = new Map<number, string>();
   for (const resident of report.possible_past_residents) statuses.set(resident.corporation_id, "Possible Past Resident");
-  for (const resident of report.historical_residents) {
+  for (const resident of report.past_residents) {
     statuses.set(resident.corporation_id, resident.status === "likely_evicted" ? "Likely Evicted" : resident.status === "likely_moved_out" ? "Likely Moved Out" : "Recorded Resident");
   }
   for (const event of report.eviction_events) {
@@ -497,6 +498,8 @@ function ResidencyActivityTimeline({
   const today = localCalendarDay();
   if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
   const corporations = [...timeline.corporations].sort((left, right) => {
+    const residentDifference = Number(statuses.get(right.corporation_id) === "Resident") - Number(statuses.get(left.corporation_id) === "Resident");
+    if (residentDifference) return residentDifference;
     const activityDifference = right.active_days.length - left.active_days.length;
     if (activityDifference) return activityDifference;
     return (left.corporation_name ?? "").localeCompare(right.corporation_name ?? "");
@@ -758,7 +761,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     ...displayedPotentialResidents.map((candidate) => ({ candidate, kind: "potential" as const })),
   ];
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
-  const pastResidents = report?.historical_residents.filter((resident) => resident.status === "likely_moved_out" || resident.status === "likely_evicted") ?? [];
+  const pastResidents = report?.past_residents ?? [];
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
 
   return <main className="app-shell">
