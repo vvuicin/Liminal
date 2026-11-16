@@ -148,9 +148,9 @@ def test_failed_refresh_preserves_verified_day_and_coverage(db, monkeypatch):
         live.import_day(db, {31000005, 31000006}, DAY)
     with db.cursor() as q:
         q.execute(
-            "SELECT status,source_total FROM archive_import_runs WHERE day=%s", (DAY,)
+            "SELECT status,source_total,error IS NOT NULL FROM archive_import_runs WHERE day=%s", (DAY,)
         )
-        assert q.fetchone() == ("completed", 2)
+        assert q.fetchone() == ("completed", 2, True)
         q.execute(
             "SELECT count(*) FROM data_coverage_daily WHERE day=%s AND zkill_reconciled",
             (DAY,),

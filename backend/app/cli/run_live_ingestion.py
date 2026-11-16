@@ -142,7 +142,7 @@ def import_day(db: object, jspace_ids: set[int], day: date, *, totals: dict | No
                     WHERE day=%s AND status='completed' AND coverage_source='zkill_history'""", (day,))
                 prior = cursor.fetchone()
                 if prior and prior[0] == available[key]:
-                    cursor.execute('UPDATE archive_import_runs SET checked_at=now() WHERE day=%s',(day,))
+                    cursor.execute('UPDATE archive_import_runs SET checked_at=now(),error=NULL WHERE day=%s',(day,))
                     db.commit()
                     return 0
             return reconstruct_day(db, jspace_ids, day, total=available[key],
@@ -157,8 +157,9 @@ def import_day(db: object, jspace_ids: set[int], day: date, *, totals: dict | No
             cursor.execute(
                 """INSERT INTO archive_import_runs(day,source_url,status,error,checked_at)
                    VALUES (%s,%s,'failed',%s,now()) ON CONFLICT(day)
-                   DO UPDATE SET status='failed',error=EXCLUDED.error,checked_at=EXCLUDED.checked_at
-                   WHERE archive_import_runs.status<>'completed'""",
+                   DO UPDATE SET status=CASE WHEN archive_import_runs.status='completed' THEN 'completed' ELSE 'failed' END,
+                     error=EXCLUDED.error,checked_at=CASE WHEN archive_import_runs.status='completed'
+                       THEN archive_import_runs.checked_at ELSE EXCLUDED.checked_at END""",
                 (day, url, str(error)[:1000]),
             )
         db.commit()

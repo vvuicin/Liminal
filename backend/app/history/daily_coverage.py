@@ -34,6 +34,7 @@ def reconciliation_days(
         if (
             row is None
             or changed
+            or bool(row and row.get("error"))
             or (
                 not checked
                 and (
@@ -92,7 +93,7 @@ def reconcile_completed_days(
             )
             previous = q.fetchone()[0]
             q.execute(
-                """SELECT day,coverage_source,source_total,checked_at FROM archive_import_runs
+                """SELECT day,coverage_source,source_total,checked_at,error FROM archive_import_runs
                 WHERE status='completed' AND day BETWEEN %s AND %s""",
                 (first, today - timedelta(days=1)),
             )
@@ -101,8 +102,9 @@ def reconcile_completed_days(
                     "coverage_source": source,
                     "source_total": total,
                     "checked_at": checked,
+                    "error": error,
                 }
-                for day, source, total, checked in q.fetchall()
+                for day, source, total, checked, error in q.fetchall()
             }
         reconcile_archive_coverage(db)
         db.commit()

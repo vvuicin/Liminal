@@ -66,3 +66,12 @@ def test_verified_fallback_retries_primary_once_per_day():
         totals={"20260713": 2},
         previous_totals={"20260713": 2},
     )
+
+
+def test_failed_recheck_is_retried_even_after_same_day_totals_baseline_advanced():
+    from app.history.daily_coverage import reconciliation_days
+    day=date(2026,7,13)
+    completed={day:{'coverage_source':'zkill_history','source_total':2,
+        'checked_at':datetime(2026,11,16,tzinfo=UTC),'error':'truncated updated archive'}}
+    assert day in reconciliation_days(first=day,today=date(2026,11,16),completed=completed,
+        totals={'20260713':3},previous_totals={'20260713':3})
