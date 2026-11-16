@@ -33,7 +33,10 @@ function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
-  if (setup?.phase === "ready") return <IntelligenceApp setup={setup} />;
+  if (setup?.phase === "ready") {
+    if (setup.candidate_ruleset) return <HistoryUpdateScreen setup={setup} />;
+    return <IntelligenceApp setup={setup} />;
+  }
 
   const completed = setup?.completed_days ?? 0;
   const required = setup?.required_days ?? 365;
@@ -55,6 +58,36 @@ function App() {
       <progress max={required} value={completed} aria-label="Historical archive days processed" />
       <p className="setup-footnote">{percentComplete}% of archive days processed. Residency and eviction history may take longer to build. Search will appear here when setup is complete.</p>
     </section>
+  </main>;
+}
+
+function HistoryUpdatePanel({ setup }: { setup: SetupStatus }) {
+  const total = Math.max(1, setup.total_checkpoints);
+  const completed = Math.min(setup.completed_checkpoints, total);
+  const percentComplete = Math.floor(completed / total * 100);
+  const failed = setup.history_phase === "failed";
+  const ready = setup.history_phase === "ready";
+  const heading = failed ? "History update needs attention" : ready ? "History update ready" : "Updating history";
+  const detail = failed
+    ? setup.history_error ?? "The last completed results remain available while the update retries."
+    : ready
+      ? "Checking the rebuilt history before switching to it."
+      : "A revised history is being built from the completed archive.";
+
+  return <section className={`history-update ${failed ? "history-update-error" : ""}`} role="status" aria-live="polite">
+    <p className="eyebrow">Database update · history replay</p>
+    <h2>{heading}</h2>
+    <p className="history-update-detail">{detail}</p>
+    <div className="setup-progress-label"><span>History checkpoints</span><strong>{completed} / {total}</strong></div>
+    <progress max={total} value={completed} aria-label="History checkpoints completed" />
+    <p className="setup-footnote">{percentComplete}% of history checkpoints complete. The last completed results will return when the update is ready.</p>
+  </section>;
+}
+
+function HistoryUpdateScreen({ setup }: { setup: SetupStatus }) {
+  return <main className="app-shell setup-shell">
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
+    <HistoryUpdatePanel setup={setup} />
   </main>;
 }
 
@@ -729,14 +762,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
   return <main className="app-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>
-    {setup.candidate_ruleset && <section className={`history-update ${setup.history_phase === "failed" ? "history-update-error" : ""}`} role="status" aria-live="polite">
-      <strong>{setup.history_phase === "failed" ? "History update needs attention" : "Updating history"}</strong>
-      <span>{setup.history_phase === "failed"
-        ? setup.history_error ?? "The last completed results remain available while the update retries."
-        : setup.history_phase === "ready"
-          ? "Checking the rebuilt history before switching to it. Search uses the last completed results."
-          : `${setup.completed_checkpoints} of ${setup.total_checkpoints} history checkpoints complete. Search uses the last completed results.`}</span>
-    </section>}
+    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
@@ -754,5 +780,5 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
 export {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection,
-  ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
+  HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

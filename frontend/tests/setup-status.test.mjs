@@ -19,7 +19,7 @@ new Function("require", "module", "exports", compiled.code)(
 );
 const {
   App, CandidateCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
-  RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
+  HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, projectCelestialLayout,
   startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
 
@@ -70,8 +70,8 @@ test("browser tab uses the PNG supplied in the design folder", async () => {
   assert.deepEqual(publicFavicon, sourceFavicon);
 });
 
-test("a later rebuild shows progress and keeps search available", () => {
-  const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+test("a later rebuild uses the loading pattern while history replays", () => {
+  const html = renderToStaticMarkup(React.createElement(HistoryUpdateScreen, {
     setup: {
       phase: "ready", message: "Database ready", completed_days: 365,
       required_days: 365, active_ruleset: "legacy",
@@ -80,8 +80,11 @@ test("a later rebuild shows progress and keeps search available", () => {
     },
   }));
   assert.match(html, /Updating history/);
-  assert.match(html, /12 of 53 history checkpoints complete/);
-  assert.match(html, /system-search/);
+  assert.match(html, /Database update · history replay/i);
+  assert.match(html, /History checkpoints/);
+  assert.match(html, /12 [/] 53/);
+  assert.match(html, /<progress/);
+  assert.doesNotMatch(html, /system-search/);
 });
 
 test("ready search view does not render an empty-state filler section", () => {

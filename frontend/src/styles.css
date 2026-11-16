@@ -44,10 +44,12 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .setup-panel progress::-webkit-progress-value { background: var(--hud-accent); }
 .setup-panel progress::-moz-progress-bar { background: var(--hud-accent); }
 .setup-footnote { margin: 16px 0 0; color: var(--hud-steel); font-size: 15px; line-height: 1.4; }
-.history-update { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 12px 0; padding: 12px 16px; border: 1px solid var(--hud-accent); background: color-mix(in srgb, var(--hud-accent) 12%, transparent); color: var(--hud-ink); font-size: 15px; }
-.history-update strong { color: var(--hud-accent); font: 500 14px/1.2 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }
-.history-update-error { border-color: var(--hud-accent-2); }
-.history-update-error strong { color: var(--hud-accent-2); }
+.history-update { width: min(760px, 100%); margin: clamp(40px, 8vh, 96px) auto 24px; padding: clamp(24px, 5vw, 48px); border: 1px solid var(--hud-hairline); border-top: 2px solid var(--hud-accent); background: rgba(10, 10, 10, .82); }
+.history-update h2 { margin: 10px 0 16px; color: var(--hud-ink); font: 500 clamp(30px, 4.8vw, 54px)/1.1 var(--font-display); letter-spacing: -.04em; text-transform: uppercase; }
+.history-update-detail { min-height: 48px; margin: 0; color: var(--hud-ink-dim); font-size: 16px; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+.history-update progress { display: block; width: 100%; height: 12px; border: 1px solid var(--hud-hairline); background: var(--hud-bg-deep); appearance: none; }
+.history-update progress::-webkit-progress-bar { background: var(--hud-bg-deep); }.history-update progress::-webkit-progress-value { background: var(--hud-accent); }.history-update progress::-moz-progress-bar { background: var(--hud-accent); }
+.history-update-error { border-top-color: var(--hud-accent-2); }.history-update-error .eyebrow, .history-update-error .setup-progress-label strong { color: var(--hud-accent-2); }
 .masthead { display: flex; align-items: center; gap: 16px; min-height: 60px; border-top: 1px solid var(--hud-hairline); border-bottom: 1px solid var(--hud-hairline); }
 .brand { display: inline-flex; align-items: center; width: clamp(160px, 18vw, 230px); text-decoration: none; }.brand img { display: block; width: 100%; height: auto; }
 .masthead-search { margin-left: auto; width: min(100%, 560px); }
