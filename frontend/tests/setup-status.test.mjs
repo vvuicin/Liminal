@@ -146,12 +146,11 @@ test("system reports omit the telemetry readout strip", () => {
   assert.doesNotMatch(source, /className="system-readout"/);
 });
 
-test("residency sections use current and past resident labels", () => {
-  assert.match(source, /<h2>Residents<\/h2>/);
+test("occupancy combines resident confidence levels before past residents", () => {
+  assert.match(source, /<h2>Occupancy<\/h2>/);
   assert.match(source, /<h2>Past residents<\/h2>/);
-  assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>/);
-  assert.ok(source.indexOf("<h2>Residents</h2>") < source.indexOf("<h2>Potential residents</h2>"));
-  assert.ok(source.indexOf("<h2>Potential residents</h2>") < source.indexOf("<h2>Past residents</h2>"));
+  assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>|<h2>Potential residents<\/h2>/);
+  assert.ok(source.indexOf("<h2>Occupancy</h2>") < source.indexOf("<h2>Past residents</h2>"));
 });
 
 test("residency activity timeline maps weekly activity and structure losses by corporation", () => {
@@ -227,6 +226,7 @@ test("result card places corporation picture in the right-side media rail", () =
   assert.match(html, /class="result-card-content"[\s\S]*The Order of Omerta[\s\S]*class="result-card-media"[\s\S]*class="result-card-image corporation-logo"/);
   assert.match(html, /class="result-card-image corporation-logo"[^>]*alt=""/);
   assert.doesNotMatch(html, /<aside/);
+  assert.match(html, />Resident<\/p>/);
   assert.match(html, /Last active in system/);
 });
 
