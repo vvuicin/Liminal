@@ -266,8 +266,6 @@ type EvictionEvent = {
   last_assessed_at: string | null;
 };
 
-const RESIDENT_LIMIT = 12;
-const VISITOR_LIMIT = 12;
 const LIVE_FEED_LIMIT = 24;
 const AU_METERS = 149_597_870_700;
 
@@ -565,7 +563,7 @@ function ResidencyActivityTimeline({
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
       <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
-      {corporations.map((corporation) => {
+      <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label="Corporation activity rows">{corporations.map((corporation) => {
         const activeDaysByWeek = new Map<number, number>();
         for (const day of corporation.active_days) {
           const week = timelineWeek(day, timeline.start_day, timeline.end_day);
@@ -586,7 +584,7 @@ function ResidencyActivityTimeline({
             })}
           </div>
         </div>;
-      })}
+      })}</div>
     </div>
   </section>;
 }
@@ -827,8 +825,8 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void search(query); }
   const coverageNotice = report && report.coverage.covered_system_days < 30;
-  const displayedResidents = report?.current_likely_residents.slice(0, RESIDENT_LIMIT) ?? [];
-  const displayedPotentialResidents = report?.potential_residents.slice(0, VISITOR_LIMIT) ?? [];
+  const displayedResidents = report?.current_likely_residents ?? [];
+  const displayedPotentialResidents = report?.potential_residents ?? [];
   const occupancyCandidates = [
     ...displayedResidents.map((candidate) => ({ candidate, kind: "resident" as const })),
     ...displayedPotentialResidents.map((candidate) => ({ candidate, kind: "potential" as const })),

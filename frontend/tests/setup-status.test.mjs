@@ -199,6 +199,9 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.doesNotMatch(source, /<h2>Likely residents<\/h2>|<h2>Recorded residents<\/h2>|<h2>Potential residents<\/h2>/);
   assert.ok(source.indexOf("<h2>Occupancy</h2>") < source.indexOf("<h2>Past residents</h2>"));
   assert.match(source, /const pastResidents = report\?\.past_residents \?\? \[\]/);
+  assert.match(source, /const displayedResidents = report\?\.current_likely_residents \?\? \[\];/);
+  assert.match(source, /const displayedPotentialResidents = report\?\.potential_residents \?\? \[\];/);
+  assert.doesNotMatch(source, /RESIDENT_LIMIT|VISITOR_LIMIT|current_likely_residents\.slice|potential_residents\.slice/);
 });
 
 test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
@@ -420,6 +423,20 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
   assert.match(styles, /\.activity-timeline \{[^}]*overflow: visible/s);
   assert.match(styles, /\.activity-timeline-table \{[^}]*overflow: visible/s);
+});
+
+test("activity timeline uses the available viewport height for every corporation row", () => {
+  const corporations = Array.from({ length: 20 }, (_, index) => ({
+    corporation_id: index + 1, corporation_name: `Corporation ${index + 1}`,
+    active_days: [], structure_loss_days: [],
+  }));
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: { start_day: "2026-11-10", end_day: "2026-11-16", corporations }, statuses: new Map(),
+  }));
+
+  assert.match(html, /class="activity-timeline-rows"/);
+  assert.match(html, /role="rowgroup" tabindex="0" aria-label="Corporation activity rows"/);
+  assert.match(styles, /\.activity-timeline-rows \{ max-height: max\(132px, calc\(100dvh - 108px\)\); overflow-x: hidden; overflow-y: auto;/);
 });
 
 test("resolved corporations show names without numeric ID subtitles", () => {
