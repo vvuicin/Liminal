@@ -511,11 +511,16 @@ def recent_interactions_feed(
 
 
 def _load_structure_losses(
-    cursor: Any, *, system_id: int, ruleset_id: str, cutoff: date
+    cursor: Any, *, ruleset_id: str, cutoff: date,
+    system_id: int | None = None, owner_corporation_id: int | None = None,
 ) -> list[dict[str, Any]]:
     """Return public loss facts and their residency-support links."""
+    if (system_id is None) == (owner_corporation_id is None):
+        raise ValueError("Choose one structure-loss scope")
+    scope = "loss.solar_system_id=%s" if system_id is not None else "loss.owner_corporation_id=%s"
+    scope_id = system_id if system_id is not None else owner_corporation_id
     cursor.execute(
-        """SELECT loss.killmail_id,loss.occurred_at,loss.owner_corporation_id,
+        f"""SELECT loss.killmail_id,loss.occurred_at,loss.owner_corporation_id,
                   owner.name,loss.structure_type_id,type_classification.type_name,
                   loss.structure_tier,loss.co_defender_corp_ids,
                   correlation.affected_corporation_id,affected.name,
@@ -526,8 +531,10 @@ def _load_structure_losses(
                   final_blow_corporation.name,final_blow_ship.type_name,
                   COALESCE(killmail.total_value_isk,
                     NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric,
-                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
+                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric),
+                  loss.solar_system_id,system.j_name
              FROM structure_loss_events AS loss
+             JOIN wormhole_systems AS system ON system.solar_system_id=loss.solar_system_id
              LEFT JOIN killmails AS killmail
                ON (killmail.killmail_id,killmail.occurred_at)=(loss.killmail_id,loss.occurred_at)
              LEFT JOIN corporations AS owner ON owner.corporation_id=loss.owner_corporation_id
@@ -558,11 +565,11 @@ def _load_structure_losses(
                ON final_blow_corporation.corporation_id=COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
              LEFT JOIN eve_type_classifications AS final_blow_ship
                ON final_blow_ship.type_id=final_blow.ship_type_id
-             WHERE loss.solar_system_id=%s
+             WHERE {scope}
                AND loss.occurred_at >= %s::date
                AND loss.structure_tier IN ('high_residency','medium_utility')
              ORDER BY loss.occurred_at DESC,loss.killmail_id DESC""",
-        (ruleset_id, system_id, cutoff),
+        (ruleset_id, scope_id, cutoff),
     )
     losses = [
         {
@@ -578,6 +585,7 @@ def _load_structure_losses(
             "ship_name": row[15], "ship_type_id": row[16],
             "final_blow_name": row[17], "final_blow_corporation_name": row[18],
             "final_blow_ship_name": row[19], "total_value": row[20],
+            "solar_system_id": row[21], "system_name": row[22],
         }
         for row in cursor.fetchall()
     ]

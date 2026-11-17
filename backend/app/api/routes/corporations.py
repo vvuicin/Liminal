@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.error import URLError
 
@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from app.api.routes.systems import (
     _load_candidate_activity_metadata,
     _load_possible_past_residents,
+    _load_structure_losses,
     _serialize_score_row,
     connect_database,
 )
@@ -22,6 +23,7 @@ from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
 router = APIRouter()
 esi_client = EsiClient()
 SUGGESTION_LIMIT = 20
+RECENT_ACTIVITY_LIMIT = 24
 
 
 @router.get("/corporations/suggest")
@@ -136,6 +138,90 @@ def corporation_profile(corporation_id: int) -> dict[str, Any]:
         raise
 
 
+def _load_corporation_recent_activity(
+    cursor: Any, *, corporation_id: int, observed_at: datetime,
+) -> tuple[list[dict[str, Any]], int]:
+    """Return each public J-space kill involving this corporation in the last 24 hours."""
+    cursor.execute(
+        """WITH recent AS (
+             SELECT killmail.killmail_id,killmail.occurred_at,killmail.solar_system_id,
+                    count(*) OVER () AS total_count
+             FROM killmails AS killmail
+             WHERE killmail.occurred_at >= %s AND killmail.occurred_at <= %s
+               AND EXISTS (
+                 SELECT 1 FROM killmail_participants AS participant
+                 WHERE (participant.killmail_id,participant.occurred_at)=
+                       (killmail.killmail_id,killmail.occurred_at)
+                   AND COALESCE(participant.event_corporation_id,
+                                participant.corporation_id)=%s)
+             ORDER BY killmail.occurred_at DESC,killmail.killmail_id DESC
+             LIMIT %s
+           )
+           SELECT recent.killmail_id,recent.occurred_at,system.j_name,recent.total_count,
+                  victim_character.name,victim_corporation.name,victim_ship.type_name,
+                  victim.ship_type_id,final_blow_character.name,
+                  final_blow_corporation.name,final_blow_ship.type_name,
+                  COALESCE(killmail.total_value_isk,
+                    NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric,
+                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
+           FROM recent
+           JOIN killmails AS killmail ON (killmail.killmail_id,killmail.occurred_at)=
+             (recent.killmail_id,recent.occurred_at)
+           JOIN wormhole_systems AS system ON system.solar_system_id=recent.solar_system_id
+           LEFT JOIN killmail_participants AS victim
+             ON (victim.killmail_id,victim.occurred_at)=
+                (recent.killmail_id,recent.occurred_at) AND victim.role='victim'
+           LEFT JOIN characters AS victim_character
+             ON victim_character.character_id=victim.character_id
+           LEFT JOIN corporations AS victim_corporation
+             ON victim_corporation.corporation_id=
+               COALESCE(victim.event_corporation_id,victim.corporation_id)
+           LEFT JOIN eve_type_classifications AS victim_ship
+             ON victim_ship.type_id=victim.ship_type_id
+           LEFT JOIN LATERAL (
+             SELECT participant.* FROM killmail_participants AS participant
+             WHERE (participant.killmail_id,participant.occurred_at)=
+                   (recent.killmail_id,recent.occurred_at)
+               AND participant.role='final_blow'
+             ORDER BY participant.participant_index LIMIT 1
+           ) AS final_blow ON TRUE
+           LEFT JOIN characters AS final_blow_character
+             ON final_blow_character.character_id=final_blow.character_id
+           LEFT JOIN corporations AS final_blow_corporation
+             ON final_blow_corporation.corporation_id=
+               COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
+           LEFT JOIN eve_type_classifications AS final_blow_ship
+             ON final_blow_ship.type_id=final_blow.ship_type_id
+           ORDER BY recent.occurred_at DESC,recent.killmail_id DESC""",
+        (observed_at - timedelta(hours=24), observed_at,
+         corporation_id, RECENT_ACTIVITY_LIMIT),
+    )
+    rows = cursor.fetchall()
+    return ([{
+        "killmail_id": row[0], "occurred_at": row[1], "system_name": row[2],
+        "victim_name": row[4], "victim_corporation_name": row[5],
+        "ship_name": row[6], "ship_type_id": row[7],
+        "final_blow_name": row[8], "final_blow_corporation_name": row[9],
+        "final_blow_ship_name": row[10], "total_value": row[11],
+    } for row in rows], rows[0][3] if rows else 0)
+
+
+@router.get("/corporations/{corporation_id}/recent-activity")
+def corporation_recent_activity(corporation_id: int, response: Response) -> dict[str, Any]:
+    if corporation_id < 2_000_000:
+        raise HTTPException(status_code=422, detail="NPC corporations are outside Corporation Search")
+    observed_at = datetime.now(UTC)
+    with connect_database() as connection, connection.cursor() as cursor:
+        activity, total = _load_corporation_recent_activity(
+            cursor, corporation_id=corporation_id, observed_at=observed_at,
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "recent_activity": activity, "recent_activity_total": total,
+        "recent_activity_as_of": observed_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
 @router.get("/corporations/{corporation_id}")
 def corporation_report(corporation_id: int, response: Response) -> dict[str, Any]:
     """Reverse the published active projection in one consistent local snapshot."""
@@ -197,6 +283,13 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
             })
             (current if score["disposition"] == "resident_candidate" else potential).append(score)
         observed_at = datetime.now(UTC)
+        recent_activity, recent_activity_total = _load_corporation_recent_activity(
+            cursor, corporation_id=corporation_id, observed_at=observed_at,
+        )
+        structure_losses = _load_structure_losses(
+            cursor, owner_corporation_id=corporation_id,
+            ruleset_id=ruleset_id, cutoff=cutoff,
+        )
         cursor.execute("SELECT max(day) FROM archive_import_runs WHERE status='completed'")
         has_completed_archive = cursor.fetchone()[0] is not None
         # Match System Search: a current assessment suppresses a past summary
@@ -345,6 +438,11 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
         "history_cutoff": cutoff,
         "activity_timeline": {"start_day": timeline_start,
                               "end_day": observed_at.date(), "systems": timeline_systems},
+        "recent_activity": recent_activity,
+        "recent_activity_total": recent_activity_total,
+        "recent_activity_as_of": observed_at.isoformat().replace("+00:00", "Z"),
+        "observed_facts": {"public_structure_loss_count": len(structure_losses),
+                           "structure_losses": structure_losses},
         "current_resident_systems": current,
         "potential_resident_systems": potential,
         "past_resident_systems": past,

@@ -311,3 +311,83 @@ def test_unobserved_corporation_has_empty_local_residency_report(monkeypatch) ->
     assert report["potential_resident_systems"] == []
     assert report["past_resident_systems"] == []
     assert report["history"] == []
+
+
+@pytest.mark.integration
+def test_corporation_feeds_include_all_recent_participation_and_only_owned_home_losses(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    corporation_id, other_id = 29998801, 29998802
+    first_system_id, second_system_id = 31009881, 31009882
+    now = datetime.now(UTC)
+    recent_victim = now - timedelta(hours=2)
+    recent_attacker = now - timedelta(hours=1)
+    old_victim = now - timedelta(hours=25)
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (now.date(),))
+        cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)", (old_victim.date(),))
+        cursor.execute("""INSERT INTO wormhole_systems
+          (solar_system_id,j_name,region_id,can_anchor_structures,has_npc_stations,
+           residency_inference_allowed,source_name,source_version,source_url)
+          VALUES (%s,'J988801',11000001,true,false,true,'test','test','test'),
+                 (%s,'J988802',11000001,true,false,true,'test','test','test')""",
+          (first_system_id, second_system_id))
+        cursor.execute("""INSERT INTO corporations(corporation_id,name,is_npc,resolution_status)
+          VALUES (%s,'Feed Owner',false,'resolved'),(%s,'Other Owner',false,'resolved')""",
+          (corporation_id, other_id))
+        for killmail_id, occurred_at, system_id in (
+            (9988801, recent_victim, first_system_id),
+            (9988802, recent_attacker, second_system_id),
+            (9988803, old_victim, first_system_id),
+        ):
+            cursor.execute("""INSERT INTO killmails
+              (killmail_id,occurred_at,solar_system_id,killmail_hash,source_name,
+               payload_hash,normalized_version)
+              VALUES (%s,%s,%s,'test','test','test','test')""",
+              (killmail_id, occurred_at, system_id))
+        cursor.execute("""INSERT INTO killmail_participants
+          (killmail_id,occurred_at,participant_index,role,corporation_id,ship_type_id)
+          VALUES (9988801,%s,0,'victim',%s,35835),
+                 (9988801,%s,1,'final_blow',%s,587),
+                 (9988802,%s,0,'victim',%s,587),
+                 (9988802,%s,1,'final_blow',%s,29984),
+                 (9988803,%s,0,'victim',%s,35835)""",
+          (recent_victim, corporation_id, recent_victim, other_id,
+           recent_attacker, other_id, recent_attacker, corporation_id,
+           old_victim, corporation_id))
+        cursor.execute("""INSERT INTO structure_loss_events
+          (killmail_id,occurred_at,solar_system_id,owner_corporation_id,
+           structure_type_id,structure_tier)
+          VALUES (9988801,%s,%s,%s,35835,'high_residency'),
+                 (9988802,%s,%s,%s,35835,'high_residency'),
+                 (9988804,%s,%s,%s,2233,'low_poco_pos')""",
+          (recent_victim, first_system_id, corporation_id,
+           recent_attacker, second_system_id, other_id,
+           recent_victim, first_system_id, corporation_id))
+        connection.commit()
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/v1/corporations/{corporation_id}")
+        assert response.status_code == 200
+        report = response.json()
+        assert report["recent_activity_total"] == 2
+        assert [(item["killmail_id"], item["system_name"]) for item in report["recent_activity"]] == [
+            (9988802, "J988802"), (9988801, "J988801"),
+        ]
+        assert [item["killmail_id"] for item in report["observed_facts"]["structure_losses"]] == [9988801]
+        assert report["observed_facts"]["structure_losses"][0]["system_name"] == "J988801"
+        feed = client.get(f"/api/v1/corporations/{corporation_id}/recent-activity")
+        assert feed.status_code == 200
+        assert feed.headers["cache-control"] == "no-store"
+        assert [item["killmail_id"] for item in feed.json()["recent_activity"]] == [9988802, 9988801]
+    finally:
+        with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id IN (9988801,9988802,9988804)")
+            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id IN (9988801,9988802,9988803)")
+            cursor.execute("DELETE FROM killmails WHERE killmail_id IN (9988801,9988802,9988803)")
+            cursor.execute("DELETE FROM corporations WHERE corporation_id IN (%s,%s)", (corporation_id, other_id))
+            cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id IN (%s,%s)", (first_system_id, second_system_id))

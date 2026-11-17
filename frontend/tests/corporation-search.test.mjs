@@ -12,7 +12,7 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CorporationIdentity } = module.exports;
+const { UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CorporationIdentity, startCorporationFeedPolling } = module.exports;
 
 const setup = {
   phase: "ready", message: "Ready", completed_days: 365, required_days: 365,
@@ -118,8 +118,84 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /No current or potential resident systems/);
   assert.match(html, /No past resident systems/);
   assert.match(html, /class="report-layout corporation-report-layout"/);
-  assert.match(html, /class="corporation-report-sidebar"/);
+  assert.match(html, /class="report-sidebar activity-feeds-flow"/);
+  assert.match(html, /<h2>Recent activity<\/h2>/);
+  assert.match(html, /<h2>Structure losses<\/h2>/);
   assert.match(html, /Observed J-space combat may be absent/);
+});
+
+test("corporation profile stays in the header and owned public losses use system feed cards", () => {
+  const report = {
+    corporation_id: 29992001, corporation_name: "Quiet Holders",
+    current_resident_systems: [], potential_resident_systems: [],
+    past_resident_systems: [], possible_past_resident_systems: [], history: [],
+    recent_activity_as_of: "2026-11-17T12:00:00Z", recent_activity_total: 1,
+    recent_activity: [{ killmail_id: 9988101, occurred_at: "2026-11-17T11:00:00Z",
+      system_name: "J998001", victim_name: "Visitor", victim_corporation_name: "Visitors",
+      ship_name: "Drake", ship_type_id: 24698, final_blow_name: "Holder",
+      final_blow_corporation_name: "Quiet Holders", final_blow_ship_name: "Loki", total_value: 12345 }],
+    observed_facts: { public_structure_loss_count: 1, structure_losses: [{
+      killmail_id: 9988102, occurred_at: "2026-08-01T12:00:00Z",
+      system_name: "J998002", owner_corporation_id: 29992001,
+      owner_corporation_name: "Quiet Holders", structure_type_id: 35835,
+      structure_name: "Athanor", victim_name: null,
+      victim_corporation_name: "Quiet Holders", ship_name: "Athanor", ship_type_id: 35835,
+      final_blow_name: "Visitor", final_blow_corporation_name: "Visitors",
+      final_blow_ship_name: "Loki", total_value: 78900,
+    }] },
+  };
+  const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
+    setup, initialCorporationId: 29992001, initialReport: report,
+    initialProfile: { corporation_id: 29992001, name: "Quiet Holders", ticker: "QHLD",
+      date_founded: "2020-07-02T02:16:51Z", ceo_name: "The CEO", alliance_name: null,
+      member_count: 7, refreshed_at: "2026-11-17T12:00:00Z", status: "fresh" },
+  }));
+  const header = html.slice(html.indexOf('class="corporation-hero"'), html.indexOf('</section>', html.indexOf('class="corporation-hero"')));
+  assert.match(header, /Founded/);
+  assert.match(header, /The CEO/);
+  assert.match(header, /Public members/);
+  assert.doesNotMatch(html, /<h2>Public profile<\/h2>/);
+  assert.match(html, /class="report-sidebar[^"]*" aria-label="Activity feeds"/);
+  assert.match(html, /LAST 24 HOURS · 1 KILLS/);
+  assert.match(html, /lost their Drake in J998001/);
+  assert.match(html, /href="https:\/\/zkillboard\.com\/kill\/9988101\/"/);
+  assert.match(html, /<h2>Structure losses<\/h2>/);
+  assert.match(html, /lost their Athanor in J998002/);
+  assert.match(html, /href="https:\/\/zkillboard\.com\/kill\/9988102\/"/);
+});
+
+test("open corporation polls its public kill feed every ten seconds", async () => {
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  const oldFetch = globalThis.fetch;
+  let timer;
+  let interval;
+  let cleared = false;
+  const requests = [];
+  const updates = [];
+  globalThis.window = {
+    setInterval(callback, milliseconds) { timer = callback; interval = milliseconds; return 9; },
+    clearInterval(id) { assert.equal(id, 9); cleared = true; },
+  };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true, json: async () => ({ recent_activity: [], recent_activity_total: 0,
+      recent_activity_as_of: "2026-11-17T12:00:00Z" }) };
+  };
+  try {
+    const stop = startCorporationFeedPolling(29992001, (update) => updates.push(update));
+    assert.equal(interval, 10000);
+    await timer();
+    assert.deepEqual(requests, [{ url: "/api/v1/corporations/29992001/recent-activity", options: { cache: "no-store" } }]);
+    assert.equal(updates[0].recent_activity_as_of, "2026-11-17T12:00:00Z");
+    stop();
+    assert.equal(cleared, true);
+  } finally {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test("corporation report reuses System Search weekly cells with system links", () => {

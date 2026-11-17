@@ -162,6 +162,10 @@ type CorporationReport = {
   past_resident_systems: CorporationHistoryEntry[];
   possible_past_resident_systems: { solar_system_id: number; j_name: string; system_url: string; status: string; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   history: CorporationHistoryEntry[];
+  recent_activity: KillmailPreview[];
+  recent_activity_total: number;
+  recent_activity_as_of: string;
+  observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
   activity_timeline?: {
     start_day: string; end_day: string;
     systems: { solar_system_id: number; j_name: string; system_url: string; status: string; active_days: string[]; structure_loss_days: string[]; owned_structure_loss_days?: string[] }[];
@@ -182,6 +186,7 @@ type RecentInteraction = {
 type KillmailPreview = {
   killmail_id: number;
   occurred_at: string;
+  system_name?: string;
   victim_name: string | null;
   victim_corporation_name: string | null;
   ship_name: string | null;
@@ -260,6 +265,7 @@ type SystemReference = {
 type StructureLoss = {
   killmail_id: number;
   occurred_at: string;
+  system_name?: string;
   structure_type_id: number | null;
   owner_corporation_id: number | null;
   owner_corporation_name: string | null;
@@ -751,8 +757,11 @@ function PossiblePastResidentCard({ resident }: { resident: SystemReport["possib
   return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
 }
 
-function StructureLossesSection({ report }: { report: SystemReport }) {
-  const losses = report.observed_facts.structure_losses;
+function StructureLossesSection({ report, context = "system" }: {
+  report: { observed_facts?: { structure_losses: StructureLoss[] } };
+  context?: "system" | "corporation";
+}) {
+  const losses = report.observed_facts?.structure_losses ?? [];
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
@@ -762,6 +771,7 @@ function StructureLossesSection({ report }: { report: SystemReport }) {
     {losses.length ? <ResultGrid count={losses.length} label="Structure losses" className="live-feed-list">{losses.map((loss) => <LiveKillCard key={loss.killmail_id} killmail={{
       killmail_id: loss.killmail_id,
       occurred_at: loss.occurred_at,
+      system_name: loss.system_name,
       victim_name: loss.victim_name ?? loss.owner_corporation_name,
       victim_corporation_name: loss.victim_corporation_name ?? loss.owner_corporation_name,
       ship_name: loss.ship_name ?? loss.structure_name,
@@ -770,7 +780,7 @@ function StructureLossesSection({ report }: { report: SystemReport }) {
       final_blow_corporation_name: loss.final_blow_corporation_name,
       final_blow_ship_name: loss.final_blow_ship_name,
       total_value: loss.total_value,
-    }} clock={clock} />)}</ResultGrid> : <p className="section-empty">No structure loses records in this system.</p>}
+    }} clock={clock} systemName={context === "corporation" ? loss.system_name : undefined} />)}</ResultGrid> : <p className="section-empty">{context === "corporation" ? "No structure losses recorded for this corporation." : "No structure loses records in this system."}</p>}
   </section>;
 }
 
@@ -785,56 +795,62 @@ function LiveKillCard({
   return <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer">
     <div className="killmail-preview-copy result-card-content">
       <h3>{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
-      <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
+      <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
       <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
     </div>
     <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" loading="lazy" decoding="async" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
   </a>;
 }
 
-function RecentInteractionsSection({ interactions, asOf, systemName, regionName }: { interactions: RecentInteraction[]; asOf: string; systemName?: string; regionName?: string | null }) {
+function RecentKillListSection({ kills, total, asOf, systemName, regionName }: {
+  kills: KillmailPreview[]; total: number; asOf: string;
+  systemName?: string; regionName?: string | null;
+}) {
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  const uniqueKills = new Map<number, { killmail: KillmailPreview; opponentName: string }>();
-  for (const interaction of interactions) {
-    for (const killmail of interaction.killmails) {
-      if (!uniqueKills.has(killmail.killmail_id)) {
-        uniqueKills.set(killmail.killmail_id, {
-          killmail,
-          opponentName: interaction.corporation_name ?? "Corporation name pending",
-        });
-      }
-    }
-  }
-  const kills = [...uniqueKills.values()].sort((left, right) =>
-    Date.parse(right.killmail.occurred_at) - Date.parse(left.killmail.occurred_at)
+  const orderedKills = [...kills].sort((left, right) =>
+    Date.parse(right.occurred_at) - Date.parse(left.occurred_at)
   );
-  const displayedKills = kills.slice(0, LIVE_FEED_LIMIT);
+  const displayedKills = orderedKills.slice(0, LIVE_FEED_LIMIT);
   return <section className="section-block visitors">
-    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {kills.length > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${kills.length}` : `${kills.length} KILLS`}</span></div>
-    <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>
-    {kills.length ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map(({ killmail }) =>
+    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} KILLS`}</span></div>
+    {asOf && <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>}
+    {total ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map((killmail) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
     )}</ResultGrid> : <p className="section-empty">No recent activity recorded in the last 24h.</p>}
   </section>;
 }
 
-function startRecentFeedPolling(
-  system: string,
-  onUpdate: (update: Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">) => void,
-) {
+function RecentInteractionsSection({ interactions, asOf, systemName, regionName }: { interactions: RecentInteraction[]; asOf: string; systemName?: string; regionName?: string | null }) {
+  const uniqueKills = new Map<number, KillmailPreview>();
+  for (const interaction of interactions) {
+    for (const killmail of interaction.killmails) {
+      if (!uniqueKills.has(killmail.killmail_id)) uniqueKills.set(killmail.killmail_id, killmail);
+    }
+  }
+  return <RecentKillListSection kills={[...uniqueKills.values()]} total={uniqueKills.size}
+    asOf={asOf} systemName={systemName} regionName={regionName} />;
+}
+
+function CorporationRecentActivitySection({ report }: { report: CorporationReport }) {
+  return <RecentKillListSection kills={report.recent_activity ?? []}
+    total={report.recent_activity_total ?? 0}
+    asOf={report.recent_activity_as_of ?? ""} />;
+}
+
+function startLiveFeedPolling<Update>(url: string, onUpdate: (update: Update) => void) {
   let active = true;
   let inFlight = false;
   async function refreshFeed() {
     if (!active || inFlight) return;
     inFlight = true;
     try {
-      const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}/recent-interactions`, { cache: "no-store" });
+      const response = await fetch(url, { cache: "no-store" });
       if (!response.ok) return;
-      const update = await response.json() as Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">;
+      const update = await response.json() as Update;
       if (active) onUpdate(update);
     } catch { /* The displayed update time shows when the last successful refresh occurred. */ }
     finally { inFlight = false; }
@@ -843,6 +859,20 @@ function startRecentFeedPolling(
   const onVisible = () => { if (!document.hidden) void refreshFeed(); };
   document.addEventListener("visibilitychange", onVisible);
   return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+}
+
+function startRecentFeedPolling(
+  system: string,
+  onUpdate: (update: Pick<SystemReport, "recent_interactions" | "recent_interactions_as_of">) => void,
+) {
+  return startLiveFeedPolling(`/api/v1/systems/${encodeURIComponent(system)}/recent-interactions`, onUpdate);
+}
+
+function startCorporationFeedPolling(
+  corporationId: number,
+  onUpdate: (update: Pick<CorporationReport, "recent_activity" | "recent_activity_total" | "recent_activity_as_of">) => void,
+) {
+  return startLiveFeedPolling(`/api/v1/corporations/${corporationId}/recent-activity`, onUpdate);
 }
 
 type SearchSuggestion = { kind: "system" | "corporation" | "character"; id: number; label: string; detail: string; href: string };
@@ -1036,17 +1066,40 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     return () => { active = false; window.clearInterval(timer); };
   }, [selectedId, profile?.ceo_id, profile?.ceo_name, profile?.alliance_id, profile?.alliance_name]);
 
+  useEffect(() => {
+    if (!selectedId || !report) return;
+    return startCorporationFeedPolling(selectedId, (update) => {
+      setReport((current) => {
+        if (!current || current.corporation_id !== selectedId) return current;
+        if (Date.parse(update.recent_activity_as_of) < Date.parse(current.recent_activity_as_of)) return current;
+        return { ...current, ...update };
+      });
+    });
+  }, [selectedId, report?.corporation_id]);
+
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
+  const recentActivityCount = report?.recent_activity_total ?? 0;
+  const structureLossCount = report?.observed_facts?.structure_losses.length ?? 0;
+  const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2
+    ? "balanced-activity-feeds"
+    : recentActivityCount > 0 && structureLossCount === 0
+      ? "recent-activity-only"
+      : recentActivityCount === 0 && structureLossCount > 0
+        ? "structure-losses-only"
+        : "activity-feeds-flow";
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
-      <div className="report corporation-report"><div className="report-layout corporation-report-layout">
-        {report ? <CorporationReportSections report={report} /> : <div className="report-main" />}
-        <aside className="corporation-report-sidebar" aria-label="Public profile"><section className="section-block"><div className="section-heading"><div><h2>Public profile</h2></div></div><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p></section></aside>
-      </div></div>
+      {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
+        <CorporationReportSections report={report} />
+        <aside className={`report-sidebar ${sidebarActivityClass}`} aria-label="Activity feeds">
+          <CorporationRecentActivitySection report={report} />
+          <StructureLossesSection report={report} context="corporation" />
+        </aside>
+      </div></div>}
     </>}
     <SiteFooter />
   </main>;
@@ -1206,5 +1259,5 @@ export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
-  HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
+  HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
 };
