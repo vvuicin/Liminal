@@ -8,6 +8,7 @@ from urllib.error import URLError
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
+from app.activity.time_windows import infer_activity_window
 from app.api.routes.systems import (
     _load_candidate_activity_metadata,
     _load_possible_past_residents,
@@ -25,6 +26,8 @@ router = APIRouter()
 esi_client = EsiClient()
 SUGGESTION_LIMIT = 20
 RECENT_ACTIVITY_LIMIT = 24
+ACTIVITY_PROFILE_DAYS = 90
+TOP_PILOT_LIMIT = 10
 
 
 @router.get("/corporations/suggest")
@@ -207,6 +210,59 @@ def _load_corporation_recent_activity(
     } for row in rows], rows[0][3] if rows else 0)
 
 
+def _load_corporation_activity_profile(
+    cursor: Any, *, corporation_id: int, observed_at: datetime,
+) -> dict[str, Any]:
+    """Summarize the corporation's observed J-space combat over the last 90 days."""
+    start = observed_at - timedelta(days=ACTIVITY_PROFILE_DAYS)
+    cursor.execute(
+        """SELECT array_agg(event.hour_utc ORDER BY event.occurred_at)
+           FROM (
+             SELECT DISTINCT participant.killmail_id,participant.occurred_at,
+                    EXTRACT(HOUR FROM participant.occurred_at AT TIME ZONE 'UTC')::integer AS hour_utc
+             FROM killmail_participants AS participant
+             WHERE participant.occurred_at >= %s AND participant.occurred_at <= %s
+               AND COALESCE(participant.event_corporation_id,
+                            participant.corporation_id)=%s
+           ) AS event""",
+        (start, observed_at, corporation_id),
+    )
+    hours = cursor.fetchone()[0] or []
+    window = infer_activity_window(hours)
+    cursor.execute(
+        """SELECT participant.character_id,character.name,
+                  count(DISTINCT (participant.killmail_id,participant.occurred_at)) AS killmail_count,
+                  count(DISTINCT (participant.occurred_at AT TIME ZONE 'UTC')::date) AS active_days,
+                  max(participant.occurred_at) AS last_active_at
+           FROM killmail_participants AS participant
+           LEFT JOIN characters AS character USING(character_id)
+           WHERE participant.occurred_at >= %s AND participant.occurred_at <= %s
+             AND COALESCE(participant.event_corporation_id,
+                          participant.corporation_id)=%s
+             AND participant.character_id IS NOT NULL
+           GROUP BY participant.character_id,character.name
+           ORDER BY killmail_count DESC,active_days DESC,last_active_at DESC,
+                    participant.character_id
+           LIMIT %s""",
+        (start, observed_at, corporation_id, TOP_PILOT_LIMIT),
+    )
+    pilots = cursor.fetchall()
+    return {
+        "lookback_days": ACTIVITY_PROFILE_DAYS,
+        "activity_window": ({
+            "timezone": window.timezone,
+            "start_hour_utc": window.start_hour_utc,
+            "end_hour_utc": window.end_hour_utc,
+            "observed_events": window.observed_events,
+        } if window else None),
+        "top_pilots": [{
+            "character_id": row[0], "name": row[1],
+            "killmail_count": row[2], "active_days": row[3],
+            "last_active_at": row[4],
+        } for row in pilots[:TOP_PILOT_LIMIT]],
+    }
+
+
 @router.get("/corporations/{corporation_id}/recent-activity")
 def corporation_recent_activity(corporation_id: int, response: Response) -> dict[str, Any]:
     if corporation_id < 2_000_000:
@@ -299,6 +355,9 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
             })
             (current if score["disposition"] == "resident_candidate" else potential).append(score)
         observed_at = datetime.now(UTC)
+        activity_profile = _load_corporation_activity_profile(
+            cursor, corporation_id=corporation_id, observed_at=observed_at,
+        )
         recent_activity, recent_activity_total = _load_corporation_recent_activity(
             cursor, corporation_id=corporation_id, observed_at=observed_at,
         )
@@ -455,6 +514,7 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
         "activity_timeline": {"start_day": timeline_start,
                               "end_day": observed_at.date(), "systems": timeline_systems},
         "recent_activity": recent_activity,
+        "activity_profile": activity_profile,
         "recent_activity_total": recent_activity_total,
         "recent_activity_as_of": observed_at.isoformat().replace("+00:00", "Z"),
         "observed_facts": {"public_structure_loss_count": len(structure_losses),

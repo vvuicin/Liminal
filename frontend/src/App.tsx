@@ -163,6 +163,11 @@ type CorporationHistoryEntry = {
 };
 type CorporationReport = {
   ruleset_id: string; corporation_id: number; corporation_name: string | null;
+  activity_profile?: {
+    lookback_days: number;
+    activity_window: Candidate["activity_window"];
+    top_pilots: { character_id: number; name: string | null; killmail_count: number; active_days: number; last_active_at: string }[];
+  };
   current_resident_systems: CorporationSystemCandidate[];
   potential_resident_systems: CorporationSystemCandidate[];
   past_resident_systems: CorporationHistoryEntry[];
@@ -1047,8 +1052,21 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{report.past_resident_systems.length} RECORDED</span></div>
       {report.past_resident_systems.length ? <ResultGrid count={report.past_resident_systems.length} label="Previously resided">{report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
     {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
+    <CorporationTopPilotsSection profile={report.activity_profile} />
     {report.possible_past_resident_systems.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_resident_systems.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_resident_systems.length} label="Possible past residents">{report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid></section>}
   </div>;
+}
+
+function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
+  const pilots = (profile?.top_pilots ?? []).slice(0, 10);
+  return <section className="section-block corporation-top-pilots"><div className="section-heading"><div><h2>Top pilots</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{pilots.length} PILOT{pilots.length === 1 ? "" : "S"}</span></div>
+    {pilots.length ? <ol className="top-pilots-list">{pilots.map((pilot, index) => <li key={pilot.character_id}>
+      <span className="top-pilot-rank">{String(index + 1).padStart(2, "0")}</span>
+      <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
+      <div className="top-pilot-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
+      <div className="top-pilot-activity"><strong>{pilot.killmail_count.toLocaleString()} killmails</strong><span>{pilot.active_days} active day{pilot.active_days === 1 ? "" : "s"}</span></div>
+    </li>)}</ol> : <p className="section-empty">No named pilot activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
+  </section>;
 }
 
 function CorporationCombatSummary({ corporationId, combat }: { corporationId: number; combat: CorporationCombatProfile | null }) {
@@ -1143,7 +1161,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div></dl><p className="result-card-note">Activity timing uses observed public J-space combat from the last {report?.activity_profile?.lookback_days ?? 90} days.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />

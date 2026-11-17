@@ -208,7 +208,7 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .corporation-hero h1 { margin: 0 0 8px; font: 500 clamp(28px, 4vw, 48px)/1.1 var(--font-display); letter-spacing: -.04em; overflow-wrap: anywhere; }
 .corporation-hero > img { width: 128px; height: 128px; object-fit: contain; }
 .corporation-ticker { color: var(--hud-cool); font: 500 12px/1.4 var(--font-mono); letter-spacing: .08em; }
-.corporation-profile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 24px 0 16px; }
+.corporation-profile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 24px 0 16px; }
 .corporation-profile-grid div { border-left: 1px solid var(--hud-hairline); padding-left: 12px; min-width: 0; }
 .corporation-profile-grid dt { color: var(--hud-steel); font-size: 9px; letter-spacing: .12em; }
 .corporation-profile-grid dd { margin: 8px 0 0; color: var(--hud-ink); font: 500 13px/1.35 var(--font-mono); overflow-wrap: anywhere; }
@@ -228,5 +228,15 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .corporation-combat-facts dd { margin: 6px 0 0; color: var(--hud-ink); font: 500 13px/1.35 var(--font-mono); overflow-wrap: anywhere; }
 .corporation-report-note { margin: 0; border-left: 2px solid var(--hud-cool); padding: 6px 0 6px 12px; color: var(--hud-ink-dim); font-size: 12px; line-height: 1.5; }
 .corporation-system-card .result-card-placeholder { color: var(--hud-accent); }
+.top-pilots-period { margin: 5px 0 0; color: var(--hud-steel); font: 500 10px/1.3 var(--font-mono); }
+.top-pilots-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.top-pilots-list li { display: grid; grid-template-columns: 25px 42px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-width: 0; border: 1px solid var(--hud-hairline); background: rgba(10, 10, 10, .64); padding: 8px 12px; }
+.top-pilot-rank { color: var(--hud-accent); font: 500 12px/1 var(--font-mono); }
+.top-pilots-list img { width: 42px; height: 42px; object-fit: cover; background: var(--hud-bg-deep); }
+.top-pilot-identity, .top-pilot-activity { display: grid; min-width: 0; gap: 4px; }
+.top-pilot-identity a { overflow: hidden; color: var(--hud-ink); font: 500 13px/1.2 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
+.top-pilot-identity span, .top-pilot-activity span { color: var(--hud-steel); font: 500 10px/1.3 var(--font-mono); }
+.top-pilot-activity { text-align: right; }.top-pilot-activity strong { color: var(--hud-ink); font: 500 11px/1.2 var(--font-mono); white-space: nowrap; }
 @media (max-width: 900px) { .corporation-profile-grid, .corporation-combat-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .masthead { flex-wrap: wrap; padding: 12px 0; } .masthead-search { order: 3; width: 100%; } }
 @media (max-width: 600px) { .corporation-hero { grid-template-columns: minmax(0, 1fr) 72px; padding: 16px; } .corporation-hero > img { width: 72px; height: 72px; } .corporation-profile-grid { grid-template-columns: 1fr 1fr; gap: 14px; } .corporation-combat-heading { display: block; } .corporation-combat-heading span { display: block; margin-top: 5px; } }
+@media (max-width: 480px) { .top-pilots-list li { grid-template-columns: 20px 36px minmax(0, 1fr); gap: 8px; padding: 8px; }.top-pilots-list img { width: 36px; height: 36px; }.top-pilot-activity { grid-column: 3; text-align: left; } }

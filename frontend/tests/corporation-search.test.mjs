@@ -124,6 +124,36 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /Observed J-space combat may be absent/);
 });
 
+test("corporation header and top pilots show observed J-space activity", () => {
+  const topPilots = Array.from({ length: 12 }, (_, index) => ({
+    character_id: 30000000 + index, name: `Pilot ${index + 1}`,
+    killmail_count: 24 - index, active_days: 12 - index,
+    last_active_at: "2026-11-17T12:00:00Z",
+  }));
+  const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
+    setup, initialCorporationId: 29999999,
+    initialProfile: { corporation_id: 29999999, name: "Active Corp", status: "fresh" },
+    initialReport: {
+      corporation_id: 29999999, corporation_name: "Active Corp",
+      current_resident_systems: [], potential_resident_systems: [],
+      past_resident_systems: [], possible_past_resident_systems: [], history: [],
+      activity_profile: { lookback_days: 90, activity_window: {
+        timezone: "EUTZ", start_hour_utc: 16, end_hour_utc: 22,
+        observed_events: 42,
+      }, top_pilots: topPilots },
+    },
+  }));
+  const header = html.slice(html.indexOf('class="corporation-hero"'), html.indexOf('</section>', html.indexOf('class="corporation-hero"')));
+  assert.match(header, /Timezone<\/dt><dd>EUTZ<\/dd>/);
+  assert.match(header, /Typical activity<\/dt><dd>16:00–22:00<\/dd>/);
+  assert.match(html, /<h2>Top pilots<\/h2>/);
+  assert.match(html, /Last 90 days · Public J-space/);
+  assert.ok(html.indexOf("Pilot 1") < html.indexOf("Pilot 2"));
+  assert.match(html, /24 killmails/);
+  assert.match(html, /\?character=30000000|zkillboard\.com\/character\/30000000/);
+  assert.doesNotMatch(html, /Pilot 11|Pilot 12/);
+});
+
 test("corporation profile stays in the header and owned public losses use system feed cards", () => {
   const report = {
     corporation_id: 29992001, corporation_name: "Quiet Holders",
