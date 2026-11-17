@@ -157,6 +157,7 @@ test("ready search view uses a centered landing search", () => {
 
   assert.match(html, /alt="Liminal"/);
   assert.match(html, /aria-label="Search systems and corporations"/);
+  assert.match(html, /▸ SEARCH/);
   assert.match(html, /class="landing-search"/);
   assert.match(html, /class="brand landing-brand"/);
   assert.match(html, /class="landing-search-form"/);
@@ -191,7 +192,7 @@ test("landing search centers the logo above the search controls", () => {
 test("landing search centers the form without changing reported-page masthead alignment", () => {
   assert.match(styles, /\.landing-search {[^}]*place-items: center/s);
   assert.match(styles, /\.landing-search-form {[^}]*width: min\(100%, 680px\)/s);
-  assert.match(styles, /\.landing-search-form button \{ display: none;/);
+  assert.match(styles, /\.landing-search-form button \{ display: inline-flex;/);
   assert.match(styles, /\.masthead-search \{ margin-left: auto;/);
 });
 

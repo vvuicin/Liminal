@@ -58,7 +58,7 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .landing-search { display: grid; width: min(100%, 680px); align-self: center; justify-self: center; place-items: center; gap: 28px; padding-bottom: 12vh; }
 .landing-brand { width: clamp(220px, 28vw, 360px); }
 .landing-search-form { width: min(100%, 680px); }
-.landing-search-form .search-controls { width: 100%; }.landing-search-form button { display: none; }
+.landing-search-form .search-controls { width: 100%; }.landing-search-form button { display: inline-flex; }
 .eyebrow, .candidate-kicker, .entity-id, .section-heading > span, .system-inline-copy > span, dt { font: 500 10px/1.2 var(--font-display); letter-spacing: .24em; text-transform: uppercase; }
 .status-square { width: 6px; height: 6px; background: var(--hud-accent); }
 
