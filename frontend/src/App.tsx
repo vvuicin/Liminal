@@ -876,6 +876,24 @@ function startCorporationFeedPolling(
 }
 
 type SearchSuggestion = { kind: "system" | "corporation" | "character"; id: number; label: string; detail: string; href: string };
+
+async function resolveSubmittedSearch(query: string, search: typeof fetch = fetch): Promise<string> {
+  const term = query.trim();
+  const resultsUrl = `/?q=${encodeURIComponent(term)}`;
+  try {
+    const response = await search(`/api/v1/search?q=${encodeURIComponent(term)}`);
+    if (!response.ok) return resultsUrl;
+    const result = await response.json() as { matches: SearchSuggestion[]; has_more: boolean };
+    const exactMatches = result.matches.filter((match) =>
+      match.label.localeCompare(term, undefined, { sensitivity: "accent" }) === 0 || String(match.id) === term,
+    );
+    if (exactMatches.length === 1) return exactMatches[0].href;
+    if (!result.has_more && result.matches.length === 1) return result.matches[0].href;
+  } catch {
+    // Keep the results page available when lookup fails.
+  }
+  return resultsUrl;
+}
 const searchKindLabel = (kind: SearchSuggestion["kind"]) => kind === "system" ? "System" : kind === "corporation" ? "Corporation" : "Character";
 
 function UnifiedSearchResults({ matches, hasMore, lookupStatus }: { matches: SearchSuggestion[]; hasMore: boolean; lookupStatus: string }) {
@@ -985,7 +1003,7 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit }: {
 function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   return <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
     <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
-      if (query.trim().length >= 2) window.location.assign(`/?q=${encodeURIComponent(query.trim())}`);
+      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then((destination) => window.location.assign(destination));
     }} />
   </header>;
 }
@@ -1259,5 +1277,6 @@ export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
+  resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
 };

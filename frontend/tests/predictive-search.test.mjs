@@ -12,7 +12,25 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchView, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults } = module.exports;
+const { CorporationSearchView, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch } = module.exports;
+
+test("submitting an exact system or corporation name opens its report", async () => {
+  const matches = [
+    { kind: "system", id: 31000005, label: "Thera", detail: "ID 31000005", href: "/?system=Thera" },
+    { kind: "corporation", id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" },
+  ];
+  const search = async () => ({ ok: true, json: async () => ({ matches, has_more: false }) });
+  assert.equal(await resolveSubmittedSearch(" tHeRa ", search), "/?system=Thera");
+  assert.equal(await resolveSubmittedSearch("k162 agency", search), "/?corporation=98780037");
+});
+
+test("submitting a unique partial match opens its report and ambiguous input keeps results", async () => {
+  const match = { kind: "corporation", id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" };
+  const unique = async () => ({ ok: true, json: async () => ({ matches: [match], has_more: false }) });
+  const ambiguous = async () => ({ ok: true, json: async () => ({ matches: [match, { ...match, id: 2, label: "K162'S", href: "/?corporation=2" }], has_more: false }) });
+  assert.equal(await resolveSubmittedSearch("K162 Ag", unique), match.href);
+  assert.equal(await resolveSubmittedSearch("k1", ambiguous), "/?q=k1");
+});
 
 test("corporation suggestions show selectable prefix results and a narrowing hint", () => {
   const html = renderToStaticMarkup(React.createElement(SearchSuggestionList, {
