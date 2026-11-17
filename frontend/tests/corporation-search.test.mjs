@@ -61,7 +61,7 @@ test("corporation residency labels current and former systems", () => {
   assert.ok(html.indexOf('class="candidate-card resident') < html.indexOf('class="candidate-card potential'));
   assert.ok(html.indexOf('<h2>Currently resides</h2>') < html.indexOf('<h2>Previously resided</h2>'));
   assert.match(html, /class="report-main corporation-report-sections"/);
-  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?<div class="result-grid">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?<div class="result-grid residency-results">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
   assert.match(html, /Resident/);
   assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
@@ -93,9 +93,9 @@ test("current and potential homes share an overflow window while past homes use 
     potential_resident_systems: [{ ...candidate, solar_system_id: 31009803, j_name: "J998003", system_url: "/?system=J998003" }],
     past_resident_systems: [past(1), past(2), past(3)], possible_past_resident_systems: [],
   } }));
-  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Currently resides"/);
-  assert.match(html, /<h2>Previously resided<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Previously resided"/);
-  assert.equal((html.match(/class="result-grid is-scrollable"/g) ?? []).length, 2);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?class="result-grid residency-results is-scrollable" role="region" aria-label="Currently resides"/);
+  assert.match(html, /<h2>Previously resided<\/h2>[\s\S]*?class="result-grid residency-results is-scrollable" role="region" aria-label="Previously resided"/);
+  assert.equal((html.match(/class="result-grid residency-results is-scrollable"/g) ?? []).length, 2);
 });
 
 test("unobserved identity shows profile fields and clear empty residency", () => {
