@@ -21,10 +21,10 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    version: str = "corp-residency-v16"
+    version: str = "corp-residency-v17"
     history_days: int = 365
     activity_window_days: int = 90
-    potential_days: int = 3
+    potential_days: int = 5
     potential_weeks: int = 3
     potential_span_days: int = 14
     resident_days: int = 6

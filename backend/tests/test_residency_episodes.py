@@ -36,7 +36,7 @@ def test_one_persistent_pilot_and_large_fleet_get_identical_labels():
 
 
 def test_potential_requires_distinct_weeks_and_elapsed_persistence():
-    assert assess(activities([0, 7, 14]), 14)[CORP].status == "potential_resident"
+    assert assess(activities([0, 1, 7, 8, 14]), 14)[CORP].status == "potential_resident"
 
 
 def test_first_episode_is_boundary_limited_when_public_activity_begins_at_archive_start():
@@ -655,3 +655,15 @@ def test_ownership_only_eviction_cannot_seed_other_owners_or_revive_on_one_share
     result = assess(rows, 155, [loss, late_loss], fights)[CORP]
     assert result.status == "likely_evicted"
     assert len(result.episodes) == len(result.campaigns) == 1
+
+
+def test_three_and_four_visit_days_cannot_establish_potential_residency():
+    for offsets in ([0, 7, 14], [0, 7, 14, 21]):
+        assert assess(activities(offsets), offsets[-1])[CORP].status == "unclassified"
+
+
+def test_five_days_still_require_three_weeks_and_fourteen_day_span():
+    assert assess(activities([0, 1, 7, 8, 14]), 14)[CORP].status == "potential_resident"
+    assert assess(activities([0, 1, 2, 3, 14]), 14)[CORP].status == "unclassified"
+    assert assess(activities([0, 1, 7, 8, 13]), 13)[CORP].status == "unclassified"
+    assert assess(activities([0, 7, 14, 21, 28, 35]), 35)[CORP].status == "resident"
