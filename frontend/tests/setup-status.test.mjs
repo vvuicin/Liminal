@@ -514,7 +514,7 @@ test("result card places corporation picture in the right-side media rail", () =
   assert.match(html, /Last active in system/);
   assert.doesNotMatch(html, /class="status-square"|class="confidence"/);
   assert.match(styles, /\.candidate-card \.result-card-media\s*\{[^}]*border-left:\s*0[^}]*padding-left:\s*0/s);
-  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*min-content/s);
+  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*var\(--residency-card-height\)/s);
   assert.doesNotMatch(styles, /\.report-sidebar \.section-heading h2\s*\{/);
 });
 
@@ -544,10 +544,11 @@ test("dense result cards retain every evidence field with compact focus-safe sty
 
 test("residency result windows expose two and a half cards before scrolling", () => {
   assert.match(styles, /--result-card-height:\s*184px/);
-  assert.match(styles, /--residency-window-height:\s*calc\(128px\s*\*\s*2\.5\s*\+\s*var\(--result-gap\)\s*\*\s*2\)/);
+  assert.match(styles, /--residency-card-height:\s*128px/);
+  assert.match(styles, /--residency-window-height:\s*calc\(var\(--residency-card-height\)\s*\*\s*2\.5\s*\+\s*var\(--result-gap\)\s*\*\s*2\)/);
   assert.match(styles, /\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.result-grid\.is-scrollable\s*\{[^}]*max-height:\s*var\(--residency-window-height\)[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-color:\s*var\(--hud-accent\)\s*var\(--hud-bg-deep\)/s);
-  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*min-content/);
+  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*var\(--residency-card-height\)/);
   assert.match(styles, /\.report-main \.residency-results\.is-scrollable\s*\{\s*max-height:\s*var\(--residency-window-height\);\s*\}/);
   for (const label of ["Occupancy", "Past residents", "Possible past residents"]) {
     assert.match(source, new RegExp(`label="${label}" className="residency-results"`));
