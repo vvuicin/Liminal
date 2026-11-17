@@ -143,8 +143,6 @@ type Candidate = {
   residency_evidence?: { structure_supported?: boolean; last_supporting_evidence?: string | null };
 };
 
-type CorporationMatch = { corporation_id: number; name: string | null; ticker: string | null; source: "local" | "id" | "exact_public" };
-type SystemMatch = { solar_system_id: number; j_name: string; anoik_name: string | null; system_url: string };
 type CorporationProfile = {
   corporation_id: number; name: string | null; ticker: string | null; date_founded: string | null;
   ceo_id?: number | null; ceo_name: string | null; alliance_id?: number | null;
@@ -863,50 +861,50 @@ function startRecentFeedPolling(
   return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
 }
 
-function CorporationSearchResults({ matches, lookupStatus }: { matches: CorporationMatch[]; lookupStatus: string }) {
+type SearchSuggestion = { kind: "system" | "corporation" | "character"; id: number; label: string; detail: string; href: string };
+const searchKindLabel = (kind: SearchSuggestion["kind"]) => kind === "system" ? "System" : kind === "corporation" ? "Corporation" : "Character";
+
+function UnifiedSearchResults({ matches, hasMore, lookupStatus }: { matches: SearchSuggestion[]; hasMore: boolean; lookupStatus: string }) {
   if (!matches.length) {
     const message = lookupStatus === "unavailable"
-      ? "Public exact-name lookup is unavailable. Local matches were not found."
-      : "No local or exact public corporation match was found. Partial public name discovery is not exhaustive.";
+      ? "No local system or corporation match was found. Public exact-name lookup is unavailable."
+      : "No matching system or corporation was found. Partial public corporation name discovery is not exhaustive.";
     return <p className="section-empty">{message}</p>;
   }
-  return <div className="corporation-search-results" aria-label="Corporation matches">
-    {matches.map((match) => <a className="result-card corporation-search-match" key={match.corporation_id} href={`/?corporation=${match.corporation_id}`}>
-      <span><strong>{match.name ?? "Corporation name pending"}</strong><small>{match.ticker ? `[${match.ticker}] · ` : ""}ID {match.corporation_id}</small></span>
+  return <div className="unified-search-results" aria-label="Search results">
+    {matches.map((match) => <a className="result-card search-result-card" key={`${match.kind}-${match.id}`} href={match.href}>
+      <span><span className="search-result-kind">{searchKindLabel(match.kind)}</span><strong>{match.label}</strong><small>{match.detail}</small></span>
       <span aria-hidden="true">↗</span>
     </a>)}
+    {hasMore && <p className="search-suggestions-more">Keep typing to narrow results.</p>}
   </div>;
 }
-
-type SearchSuggestion = { id: number; label: string; detail: string; href: string };
 
 function SearchSuggestionList({ id, label, suggestions, activeIndex, hasMore, onActivate, onSelect }: {
   id: string; label: string; suggestions: SearchSuggestion[]; activeIndex: number;
   hasMore: boolean; onActivate: (index: number) => void; onSelect: (suggestion: SearchSuggestion) => void;
 }) {
   return <div id={id} className="search-suggestions" role="listbox" aria-label={label}>
-    {suggestions.map((suggestion, index) => <a key={suggestion.id} id={`${id}-${index}`}
+    {suggestions.map((suggestion, index) => <a key={`${suggestion.kind}-${suggestion.id}`} id={`${id}-${index}`}
       role="option" aria-selected={index === activeIndex} className={`search-suggestion${index === activeIndex ? " is-active" : ""}`}
       href={suggestion.href} onMouseEnter={() => onActivate(index)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => { event.preventDefault(); onSelect(suggestion); }}>
-      <strong>{suggestion.label}</strong><small>{suggestion.detail}</small>
+      <span className="search-suggestion-main"><span className="search-suggestion-kind">{searchKindLabel(suggestion.kind)}</span><strong>{suggestion.label}</strong></span><small>{suggestion.detail}</small>
     </a>)}
     {hasMore && <p className="search-suggestions-more">Keep typing to narrow results</p>}
   </div>;
 }
 
-function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, inputId, placeholder, buttonLabel }: {
-  kind: "corporation" | "system"; query: string; onQueryChange: (value: string) => void;
-  onSubmit: () => void | Promise<void>; isBusy: boolean;
-  inputId: string; placeholder: string; buttonLabel: string;
+function PredictiveSearchForm({ query, onQueryChange, onSubmit }: {
+  query: string; onQueryChange: (value: string) => void; onSubmit: () => void;
 }) {
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const inputId = "entity-search";
   const listId = `${inputId}-suggestions`;
-  const label = kind === "system" ? "System" : "Corporation";
   const showSuggestions = isOpen && query.trim().length >= 2 && suggestions.length > 0;
 
   function selectSuggestion(suggestion: SearchSuggestion) {
@@ -925,19 +923,11 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const response = await fetch(`/api/v1/${kind === "system" ? "systems" : "corporations"}/suggest?q=${encodeURIComponent(term)}`, { signal: controller.signal });
+        const response = await fetch(`/api/v1/search/suggest?q=${encodeURIComponent(term)}`, { signal: controller.signal });
         if (!response.ok) throw new Error("Suggestions unavailable");
-        const result = await response.json() as { matches: CorporationMatch[] | SystemMatch[]; has_more: boolean };
+        const result = await response.json() as { matches: SearchSuggestion[]; has_more: boolean };
         if (controller.signal.aborted) return;
-        const next = kind === "system"
-          ? (result.matches as SystemMatch[]).map((match) => ({ id: match.solar_system_id, label: match.j_name,
-              detail: match.anoik_name && match.anoik_name.toLowerCase() !== match.j_name.toLowerCase() ? match.anoik_name : `ID ${match.solar_system_id}`,
-              href: match.system_url }))
-          : (result.matches as CorporationMatch[]).map((match) => ({ id: match.corporation_id,
-              label: match.name ?? "Corporation name pending",
-              detail: `${match.ticker ? `[${match.ticker}] · ` : ""}ID ${match.corporation_id}`,
-              href: `/?corporation=${match.corporation_id}` }));
-        setSuggestions(next);
+        setSuggestions(result.matches);
         setHasMore(result.has_more);
         setActiveIndex(-1);
       } catch {
@@ -945,7 +935,7 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
       }
     }, 160);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [kind, query, isOpen]);
+  }, [query, isOpen]);
 
   function handleKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
     if (event.key === "Escape") { setIsOpen(false); setActiveIndex(-1); return; }
@@ -962,20 +952,28 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
     }
   }
 
-  return <form className="masthead-search" onSubmit={(event) => { event.preventDefault(); setIsOpen(false); void onSubmit(); }}>
+  return <form className="masthead-search" onSubmit={(event) => { event.preventDefault(); setIsOpen(false); onSubmit(); }}>
     <div className="search-controls"><div className="search-input-wrap" onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsOpen(false);
     }}>
-      <input id={inputId} role="combobox" aria-label={`${label} search`} aria-autocomplete="list"
+      <input id={inputId} role="combobox" aria-label="Search systems and corporations" aria-autocomplete="list"
         aria-expanded={showSuggestions} aria-controls={showSuggestions ? listId : undefined}
         aria-activedescendant={showSuggestions && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
         value={query} onChange={(event) => { onQueryChange(event.target.value); setSuggestions([]); setActiveIndex(-1); setIsOpen(true); }}
-        onFocus={() => setIsOpen(true)} onKeyDown={handleKeyDown} placeholder={placeholder}
+        onFocus={() => setIsOpen(true)} onKeyDown={handleKeyDown} placeholder="SYSTEM, CORP NAME, TICKER OR ID"
         autoComplete="off" spellCheck={false} maxLength={80} />
-      {showSuggestions && <SearchSuggestionList id={listId} label={`${label} suggestions`}
+      {showSuggestions && <SearchSuggestionList id={listId} label="Search suggestions"
         suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} onSelect={selectSuggestion} />}
-    </div><button type="submit" disabled={isBusy}>{isBusy ? (kind === "system" ? "SCANNING…" : "SEARCHING…") : buttonLabel}</button></div>
+    </div><button type="submit" disabled={query.trim().length < 2}>▸ SEARCH</button></div>
   </form>;
+}
+
+function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+  return <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
+    <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
+      if (query.trim().length >= 2) window.location.assign(`/?q=${encodeURIComponent(query.trim())}`);
+    }} />
+  </header>;
 }
 
 function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCandidate; kind: "resident" | "potential" }) {
@@ -1038,13 +1036,10 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
 }) {
   const selectedId = initialCorporationId ?? (typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("corporation")) || null : null);
   const [query, setQuery] = useState(initialProfile?.name ?? initialReport?.corporation_name ?? "");
-  const [matches, setMatches] = useState<CorporationMatch[] | null>(null);
-  const [lookupStatus, setLookupStatus] = useState("");
   const [report, setReport] = useState<CorporationReport | null>(initialReport);
   const [profile, setProfile] = useState<CorporationProfile | null>(initialProfile);
   const [reportError, setReportError] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [isSearching, setIsSearching] = useState(false);
   const selectedName = profile?.name ?? report?.corporation_name;
 
   useEffect(() => {
@@ -1084,25 +1079,10 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     return () => { active = false; window.clearInterval(timer); };
   }, [selectedId, profile?.ceo_id, profile?.ceo_name, profile?.alliance_id, profile?.alliance_name]);
 
-  async function searchCorporations() {
-    if (!query.trim()) return;
-    setIsSearching(true);
-    setMatches(null);
-    try {
-      const response = await fetch(`/api/v1/corporations/search?q=${encodeURIComponent(query.trim())}`);
-      if (!response.ok) throw new Error("Corporation search unavailable.");
-      const result = await response.json() as { matches: CorporationMatch[]; lookup_status: string };
-      setMatches(result.matches);
-      setLookupStatus(result.lookup_status);
-    } catch { setMatches([]); setLookupStatus("unavailable"); }
-    finally { setIsSearching(false); }
-  }
-
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><PredictiveSearchForm kind="corporation" query={query} onQueryChange={(value) => { setQuery(value); setMatches(null); }} onSubmit={searchCorporations} isBusy={isSearching} inputId="corporation-search" placeholder="CORPORATION NAME, TICKER OR ID" buttonLabel="▸ FIND CORPORATION" /><a className="search-mode-link" href="/">System Search</a></header>
+    <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
-    {matches && <section className="section-block corporation-match-section"><div className="section-heading"><h2>Corporation matches</h2><span>{matches.length} FOUND</span></div><CorporationSearchResults matches={matches} lookupStatus={lookupStatus} /></section>}
     {selectedId && <>
       <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
@@ -1112,19 +1092,54 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   </main>;
 }
 
+function SearchResultsView({ setup }: { setup: SetupStatus }) {
+  const initialQuery = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("q") ?? "" : "";
+  const [query, setQuery] = useState(initialQuery);
+  const [matches, setMatches] = useState<SearchSuggestion[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState("");
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (initialQuery.trim().length < 2) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch(`/api/v1/search?q=${encodeURIComponent(initialQuery.trim())}`, { signal: controller.signal });
+        if (!response.ok) throw new Error("Search unavailable");
+        const result = await response.json() as { matches: SearchSuggestion[]; has_more: boolean; lookup_status: string };
+        if (controller.signal.aborted) return;
+        setMatches(result.matches);
+        setHasMore(result.has_more);
+        setLookupStatus(result.lookup_status);
+      } catch { if (!controller.signal.aborted) setError(true); }
+    })();
+    return () => controller.abort();
+  }, [initialQuery]);
+
+  return <main className="app-shell">
+    <SearchHeader query={query} onQueryChange={setQuery} />
+    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
+    {error && <p className="notice error" role="alert">Search is temporarily unavailable. Please try again.</p>}
+    {initialQuery.trim().length >= 2 && <section className="section-block search-result-section"><div className="section-heading"><h2>Search results</h2><span>{matches ? `${matches.length}${hasMore ? "+" : ""} FOUND` : "SEARCHING…"}</span></div>
+      {matches && <UnifiedSearchResults matches={matches} hasMore={hasMore} lookupStatus={lookupStatus} />}
+    </section>}
+    <SiteFooter />
+  </main>;
+}
+
 function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const parameters = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-  return parameters?.has("corporation") || parameters?.get("mode") === "corporation"
-    ? <CorporationSearchView setup={setup} />
-    : <SystemSearchView setup={setup} />;
+  if (parameters?.has("corporation")) return <CorporationSearchView setup={setup} />;
+  if (parameters?.has("q")) return <SearchResultsView setup={setup} />;
+  return <SystemSearchView setup={setup} />;
 }
 
 function SystemSearchView({ setup }: { setup: SetupStatus }) {
   const initialSystem = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("system") : null;
-  const [query, setQuery] = useState(initialSystem ?? "J231710");
+  const [query, setQuery] = useState(initialSystem ?? "");
   const [report, setReport] = useState<SystemReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
 
   const unresolvedNames = report && ([
     ...report.current_likely_residents, ...report.potential_residents,
@@ -1172,14 +1187,13 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
   async function search(value: string) {
     const system = normalizeSystem(value);
     if (!/^(J\d{6}|J1226-0|Thera|[A-Z]+ [A-Z]+)$/.test(system)) { setReport(null); setError("Enter a J-code, Thera, or a named wormhole system."); return; }
-    setQuery(system); setError(null); setIsLoading(true);
+    setQuery(system); setError(null);
     try {
       const response = await fetch(`/api/v1/systems/${encodeURIComponent(system)}`, { cache: "no-store" });
       if (response.status === 404) throw new Error("That J-space system is not in the reference data.");
       if (!response.ok) throw new Error("The system report could not be loaded. Please try again.");
       setReport(await response.json() as SystemReport);
     } catch (reason) { setReport(null); setError(reason instanceof Error ? reason.message : "The system report could not be loaded."); }
-    finally { setIsLoading(false); }
   }
 
   useEffect(() => { if (initialSystem) void search(initialSystem); }, []);
@@ -1205,7 +1219,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
         : "activity-feeds-flow";
 
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><PredictiveSearchForm kind="system" query={query} onQueryChange={(value) => setQuery(normalizeSystem(value))} onSubmit={() => search(query)} isBusy={isLoading} inputId="system-search" placeholder="J231710 OR THERA" buttonLabel="▸ SCAN SYSTEM" /><a className="search-mode-link" href="/?mode=corporation">Corporation Search</a></header>
+    <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
@@ -1232,6 +1246,6 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
 export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
-  CorporationSearchResults, CorporationReportSections, CorporationSearchView, SystemSearchView,
+  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

@@ -12,15 +12,15 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchView, PredictiveSearchForm, SearchSuggestionList } = module.exports;
+const { CorporationSearchView, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults } = module.exports;
 
 test("corporation suggestions show selectable prefix results and a narrowing hint", () => {
   const html = renderToStaticMarkup(React.createElement(SearchSuggestionList, {
-    id: "corporation-suggestions", label: "Corporation suggestions", activeIndex: 0,
+    id: "entity-search-suggestions", label: "Search suggestions", activeIndex: 0,
     suggestions: [
-      { id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" },
-      { id: 98466542, label: "K162'S", detail: "[KI62] · ID 98466542", href: "/?corporation=98466542" },
-    ], hasMore: true, onActivate() {},
+      { kind: "corporation", id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" },
+      { kind: "corporation", id: 98466542, label: "K162'S", detail: "[KI62] · ID 98466542", href: "/?corporation=98466542" },
+    ], hasMore: true, onActivate() {}, onSelect() {},
   }));
   assert.match(html, /role="listbox"/);
   assert.match(html, /role="option"[^>]*aria-selected="true"/);
@@ -31,7 +31,7 @@ test("corporation suggestions show selectable prefix results and a narrowing hin
 });
 
 test("clicking a suggestion keeps it mounted through blur and selects it", () => {
-  const suggestion = { id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" };
+  const suggestion = { kind: "corporation", id: 98780037, label: "K162 Agency", detail: "ID 98780037", href: "/?corporation=98780037" };
   let selected = null;
   const list = SearchSuggestionList({ id: "corporation-suggestions", label: "Corporation suggestions",
     suggestions: [suggestion], activeIndex: -1, hasMore: false, onActivate() {}, onSelect(value) { selected = value; } });
@@ -45,16 +45,27 @@ test("clicking a suggestion keeps it mounted through blur and selects it", () =>
   assert.deepEqual(selected, suggestion);
 });
 
-test("both search fields expose a keyboard-accessible suggestion list", () => {
-  for (const kind of ["corporation", "system"]) {
-    const html = renderToStaticMarkup(React.createElement(PredictiveSearchForm, {
-      kind, query: kind === "system" ? "j12" : "k1", onQueryChange() {}, onSubmit() {},
-      isBusy: false, inputId: `${kind}-search`, placeholder: "SEARCH", buttonLabel: "SEARCH",
-    }));
-    assert.match(html, new RegExp(`aria-label="${kind === "system" ? "System" : "Corporation"} search"`));
-    assert.match(html, /role="combobox"/);
+test("one keyboard-accessible field appears on both report types without tabs", () => {
+  for (const view of [CorporationSearchView, SearchResultsView, SystemSearchView]) {
+    const html = renderToStaticMarkup(React.createElement(view, { setup: { candidate_ruleset: null } }));
+    assert.match(html, /id="entity-search"/);
+    assert.match(html, /aria-label="Search systems and corporations"/);
     assert.match(html, /aria-autocomplete="list"/);
+    assert.doesNotMatch(html, /search-mode-link/);
   }
+});
+
+test("mixed search results identify their type and link to each report", () => {
+  const html = renderToStaticMarkup(React.createElement(UnifiedSearchResults, {
+    matches: [
+      { kind: "system", id: 31000005, label: "Thera", detail: "ID 31000005", href: "/?system=Thera" },
+      { kind: "corporation", id: 29990001, label: "The Wanderers", detail: "[THW] · ID 29990001", href: "/?corporation=29990001" },
+    ], hasMore: false, lookupStatus: "local",
+  }));
+  assert.match(html, /System/);
+  assert.match(html, /Corporation/);
+  assert.match(html, /href="\/\?system=Thera"/);
+  assert.match(html, /href="\/\?corporation=29990001"/);
 });
 
 test("a selected corporation name fills its search field", () => {
@@ -65,5 +76,5 @@ test("a selected corporation name fills its search field", () => {
       past_resident_systems: [], possible_past_resident_systems: [], history: [] },
     initialProfile: { name: "K162 Agency", ticker: "K162", status: "fresh" },
   }));
-  assert.match(html, /id="corporation-search"[^>]*value="K162 Agency"/);
+  assert.match(html, /id="entity-search"[^>]*value="K162 Agency"/);
 });

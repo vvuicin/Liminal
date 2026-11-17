@@ -86,7 +86,7 @@ test("recent kill times retain minute precision", () => {
 test("first installation hides search while database setup runs", () => {
   const html = renderToStaticMarkup(React.createElement(App));
   assert.match(html, /Preparing database/);
-  assert.doesNotMatch(html, /system-search/);
+  assert.doesNotMatch(html, /entity-search/);
 });
 
 test("footer opens an about dialog with sources and a plain-language method", () => {
@@ -128,7 +128,7 @@ test("a later rebuild uses the loading pattern while history replays", () => {
   assert.match(html, /History checkpoints/);
   assert.match(html, /12 [/] 53/);
   assert.match(html, /<progress/);
-  assert.doesNotMatch(html, /system-search/);
+  assert.doesNotMatch(html, /entity-search/);
 });
 
 test("ready search view does not render an empty-state filler section", () => {
@@ -141,7 +141,7 @@ test("ready search view does not render an empty-state filler section", () => {
     },
   }));
 
-  assert.match(html, /system-search/);
+  assert.match(html, /entity-search/);
   assert.doesNotMatch(html, /empty-state|AWAITING TARGET|Enter a wormhole system/);
 });
 
@@ -156,8 +156,8 @@ test("ready search view keeps only the logo and search controls in its chrome", 
   }));
 
   assert.match(html, /alt="Liminal"/);
-  assert.match(html, /aria-label="System search"/);
-  assert.match(html, /SCAN SYSTEM/);
+  assert.match(html, /aria-label="Search systems and corporations"/);
+  assert.match(html, /▸ SEARCH/);
   assert.doesNotMatch(html, /J-SPACE · PUBLIC COMBAT INTELLIGENCE|LIVE · OBSERVATION|SYSTEM · RESIDENCY SCAN|J-CODE \/ NAMED SYSTEM|QUICK·SCAN/);
 
   const setupHtml = renderToStaticMarkup(React.createElement(App));
@@ -178,7 +178,7 @@ test("search controls sit in the masthead beside the logo", () => {
     },
   }));
   const mastheadStart = html.indexOf('class="masthead"');
-  const searchControl = html.indexOf('id="system-search"');
+  const searchControl = html.indexOf('id="entity-search"');
   const mastheadEnd = html.indexOf("</header>");
 
   assert.ok(mastheadStart < searchControl && searchControl < mastheadEnd);
