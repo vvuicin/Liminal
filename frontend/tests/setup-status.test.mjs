@@ -145,7 +145,7 @@ test("ready search view does not render an empty-state filler section", () => {
   assert.doesNotMatch(html, /empty-state|AWAITING TARGET|Enter a wormhole system/);
 });
 
-test("ready search view keeps only the logo and search controls in its chrome", () => {
+test("ready search view uses a centered landing search", () => {
   const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
     setup: {
       phase: "ready", message: "Database ready", completed_days: 365,
@@ -157,7 +157,10 @@ test("ready search view keeps only the logo and search controls in its chrome", 
 
   assert.match(html, /alt="Liminal"/);
   assert.match(html, /aria-label="Search systems and corporations"/);
-  assert.match(html, /▸ SEARCH/);
+  assert.match(html, /class="landing-search"/);
+  assert.match(html, /class="brand landing-brand"/);
+  assert.match(html, /class="landing-search-form"/);
+  assert.doesNotMatch(html, /class="masthead"/);
   assert.doesNotMatch(html, /J-SPACE · PUBLIC COMBAT INTELLIGENCE|LIVE · OBSERVATION|SYSTEM · RESIDENCY SCAN|J-CODE \/ NAMED SYSTEM|QUICK·SCAN/);
 
   const setupHtml = renderToStaticMarkup(React.createElement(App));
@@ -168,7 +171,7 @@ test("system reports omit the extended system reference section", () => {
   assert.doesNotMatch(source, /<ReferenceSection reference=\{report\.reference\} \/>/);
 });
 
-test("search controls sit in the masthead beside the logo", () => {
+test("landing search centers the logo above the search controls", () => {
   const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
     setup: {
       phase: "ready", message: "Database ready", completed_days: 365,
@@ -177,15 +180,18 @@ test("search controls sit in the masthead beside the logo", () => {
       completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
     },
   }));
-  const mastheadStart = html.indexOf('class="masthead"');
+  const landingStart = html.indexOf('class="landing-search"');
+  const brand = html.indexOf('class="brand landing-brand"');
   const searchControl = html.indexOf('id="entity-search"');
-  const mastheadEnd = html.indexOf("</header>");
 
-  assert.ok(mastheadStart < searchControl && searchControl < mastheadEnd);
+  assert.ok(landingStart < brand && brand < searchControl);
   assert.doesNotMatch(html, /class="search-hero"/);
 });
 
-test("masthead search controls are aligned to the right edge", () => {
+test("landing search centers the form without changing reported-page masthead alignment", () => {
+  assert.match(styles, /\.landing-search {[^}]*place-items: center/s);
+  assert.match(styles, /\.landing-search-form {[^}]*width: min\(100%, 680px\)/s);
+  assert.match(styles, /\.landing-search-form button \{ display: none;/);
   assert.match(styles, /\.masthead-search \{ margin-left: auto;/);
 });
 

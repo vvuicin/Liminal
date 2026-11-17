@@ -929,8 +929,8 @@ function SearchSuggestionList({ id, label, suggestions, activeIndex, hasMore, on
   </div>;
 }
 
-function PredictiveSearchForm({ query, onQueryChange, onSubmit }: {
-  query: string; onQueryChange: (value: string) => void; onSubmit: () => void;
+function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "masthead-search" }: {
+  query: string; onQueryChange: (value: string) => void; onSubmit: () => void; className?: string;
 }) {
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -985,7 +985,7 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit }: {
     }
   }
 
-  return <form className="masthead-search" onSubmit={(event) => { event.preventDefault(); setIsOpen(false); onSubmit(); }}>
+  return <form className={className} onSubmit={(event) => { event.preventDefault(); setIsOpen(false); onSubmit(); }}>
     <div className="search-controls"><div className="search-input-wrap" onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsOpen(false);
     }}>
@@ -1007,6 +1007,15 @@ function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: 
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then((destination) => window.location.assign(destination));
     }} />
   </header>;
+}
+
+function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+  return <section className="landing-search">
+    <a className="brand landing-brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
+    <PredictiveSearchForm className="landing-search-form" query={query} onQueryChange={onQueryChange} onSubmit={() => {
+      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then((destination) => window.location.assign(destination));
+    }} />
+  </section>;
 }
 
 function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCandidate; kind: "resident" | "potential" }) {
@@ -1249,8 +1258,8 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
         ? "structure-losses-only"
         : "activity-feeds-flow";
 
-  return <main className="app-shell">
-    <SearchHeader query={query} onQueryChange={setQuery} />
+  return <main className={`app-shell${report ? "" : " landing-shell"}`}>
+    {report ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
