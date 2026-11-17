@@ -97,7 +97,7 @@ def parse_solar_system(
         shattered,
         anchorable,
         thera,
-        thera or (anchorable and not shattered),
+        True,
         record.get("constellationID"),
         record.get("starID"),
         position_x,

@@ -46,8 +46,10 @@ def test_j105934_uses_the_ordinary_system_path():
 def test_shattered_c13_and_kspace_rules():
     shattered = parse_solar_system(record(visualEffect="SHATTEREDWORMHOLE_OVERLAY", disallowedAnchorCategories=[65]))
     c13 = parse_solar_system(record(wormholeClassID=13, disallowedAnchorCategories=[65]))
-    assert shattered and not shattered.residency_inference_allowed
-    assert c13 and not c13.residency_inference_allowed
+    assert shattered and shattered.is_shattered and not shattered.can_anchor_structures
+    assert shattered.residency_inference_allowed
+    assert c13 and c13.is_shattered and not c13.can_anchor_structures
+    assert c13.residency_inference_allowed
     assert parse_solar_system(record(regionID=10000002)) is None
 
 

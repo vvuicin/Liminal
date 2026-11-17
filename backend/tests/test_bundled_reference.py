@@ -19,6 +19,8 @@ def test_bundled_reference_covers_the_same_j_space_systems() -> None:
     thera = next(item for item in systems if item.solar_system_id == 31000005)
     assert thera.has_npc_stations is True
     assert thera.residency_inference_allowed is True
+    assert all(system.residency_inference_allowed for system in systems if system.is_shattered)
+    assert any(system.is_shattered and not system.can_anchor_structures for system in systems)
     assert anoik_provenance.source_version == "11"
     assert ccp_provenance.source_version == "3693310"
 

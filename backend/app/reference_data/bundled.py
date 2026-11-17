@@ -4,6 +4,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,7 @@ def load_bundled_ccp(path: Path | None = None) -> tuple[list[WormholeSystem], li
     if payload.get("build") != entry["source_version"]:
         raise ValueError("Bundled CCP build mismatch")
     systems = [WormholeSystem(**record) for record in payload["systems"]]
+    systems = [replace(system, residency_inference_allowed=True) for system in systems]
     classifications = [TypeClassification(**record) for record in payload["classifications"]]
     if len(systems) != 2604 or len({system.solar_system_id for system in systems}) != 2604:
         raise ValueError("Bundled CCP J-space system count mismatch")
