@@ -16,7 +16,6 @@ from app.residency.scoring import (
     DEFAULT_RESIDENCY_CONFIG,
     ConflictEvidence,
     CorporationDailyActivity,
-    EvictionEvidence,
     ResidencyDisposition,
     ResidencyScoringConfig,
     SystemEligibility,
@@ -116,7 +115,6 @@ def refresh_corporation_residency_scores(
             (first_day, as_of),
         )
         coverage_by_system = dict(cursor.fetchall())
-        eviction_by_candidate = _load_latest_eviction_evidence(cursor, ruleset_id)
 
         base_scores: dict[tuple[int, int], Any] = {}
         for corporation_id, activities in activities_by_corporation.items():
@@ -131,9 +129,6 @@ def refresh_corporation_residency_scores(
                     covered_days=coverage_by_system.get(system_id, 0),
                     as_of=as_of,
                     config=config,
-                    eviction_evidence=eviction_by_candidate.get(
-                        (corporation_id, system_id)
-                    ),
                 )
                 base_scores[(corporation_id, system_id)] = score
         established_residents = {
@@ -171,9 +166,6 @@ def refresh_corporation_residency_scores(
                     as_of=as_of,
                     config=config,
                     conflict_evidence=conflict_by_candidate.get(
-                        (corporation_id, system_id)
-                    ),
-                    eviction_evidence=eviction_by_candidate.get(
                         (corporation_id, system_id)
                     ),
                 )
@@ -215,37 +207,6 @@ def refresh_corporation_residency_scores(
     if commit:
         connection.commit()
     return MaterializationResult(as_of, config.version, len(rows))
-
-
-def _load_latest_eviction_evidence(
-    cursor: Any,
-    ruleset_id: str,
-) -> dict[tuple[int, int], EvictionEvidence]:
-    """Load only the latest permanent public assessment for each candidate.
-
-    A confirmed ``likely_evicted`` result suppresses current residency in the
-    pure scorer. All other states remain evidence only because a structure loss
-    or incomplete assessment must never erase a current-residency inference.
-    """
-    cursor.execute(
-        """SELECT DISTINCT ON (affected_corporation_id,solar_system_id)
-                  event_id,affected_corporation_id,solar_system_id,status,confidence,
-                  first_loss_at,last_loss_at,last_assessed_at
-             FROM eviction_events
-             WHERE affected_corporation_id IS NOT NULL AND ruleset_id=%s
-             ORDER BY affected_corporation_id,solar_system_id,
-                      last_assessed_at DESC NULLS LAST,last_loss_at DESC,event_id DESC""",
-        (ruleset_id,),
-    )
-    return {
-        (row[1], row[2]): EvictionEvidence(
-            status=row[3], confidence=float(row[4]), event_id=str(row[0]),
-            first_loss_at=row[5].date() if row[5] else None,
-            last_loss_at=row[6].date() if row[6] else None,
-            last_assessed_at=row[7].date() if row[7] else None,
-        )
-        for row in cursor.fetchall()
-    }
 
 
 def _load_potential_conflicts(

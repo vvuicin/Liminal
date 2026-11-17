@@ -7,7 +7,7 @@ import pytest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
 @pytest.mark.parametrize("reason",["destroyed_by_established_residents","destroyed_by_resident_alliance","unconfirmed_owner_opposed_local_alliance"])
 def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_days(monkeypatch, reason, algorithm):
     from app.api.routes import systems
@@ -62,6 +62,8 @@ def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_
             assert [r["corporation_id"] for r in report["potential_residents"]] == [21009776]
             assert [r["corporation_id"] for r in report["current_likely_residents"]] == [21009775]
             assert report["score_version"] == algorithm
+            assert "eviction_events" not in report
+            assert "eviction_assessment" not in report["current_likely_residents"][0]
             assert report["possible_past_residents"] == []
             assert len(report["historical_residents"]) == 4
             assert [(r["corporation_id"],r["status"]) for r in report["past_residents"]] == [

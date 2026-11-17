@@ -94,8 +94,6 @@ def test_failure_is_persisted_and_prevents_completed_status(monkeypatch) -> None
         if day == date(2026, 11, 13):
             raise RuntimeError("archive unavailable")
 
-    monkeypatch.setattr("app.history.bootstrap.refresh_structure_loss_correlations", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("app.history.bootstrap.refresh_eviction_events", lambda _: None)
     with pytest.raises(RuntimeError, match="archive unavailable"):
         rebuild_historical_foundation(
             connection, as_of=date(2026, 11, 14), config=config,
@@ -124,8 +122,6 @@ def test_missing_archive_is_replaced_by_next_older_available_day(monkeypatch) ->
     imported = []
     aggregated = []
     materialized = []
-    monkeypatch.setattr("app.history.bootstrap.refresh_structure_loss_correlations", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("app.history.bootstrap.refresh_eviction_events", lambda *_args, **_kwargs: None)
 
     def import_archive(_connection, _systems, day):
         imported.append(day)
@@ -157,8 +153,6 @@ def test_resume_skips_known_missing_day_and_extends_saved_range(monkeypatch) -> 
         stale_versions=("corp-residency-v9",),
     )
     imported = []
-    monkeypatch.setattr("app.history.bootstrap.refresh_structure_loss_correlations", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr("app.history.bootstrap.refresh_eviction_events", lambda *_args, **_kwargs: None)
 
     result = rebuild_historical_foundation(
         connection, as_of=date(2026, 11, 14), resume=True,

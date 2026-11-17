@@ -54,9 +54,9 @@ test("corporation residency keeps current homes prominent and links every status
   }));
   assert.match(html, /Current resident systems/);
   assert.match(html, /Resident/);
-  assert.match(html, /Potentially Evicted/);
+  assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
-  assert.match(html, /Likely Evicted/);
+  assert.match(html, /Past Resident/);
   assert.match(html, /Possible Past Resident/);
   assert.match(html, /80%/);
   assert.match(html, /15 Nov 2026/);
@@ -64,7 +64,7 @@ test("corporation residency keeps current homes prominent and links every status
     assert.match(html, new RegExp(`\\?system=${name}`));
   }
   assert.match(html, /Residency history/);
-  assert.match(html, /Eligible structure loss followed by covered inactivity/);
+  assert.doesNotMatch(html, /Eligible structure loss followed by covered inactivity/);
   assert.match(html, /No supporting activity after a covered observation window/);
   assert.doesNotMatch(html, /Ships|Fittings/);
 });
@@ -101,7 +101,8 @@ test("corporation report reuses System Search weekly cells with system links", (
           { solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
             status: "likely_moved_out", active_days: ["2026-11-14"], structure_loss_days: [] },
           { solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002",
-            status: "observed_activity", active_days: [], structure_loss_days: ["2026-11-15"] },
+            status: "observed_activity", active_days: [], structure_loss_days: ["2026-11-15"],
+            owned_structure_loss_days: [] },
         ],
       },
     },
@@ -113,6 +114,7 @@ test("corporation report reuses System Search weekly cells with system links", (
   assert.match(html, /href="\/\?system=J998002"/);
   assert.match(html, /11 Nov 2026 — 17 Nov 2026\n1 active day/);
   assert.match(html, /structure loss observed/);
+  assert.match(html, /supporting link, owned by another corporation/);
   assert.match(html, /Likely Moved Out/);
   assert.match(html, /Observed activity/);
   assert.doesNotMatch(html, /J998003/);

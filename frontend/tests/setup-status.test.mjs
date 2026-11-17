@@ -18,7 +18,7 @@ new Function("require", "module", "exports", compiled.code)(
   require, componentModule, componentModule.exports
 );
 const {
-  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity,
+  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
 } = componentModule.exports;
@@ -49,13 +49,13 @@ function candidate(overrides = {}) {
   };
 }
 
-test("occupancy keeps residency and shows a pending eviction assessment", () => {
+test("occupancy shows only residency even when a legacy assessment is present", () => {
   const html = renderToStaticMarkup(React.createElement(CandidateCard, {
     candidate: candidate({ eviction_assessment: { status: "possible_eviction", confidence: .6, last_assessed_at: "2026-11-16" } }),
     kind: "resident",
   }));
-  assert.match(html, /candidate-kicker">Resident<span aria-hidden="true"> - <\/span><span class="candidate-eviction-label">Potentially Evicted<\/span>/);
-  assert.doesNotMatch(html, /Eviction assessment|possible eviction/);
+  assert.match(html, /candidate-kicker">Resident<\/p>/);
+  assert.doesNotMatch(html, /Eviction|Evicted|eviction/);
 });
 
 test("returned residents do not show a historical eviction as today's assessment", () => {
@@ -207,7 +207,7 @@ test("occupancy combines resident confidence levels before past residents", () =
 test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
   assert.match(source, /<div className="report-layout">/);
   assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
-  assert.match(source, /<aside className={`report-sidebar \$\{sidebarActivityClass\}`} aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<EvictionIntelligence[\s\S]*?<\/aside>/);
+  assert.match(source, /<aside className={`report-sidebar \$\{sidebarActivityClass\}`} aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
   assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
   assert.match(styles, /\.report-sidebar \{[^}]*position: absolute[^}]*inset: 0 0 0 auto[^}]*height: auto[^}]*overflow: hidden/s);
   assert.match(styles, /\.report-sidebar \{[^}]*width: calc\(\(100% - 24px\) \/ 3\)/s);
@@ -243,7 +243,7 @@ test("activity timeline uses corporation residency labels", () => {
   });
 
   assert.deepEqual([...statuses.entries()], [
-    [1, "Possible Past Resident"], [2, "Likely Moved Out"], [3, "Likely Evicted"],
+    [1, "Possible Past Resident"], [2, "Likely Moved Out"], [3, "Past Resident"],
     [6, "Potential Resident"], [7, "Resident"],
   ]);
 });
@@ -272,8 +272,8 @@ test("occupancy cards and timeline share their complete current labels", () => {
   for (const [kind, eviction, expected] of [
     ["resident", null, "Resident"],
     ["potential", null, "Potential Resident"],
-    ["resident", "possible_eviction", "Resident - Potentially Evicted"],
-    ["potential", "possible_eviction", "Potential Resident - Potentially Evicted"],
+    ["resident", "possible_eviction", "Resident"],
+    ["potential", "possible_eviction", "Potential Resident"],
     ["resident", "likely_evicted", "Resident"],
   ]) {
     const row = candidate({ eviction_assessment: { status: eviction } });
@@ -308,7 +308,7 @@ test("potential residents retain the resident card anatomy and show precise rece
 test("past cards and timeline agree even when an older eviction event exists", () => {
   for (const [status, expected] of [
     ["likely_moved_out", "Likely Moved Out"],
-    ["likely_evicted", "Likely Evicted"],
+    ["likely_evicted", "Past Resident"],
     ["historical_last_observed", "Recorded"],
   ]) {
     const row = { corporation_id: 1, corporation_name: "Former local", status,
@@ -360,7 +360,7 @@ test("residents under possible eviction retain resident-first timeline ordering"
     timeline: { start_day: "2026-11-01", end_day: "2026-11-16", corporations: [
       { corporation_id: 1, corporation_name: "Visitor", active_days: ["2026-11-01", "2026-11-02"], structure_loss_days: [] },
       { corporation_id: 2, corporation_name: "Defender", active_days: ["2026-11-01"], structure_loss_days: [] },
-    ] }, statuses: new Map([[2, "Resident - Potentially Evicted"]]),
+    ] }, statuses: new Map([[2, "Resident"]]),
   }));
   assert.ok(html.indexOf("Defender") < html.indexOf("Visitor"));
   assert.doesNotMatch(html, /Resident - Potentially Evicted/);
@@ -376,7 +376,7 @@ test("timeline ends with today's seven-day window and keeps a partial oldest wee
   assert.deepEqual(cells.map((cell) => cell[1]), [
     "31 Oct 2026 — 2 Nov 2026: 1 active day",
     "3 Nov 2026 — 9 Nov 2026: 1 active day",
-    "10 Nov 2026 — 16 Nov 2026: 2 active days; structure loss observed",
+    "10 Nov 2026 — 16 Nov 2026: 2 active days; structure loss observed: owned by this corporation",
   ]);
   assert.match(cells[2][0], /activity-week structure-loss/);
   assert.match(html, /class="activity-archive-today" dateTime="2026-11-16"/);
@@ -397,7 +397,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
     timeline: {
       start_day: "2025-11-17", end_day: "2026-11-16",
       corporations: [
-        { corporation_id: 2, corporation_name: "Aurora Industries", active_days: ["2026-01-01"], structure_loss_days: ["2026-02-02"] },
+        { corporation_id: 2, corporation_name: "Aurora Industries", active_days: ["2026-01-01"], structure_loss_days: ["2026-02-02"], owned_structure_loss_days: [] },
         { corporation_id: 1, corporation_name: "Void Cartography", active_days: ["2025-12-17", "2026-11-16"], structure_loss_days: [] },
       ],
     },
@@ -411,7 +411,8 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /Archive/);
   assert.match(html, /class="activity-archive-today" dateTime="\d{4}-\d{2}-\d{2}"/);
   assert.match(html, /Active/);
-  assert.match(html, /Structure losses/);
+  assert.match(html, /Structure loss or support/);
+  assert.match(html, /supporting link, owned by another corporation/);
   assert.match(html, /Void Cartography/);
   assert.match(html, /Aurora Industries/);
   assert.ok(html.indexOf("Aurora Industries") < html.indexOf("Void Cartography"));
@@ -419,7 +420,7 @@ test("residency activity timeline maps weekly activity and structure losses by c
   assert.match(html, /activity-week active/);
   assert.match(html, /activity-week structure-loss/);
   assert.match(html, /data-tooltip="17 Nov 2025 — 17 Nov 2025\n0 active days"/);
-  assert.match(html, /data-tooltip="27 Jan 2026 — 2 Feb 2026\n0 active days · structure loss"/);
+  assert.match(html, /data-tooltip="27 Jan 2026 — 2 Feb 2026\n0 active days · structure loss observed: supporting link, owned by another corporation"/);
   assert.equal((html.match(/class="activity-week(?: |")/g) ?? []).length, 106);
   assert.match(styles, /\.activity-timeline \{[^}]*overflow: visible/s);
   assert.match(styles, /\.activity-timeline-table \{[^}]*overflow: visible/s);
@@ -516,10 +517,10 @@ test("dense result cards retain every evidence field with compact focus-safe sty
     kind: "resident",
   }));
 
-  for (const label of ["Timezone", "Typical activity", "Last active in system", "Resident conflict", "Eviction assessment"]) {
+  for (const label of ["Timezone", "Typical activity", "Last active in system", "Resident conflict"]) {
     assert.match(html, new RegExp(label));
   }
-  assert.equal((html.match(/<dt>/g) ?? []).length, 5);
+  assert.equal((html.match(/<dt>/g) ?? []).length, 4);
   assert.match(styles, /\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(styles, /\.result-card a:focus-visible,\s*\.result-card button:focus-visible\s*\{[^}]*outline-offset:\s*-2px/s);
   assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
@@ -743,7 +744,7 @@ test("right-side media keeps individual public kill pictures after their content
 });
 
 test("structure losses use the live killmail card format without eviction assessments", () => {
-  const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+  const html = renderToStaticMarkup(React.createElement(StructureLossesSection, {
     report: {
       observed_facts: { structure_losses: [{
         killmail_id: 99001, occurred_at: "2026-11-10T22:42:42Z",
@@ -780,7 +781,7 @@ test("sidebar kill lists use their full allocated panel height", () => {
 });
 
 test("section headings omit eyebrow labels and use the requested empty-state copy", () => {
-  const structureLossHtml = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+  const structureLossHtml = renderToStaticMarkup(React.createElement(StructureLossesSection, {
     report: { observed_facts: { structure_losses: [] }, eviction_events: [] },
   }));
 
@@ -793,7 +794,7 @@ test("section headings omit eyebrow labels and use the requested empty-state cop
 });
 
 test("structure loss cards keep a right-side placeholder when media IDs are missing", () => {
-  const html = renderToStaticMarkup(React.createElement(EvictionIntelligence, {
+  const html = renderToStaticMarkup(React.createElement(StructureLossesSection, {
     report: {
       observed_facts: { structure_losses: [{
         killmail_id: 99002, occurred_at: "2026-11-10T22:42:42Z",

@@ -56,7 +56,7 @@ function App() {
       <p className="setup-detail">{detail}</p>
       <div className="setup-progress-label"><span>Historical archive days</span><strong>{completed} / {required}</strong></div>
       <progress max={required} value={completed} aria-label="Historical archive days processed" />
-      <p className="setup-footnote">{percentComplete}% of archive days processed. Residency and eviction history may take longer to build. Search will appear here when setup is complete.</p>
+      <p className="setup-footnote">{percentComplete}% of archive days processed. Residency history may take longer to build. Search will appear here when setup is complete.</p>
     </section>
     <SiteFooter />
   </main>;
@@ -106,8 +106,8 @@ function AboutModal({ onClose }: { onClose: () => void }) {
     <section className="killmail-modal about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title" onMouseDown={(event) => event.stopPropagation()}>
       <header><div><p className="eyebrow">About Liminal</p><h2 id="about-modal-title">How Liminal works</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close about Liminal">×</button></header>
       <p className="about-intro">Liminal turns public killmails from wormhole space into a simple, evidence-based view of who may live in a system.</p>
-      <ol className="about-steps"><li>It collects public J-space combat and structure-loss records.</li><li>It groups repeated activity by corporation across days and weeks.</li><li>It labels evidence as Resident, Potential Resident, Past Resident, or an eviction-related status when the public record supports it.</li></ol>
-      <p className="about-note">Public killmails are incomplete. Liminal shows evidence and confidence, not certainty; a structure loss is not automatically an eviction.</p>
+      <ol className="about-steps"><li>It collects public J-space combat and structure-loss records.</li><li>It groups repeated activity by corporation across days and weeks.</li><li>It labels evidence as Resident, Potential Resident, Past Resident, when the public record supports it.</li></ol>
+      <p className="about-note">Public killmails are incomplete. Liminal shows evidence and confidence, not certainty; a structure loss alone does not establish residency.</p>
       <h3>Data sources</h3>
       <ul className="about-sources"><li><a href="https://developers.eveonline.com/" target="_blank" rel="noreferrer">CCP</a> — system, celestial, and type reference data.</li><li><a href="https://data.everef.net/" target="_blank" rel="noreferrer">EVE Ref</a> — historical daily killmail archives.</li><li><a href="https://anoik.is/" target="_blank" rel="noreferrer">Anoik.is</a> — wormhole classes, effects, and connection reference data.</li><li><a href="https://zkillboard.com/" target="_blank" rel="noreferrer">zKillboard</a> — current public combat updates and killmail links.</li></ul>
     </section>
@@ -136,7 +136,6 @@ type Candidate = {
   persistence: { active_days_required: number; active_weeks_required: number; last_active_day: string | null; days_since_last_active: number; max_inactive_gap_days: number; active_days_last_14: number };
   last_active_at: string | null;
   resident_conflict: { opposing_events: number; opposing_days: number; conflict_share: number; filter_applied: boolean };
-  eviction_assessment: { status: string | null; confidence: number | null; last_assessed_at: string | null };
   activity_window?: { timezone: string; start_hour_utc: number; end_hour_utc: number; observed_events: number } | null;
   limitations: { coverage_below_recommended: boolean; absence_is_not_evidence_of_absence: boolean };
   computed_at: string;
@@ -165,7 +164,7 @@ type CorporationReport = {
   history: CorporationHistoryEntry[];
   activity_timeline?: {
     start_day: string; end_day: string;
-    systems: { solar_system_id: number; j_name: string; system_url: string; status: string; active_days: string[]; structure_loss_days: string[] }[];
+    systems: { solar_system_id: number; j_name: string; system_url: string; status: string; active_days: string[]; structure_loss_days: string[]; owned_structure_loss_days?: string[] }[];
   };
 };
 
@@ -232,11 +231,10 @@ type SystemReport = {
   past_residents: SystemReport["historical_residents"];
   possible_past_residents: { corporation_id: number; corporation_name: string | null; structure_loss_count: number; first_loss_at: string; last_loss_at: string; tier_1_losses: number; tier_2_losses: number }[];
   observed_facts: { public_structure_loss_count: number; structure_losses: StructureLoss[] };
-  eviction_events: EvictionEvent[];
   activity_timeline: {
     start_day: string;
     end_day: string;
-    corporations: { corporation_id: number; corporation_name: string | null; active_days: string[]; structure_loss_days: string[] }[];
+    corporations: { corporation_id: number; corporation_name: string | null; active_days: string[]; structure_loss_days: string[]; owned_structure_loss_days?: string[] }[];
   };
   coverage: { covered_system_days: number; first_day: string | null; last_day: string | null; everef_system_days: number; r2z2_events: number };
   as_of: string | null;
@@ -270,7 +268,8 @@ type StructureLoss = {
   affected_corporation_id: number | null;
   affected_corporation_name: string | null;
   correlation_kind: string | null;
-  eligible_for_assessment: boolean | null;
+  residency_supported: boolean | null;
+  supported_corporation_ids: number[];
   victim_name: string | null;
   victim_corporation_name: string | null;
   ship_name: string | null;
@@ -279,18 +278,6 @@ type StructureLoss = {
   final_blow_corporation_name: string | null;
   final_blow_ship_name: string | null;
   total_value: number | null;
-};
-
-type EvictionEvent = {
-  event_id: string;
-  affected_corporation_id: number | null;
-  affected_corporation_name: string | null;
-  first_loss_at: string;
-  last_loss_at: string;
-  status: "structure_lost" | "assessment_pending" | "possible_eviction" | "likely_evicted" | "residency_maintained" | "uncertain";
-  confidence: number;
-  structure_loss_count: number;
-  last_assessed_at: string | null;
 };
 
 const LIVE_FEED_LIMIT = 24;
@@ -542,18 +529,14 @@ function residencyLabel(status: string) {
     case "resident": return "Resident";
     case "potential_resident": return "Potential Resident";
     case "likely_moved_out": return "Likely Moved Out";
-    case "likely_evicted": return "Likely Evicted";
+    case "likely_evicted": return "Past Resident"; // Frozen legacy rollback history only.
     case "possible_past_resident": return "Possible Past Resident";
     default: return "Recorded";
   }
 }
 
-function candidateStatusLabels(candidate: Candidate, kind: "resident" | "potential" | "visitor") {
-  return {
-    label: kind === "visitor" ? "Observed visitor" : residencyLabel(kind === "potential" ? "potential_resident" : "resident"),
-    warning: kind !== "visitor" && candidate.eviction_assessment.status === "possible_eviction"
-      ? evictionLabel("possible_eviction") : null,
-  };
+function candidateLabel(kind: "resident" | "potential" | "visitor") {
+  return kind === "visitor" ? "Observed visitor" : residencyLabel(kind === "potential" ? "potential_resident" : "resident");
 }
 
 function activityTimelineStatuses(report: SystemReport) {
@@ -564,8 +547,7 @@ function activityTimelineStatuses(report: SystemReport) {
   }
   for (const [candidates, kind] of [[report.potential_residents, "potential"], [report.current_likely_residents, "resident"]] as const) {
     for (const candidate of candidates) {
-      const { label, warning } = candidateStatusLabels(candidate, kind);
-      statuses.set(candidate.corporation_id, warning ? `${label} - ${warning}` : label);
+      statuses.set(candidate.corporation_id, candidateLabel(kind));
     }
   }
   return statuses;
@@ -624,7 +606,7 @@ function useDesktopTimelineVirtualization() {
   return enabled;
 }
 
-type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[] };
+type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[]; owned_structure_loss_days?: string[] };
 
 function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage }: {
   startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string;
@@ -644,6 +626,7 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     }
     const activeWeeks = new Set(activeDaysByWeek.keys());
     const structureLossWeeks = new Set(row.structure_loss_days.map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
+    const ownedLossWeeks = new Set((row.owned_structure_loss_days ?? row.structure_loss_days).map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
     return <div className="activity-timeline-row" role="row" key={row.id}>
       <strong role="cell" className={row.statusLabel ? "activity-timeline-row-with-status" : undefined}><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a>{row.statusLabel && <small className="activity-timeline-row-status">{row.statusLabel}</small>}</strong>
       <div className="activity-weeks" role="cell" aria-label={`${row.label} weekly activity`}>
@@ -651,15 +634,19 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
           const [weekStart, weekEnd] = timelineWeekBounds(startDay, endDay, week);
           const activeDays = activeDaysByWeek.get(week) ?? 0;
           const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
-          const lossLabel = structureLossWeeks.has(week) ? " · structure loss" : "";
+          const lossLabel = structureLossWeeks.has(week)
+            ? ownedLossWeeks.has(week)
+              ? " · structure loss observed: owned by this corporation"
+              : " · structure loss observed: supporting link, owned by another corporation"
+            : "";
           const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
-          return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${structureLossWeeks.has(week) ? "; structure loss observed" : ""}`} />;
+          return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${lossLabel.replace(" · ", "; ")}`} />;
         })}
       </div>
     </div>;
   };
   return <section className="activity-timeline" aria-label="Activity timeline">
-    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
+    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure loss or support</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label={tableLabel}>
       <div className="activity-timeline-columns" role="row"><span role="columnheader">{columnLabel}</span><span className="activity-archive-column" role="columnheader"><time dateTime={startDay.slice(0, 10)}>{timelineDateLabel(startDay)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {virtualizeRows
@@ -682,7 +669,7 @@ function ResidencyActivityTimeline({ timeline, statuses }: {
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={corporations.map((entry) => ({ id: entry.corporation_id, label: entry.corporation_name ?? "Corporation name pending",
       url: `https://zkillboard.com/corporation/${entry.corporation_id}/`, active_days: entry.active_days,
-      structure_loss_days: entry.structure_loss_days }))}
+      structure_loss_days: entry.structure_loss_days, owned_structure_loss_days: entry.owned_structure_loss_days }))}
     columnLabel="Corporation" tableLabel="Corporation activity by week" externalLinks />;
 }
 
@@ -690,7 +677,8 @@ function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<Corpo
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={timeline.systems.map((entry) => ({ id: entry.solar_system_id, label: entry.j_name,
       url: entry.system_url, statusLabel: entry.status === "observed_activity" ? "Observed activity" : residencyLabel(entry.status),
-      active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
+      active_days: entry.active_days, structure_loss_days: entry.structure_loss_days,
+      owned_structure_loss_days: entry.owned_structure_loss_days }))}
     columnLabel="System" tableLabel="Corporation activity by system and week"
     emptyMessage="No public J-space activity recorded in the retained archive." />;
 }
@@ -737,24 +725,15 @@ function CorporationImage({ corporationId }: { corporationId: number }) {
   return <img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=128`} alt="" loading="lazy" decoding="async" />;
 }
 
-function evictionLabel(status: string) {
-  if (status === "possible_eviction") return "Potentially Evicted";
-  if (status === "likely_evicted") return residencyLabel(status);
-  return status.replaceAll("_", " ");
-}
-
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
-  const { label, warning } = candidateStatusLabels(candidate, kind);
-  const isPotentiallyEvicted = warning !== null;
-  const evictionStatus = (kind !== "visitor" && candidate.eviction_assessment.status === "likely_evicted") || isPotentiallyEvicted
-    ? null : candidate.eviction_assessment.status;
+  const label = candidateLabel(kind);
   const activityWindow = candidate.activity_window;
   const lastActive = candidate.last_active_at
     ? relativeTime(candidate.last_active_at)
     : `${candidate.persistence.days_since_last_active}d ago`;
   return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
-    <div className="result-card-content"><p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} showMarker={false} /><dl className="evidence-grid">
-      <div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active in system</dt><dd>{lastActive}</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}{evictionStatus && <div><dt>Eviction assessment</dt><dd>{evictionLabel(evictionStatus)}</dd></div>}
+    <div className="result-card-content"><p className="candidate-kicker">{label}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} showMarker={false} /><dl className="evidence-grid">
+      <div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active in system</dt><dd>{lastActive}</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}
     </dl></div>
     <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /></div>
   </div></article>;
@@ -770,10 +749,10 @@ function HistoricalResidentCard({ resident }: { resident: SystemReport["historic
 }
 
 function PossiblePastResidentCard({ resident }: { resident: SystemReport["possible_past_residents"][number] }) {
-  return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates and eviction are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
+  return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
 }
 
-function EvictionIntelligence({ report }: { report: SystemReport }) {
+function StructureLossesSection({ report }: { report: SystemReport }) {
   const losses = report.observed_facts.structure_losses;
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -983,11 +962,11 @@ function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: 
 }
 
 function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCandidate; kind: "resident" | "potential" }) {
-  const { label, warning } = candidateStatusLabels(entry, kind);
+  const label = candidateLabel(kind);
   const support = entry.residency_evidence?.last_supporting_evidence ?? entry.persistence?.last_active_day;
   return <article className={`candidate-card ${kind} result-card corporation-system-card`}><div className="result-card-layout">
     <div className="result-card-content">
-      <p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p>
+      <p className="candidate-kicker">{label}</p>
       <h3><a href={entry.system_url}>{entry.j_name}</a></h3>
       <dl className="evidence-grid">
         <div><dt>Observed active days</dt><dd>{entry.active_days}</dd></div>
@@ -1000,7 +979,6 @@ function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCan
       </dl>
       {entry.residency_evidence?.structure_supported && <p className="result-card-note">Structure evidence supports this assessment, including for a quiet holding corporation.</p>}
       <p className="result-card-note">{kind === "resident" ? "Published resident assessment" : "Published potential resident assessment"} reflects the displayed activity, structure support and archive coverage in the active ruleset.</p>
-      {entry.eviction_assessment.status && !warning && entry.eviction_assessment.status !== "likely_evicted" && <p className="result-card-note">Eviction assessment: {evictionLabel(entry.eviction_assessment.status)}</p>}
       <p className="result-card-note">Evidence confidence is an assessment, not the probability of residency.</p>
     </div>
     <div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div>
@@ -1009,9 +987,7 @@ function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCan
 
 function departureExplanation(entry: CorporationHistoryEntry) {
   const reason = entry.departure_reason;
-  const explanation = reason === "eligible_structure_loss_and_inactivity"
-    ? "Eligible structure loss followed by covered inactivity."
-    : reason === "no_activity_after_covered_window"
+  const explanation = reason === "no_activity_after_covered_window"
       ? "No supporting activity after a covered observation window."
       : reason === "insufficient_coverage"
         ? "Available coverage was insufficient to maintain the earlier assessment."
@@ -1155,8 +1131,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
     || report.observed_facts.structure_losses.some((loss) =>
       (loss.owner_corporation_id && !loss.owner_corporation_name)
       || (loss.affected_corporation_id && !loss.affected_corporation_name))
-    || report.eviction_events.some((event) =>
-      event.affected_corporation_id && !event.affected_corporation_name));
+);
 
   useEffect(() => {
     if (!report || !unresolvedNames) return;
@@ -1241,7 +1216,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
         </div>
         <aside className={`report-sidebar ${sidebarActivityClass}`} aria-label="Activity feeds">
           <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
-          <EvictionIntelligence report={report} />
+          <StructureLossesSection report={report} />
         </aside>
       </div>
     </div>}
@@ -1251,7 +1226,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
 
 export {
   PredictiveSearchForm, SearchSuggestionList,
-  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
+  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from dataclasses import asdict
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import NAMESPACE_URL, uuid5
 
@@ -110,7 +109,7 @@ def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -142,7 +141,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
@@ -153,7 +152,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
     assessments = load_assessments(connection, as_of=as_of, config=config)
     now = datetime.now(UTC)
     first = as_of - timedelta(days=config.history_days - 1)
-    scores, histories, observations, events, links, correlations = [], [], [], [], [], {}
+    scores, histories, observations, correlations = [], [], [], {}
     excluded_homes = {}
     excluded_context = {}
     with connection.cursor() as q:
@@ -172,9 +171,9 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             disposition = {"resident": "resident_candidate", "potential_resident": "potential_resident"}.get(state, "visitor")
             # Compatibility numeric field measures rule evidence, never pilot size
             # or an asserted probability. Labels are driven by the pure rules.
-            score = (45. if e.get("ownership_only_eviction") else 80. if result.episodes
+            score = (80. if result.episodes
                      else 45. if state == "potential_resident" else min(40., e.get("active_days", 0) * 5.))
-            confidence = (.45 if e.get("ownership_only_eviction") else .8 if result.episodes else .45) * ratio
+            confidence = (.8 if result.episodes else .45) * ratio
             age = (as_of - result.last_activity).days if result.last_activity else config.history_days
             detail = e | {
                 "observed_activity": {"active_days": e.get("active_days", 0), "active_weeks": e.get("active_weeks", 0),
@@ -190,8 +189,6 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                 "resident_conflict": {"opposing_events": e.get("opposing_events", 0),
                     "opposing_days": e.get("opposing_days", 0), "conflict_share": e.get("opposing_share", 0)},
                 "resident_conflict_filter_applied": e.get("visitor_filter_applied", False),
-                "eviction_assessment": {"status": result.eviction_status,
-                    "confidence": confidence, "last_assessed_at": str(as_of)},
             }
             scores.append((cid, sid, config.version, score, confidence, 0.,
                 json.dumps({"disposition": disposition, "as_of": str(as_of), "evidence": detail,
@@ -205,36 +202,23 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                     json.dumps(detail | {"evidence_kind": episode.evidence_kind,
                                          "window_limited": episode.window_limited}), config.version,
                     episode.first_supported, episode.last_supported,
-                    "eligible_structure_loss_and_inactivity" if status == "likely_evicted" else "no_activity_after_covered_window" if ended else None,
+                    "no_activity_after_covered_window" if ended else None,
                     json.dumps({"detected_at": str(episode.departure_detected) if episode.departure_detected else None}),
                     as_of, ruleset_id))
             observations.append(("corporation", cid, sid, datetime.combine(as_of, time.min, UTC),
                 first, as_of, score, 0., score, confidence, state, covered, ratio,
                 json.dumps(detail), config.version, ruleset_id))
-            for campaign in result.campaigns:
-                eid = str(uuid5(NAMESPACE_URL, f"liminal-campaign:{ruleset_id}:{sid}:{cid}:{campaign.first_loss}:{campaign.losses[0]}"))
-                rationale = {"attribution": campaign.attribution, "attacker_corporation_ids": sorted(campaign.attackers),
-                    "attacker_alliance_ids": sorted(campaign.alliances), "parameters": asdict(config),
-                    "latest_occupancy_evidence": str(result.last_supported), "individual_assessment": True,
-                    "confidence_is_probability": False,
-                    "detected_at": str(campaign.detected_at) if campaign.detected_at else None}
-                events.append((eid, cid, sorted(campaign.owners), sid, campaign.first_loss, campaign.last_loss,
-                    campaign.status, confidence, json.dumps(rationale), now, ruleset_id))
-                links.extend((eid, kid, ruleset_id) for kid in campaign.losses)
-                for kid in campaign.losses:
-                    prior = correlations.get(kid)
-                    # Legacy public loss row has one correlation slot. Preserve all
-                    # affected corporations in rationale and in per-corp events.
-                    if prior is None:
-                        correlations[kid] = [cid, [cid], campaign.attribution]
-                    else:
-                        prior[1].append(cid)
-                        if cid in campaign.owners:
-                            prior[0] = cid
-                            prior[2] = "direct_owner"
+            for kid, attribution in result.home_loss_support.items():
+                prior = correlations.get(kid)
+                if prior is None:
+                    correlations[kid] = [cid, [cid], attribution]
+                else:
+                    prior[1].append(cid)
+                    if attribution == "direct_owner":
+                        prior[0], prior[2] = cid, attribution
     with connection.cursor() as q:
         # All mutations remain inside the caller's transaction and this ruleset.
-        for table in ["eviction_assessments", "eviction_event_structure_losses", "eviction_events", "structure_loss_correlations"]:
+        for table in ["structure_loss_correlations"]:
             q.execute(f"DELETE FROM {table} WHERE ruleset_id=%s", (ruleset_id,))
         q.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s AND config_version=%s", (ruleset_id, config.version))
         q.execute("DELETE FROM residency_history WHERE ruleset_id=%s AND entity_type='corporation' AND config_version=%s", (ruleset_id, config.version))
@@ -252,10 +236,6 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
               ON CONFLICT(entity_type,entity_id,solar_system_id,observed_at,config_version,ruleset_id)
               DO UPDATE SET score=EXCLUDED.score,confidence=EXCLUDED.confidence,disposition=EXCLUDED.disposition,
               evidence=EXCLUDED.evidence,everef_covered_days=EXCLUDED.everef_covered_days,coverage_ratio=EXCLUDED.coverage_ratio""", observations)
-        if events:
-            execute_values(q, """INSERT INTO eviction_events(event_id,affected_corporation_id,structure_owner_corp_ids,
-              solar_system_id,first_loss_at,last_loss_at,status,confidence,rationale,last_assessed_at,ruleset_id) VALUES %s""", events)
-            execute_values(q, "INSERT INTO eviction_event_structure_losses(event_id,killmail_id,ruleset_id) VALUES %s", links)
         if correlations or excluded_homes:
             execute_values(q, """INSERT INTO structure_loss_correlations(killmail_id,affected_corporation_id,
               correlation_kind,eligible_for_assessment,rationale,computed_at,ruleset_id) VALUES %s""",

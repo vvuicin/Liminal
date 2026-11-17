@@ -181,7 +181,7 @@ def test_late_source_revision_restarts_candidate_before_promotion(monkeypatch) -
             connection, ruleset_id="test-late", archive_count=2,
             observation_interval_days=1,
         )
-        assert result.promoted and first_day_calls == 4
+        assert result.promoted and first_day_calls == 2
         cursor.execute(
             """SELECT run.source_revision,fact.revision
                FROM historical_replay_runs AS run

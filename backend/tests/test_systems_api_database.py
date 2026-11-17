@@ -296,6 +296,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
             "corporation_name": None,
             "active_days": [item.isoformat() for item in activity_days] + ["2026-10-29", "2026-10-30"],
             "structure_loss_days": [],
+            "owned_structure_loss_days": [],
         }
     ]
     displayed_ids = {
@@ -331,7 +332,7 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     assert set(candidate) == {
         "corporation_id", "corporation_name", "alliance", "score", "confidence", "disposition",
         "active_days", "active_weeks", "unique_pilots", "local_losses", "coverage",
-        "persistence", "resident_conflict", "eviction_assessment", "activity_window", "last_active_at", "limitations", "computed_at",
+        "persistence", "resident_conflict", "activity_window", "last_active_at", "limitations", "computed_at",
     }
 
     empty_response = client.get("/api/v1/systems/J111112")

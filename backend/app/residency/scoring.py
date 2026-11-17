@@ -134,22 +134,6 @@ class ConflictEvidence:
     maximum_events_in_week: int = 0
 
 
-@dataclass(frozen=True)
-class EvictionEvidence:
-    """Latest public eviction conclusion for a corporation/system pair.
-
-    This is a classification guard, not a numeric score input: the residency
-    score remains the transparent three-factor activity calculation.
-    """
-
-    status: str
-    confidence: float
-    event_id: str
-    first_loss_at: date | None = None
-    last_loss_at: date | None = None
-    last_assessed_at: date | None = None
-
-
 def load_default_config() -> ResidencyScoringConfig:
     """Load the checked-in, versioned scoring parameters once at startup."""
     config_path = Path(__file__).with_name("default_config.json")
@@ -170,7 +154,6 @@ def score_corporation_system(
     as_of: date | None = None,
     config: ResidencyScoringConfig = DEFAULT_RESIDENCY_CONFIG,
     conflict_evidence: ConflictEvidence | None = None,
-    eviction_evidence: EvictionEvidence | None = None,
 ) -> ResidencyScore:
     """Score one candidate from activity days, unique pilots, and local losses only."""
     relevant = [item for item in activities if item.corporation_id == corporation_id]
@@ -189,7 +172,7 @@ def score_corporation_system(
         "local_losses": metrics["local_losses"],
     }
     evidence = _evidence(
-        metrics, coverage_ratio, config, conflict_evidence, eviction_evidence
+        metrics, coverage_ratio, config, conflict_evidence
     )
 
     if corporation_id < NPC_CORPORATION_CUTOFF:
@@ -215,14 +198,9 @@ def score_corporation_system(
     )
     if conflict_suppresses_residency:
         evidence["resident_conflict_filter_applied"] = True
-    eviction_suppresses_current_residency = (
-        eviction_evidence is not None and eviction_evidence.status == "likely_evicted"
-    )
-    if eviction_suppresses_current_residency:
-        evidence["eviction_assessment"]["suppresses_current_residency"] = True
     disposition = (
         ResidencyDisposition.VISITOR
-        if eviction_suppresses_current_residency or conflict_suppresses_residency
+        if conflict_suppresses_residency
         else ResidencyDisposition.RESIDENT_CANDIDATE
         if score_qualified and _persistence_met(metrics, config)
         else ResidencyDisposition.POTENTIAL_RESIDENT if potential
@@ -365,7 +343,6 @@ def _conflict_filter_matches(
 def _evidence(
     metrics: dict[str, int | date | None], coverage_ratio: float,
     config: ResidencyScoringConfig, conflict: ConflictEvidence | None,
-    eviction: EvictionEvidence | None,
 ) -> dict[str, object]:
     return {
         "observed_activity": {
@@ -399,18 +376,7 @@ def _evidence(
                 4,
             ),
         },
-        "eviction_assessment": {
-            "status": eviction.status if eviction else None,
-            "confidence": round(eviction.confidence, 4) if eviction else None,
-            "event_id": eviction.event_id if eviction else None,
-            "first_loss_at": eviction.first_loss_at.isoformat()
-            if eviction and eviction.first_loss_at else None,
-            "last_loss_at": eviction.last_loss_at.isoformat()
-            if eviction and eviction.last_loss_at else None,
-            "last_assessed_at": eviction.last_assessed_at.isoformat()
-            if eviction and eviction.last_assessed_at else None,
-            "suppresses_current_residency": False,
-        },
+
     }
 
 

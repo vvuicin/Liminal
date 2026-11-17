@@ -137,25 +137,6 @@ while running:
     score_slot = (now.date(), now.hour, now.minute // 15)
     if now.minute % 15 == 0 and last_score_slot != score_slot:
         last_score_slot = score_slot
-        # Establish the current versioned score snapshot before correlating
-        # holding-corp losses to residents.
-        subprocess.run(
-            ["python", "-m", "app.cli.refresh_residency_scores"],
-            check=False,
-            env=os.environ.copy(),
-        )
-        subprocess.run(
-            ["python", "-m", "app.cli.refresh_structure_loss_correlations"],
-            check=False,
-            env=os.environ.copy(),
-        )
-        subprocess.run(
-            ["python", "-m", "app.cli.refresh_eviction_events"],
-            check=False,
-            env=os.environ.copy(),
-        )
-        # Re-materialize immediately so a confirmed likely eviction cannot
-        # remain in the public current-resident snapshot for another interval.
         subprocess.run(
             ["python", "-m", "app.cli.refresh_residency_scores"],
             check=False,

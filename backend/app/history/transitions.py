@@ -63,8 +63,6 @@ def apply_observation(
             covered_inactive_days=covered_inactive_days,
             uncovered_days=episode.uncovered_days,
         )
-    if observation.eligible_eviction and observation.likely_evicted:
-        return _close(episode, HistoryStatus.LIKELY_EVICTED, DepartureReason.ELIGIBLE_STRUCTURE_LOSS_AND_INACTIVITY)
     return _close(episode, HistoryStatus.LIKELY_MOVED_OUT, DepartureReason.NO_ACTIVITY_AFTER_COVERED_WINDOW)
 
 

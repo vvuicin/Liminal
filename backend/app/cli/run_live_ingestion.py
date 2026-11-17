@@ -13,8 +13,6 @@ from urllib.request import Request, urlopen
 import psycopg2
 
 from app.activity.aggregates import aggregate_day
-from app.evictions.materialize import refresh_structure_loss_correlations
-from app.evictions.materialize_events import refresh_eviction_events
 from app.history.materialize import materialize_history_as_of
 from app.history.prune import prune_history_window
 from app.history.ruleset_pointer import previous_ruleset_id, resolve_ruleset_id
@@ -56,9 +54,6 @@ def refresh_pending_live_aggregates(db: object) -> None:
 
 def refresh_history_after_archive_catchup(db: object, *, as_of: date) -> None:
     """Advance departure state only after a completed EVE Ref reconciliation."""
-    refresh_corporation_residency_scores(db, as_of=as_of)
-    refresh_structure_loss_correlations(db)
-    refresh_eviction_events(db)
     materialize_history_as_of(db, as_of=as_of)
     cutoff = archive_window_start(db)
     prune_history_window(db, cutoff, resolve_ruleset_id(db, None))

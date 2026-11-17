@@ -16,6 +16,8 @@ def prune_history_window(
     Source evidence is retained separately until maintenance runs.
     """
     with connection.cursor() as cursor:
+        # Retired tables can still contain the frozen previous projection.
+        # Expire those rows safely without computing new assessments.
         cursor.execute(
             """DELETE FROM eviction_assessments AS assessment
                USING eviction_events AS event

@@ -16,14 +16,12 @@ def resident_observation(day: date) -> HistoryObservation:
     )
 
 
-def inactive_observation(day: date, *, covered: bool = True, likely_evicted: bool = False) -> HistoryObservation:
+def inactive_observation(day: date, *, covered: bool = True) -> HistoryObservation:
     return HistoryObservation(
         observed_at=day,
         is_resident=False,
         has_qualifying_activity=False,
         everef_covered=covered,
-        eligible_eviction=likely_evicted,
-        likely_evicted=likely_evicted,
     )
 
 
@@ -70,15 +68,3 @@ def test_inadequate_coverage_marks_historical_last_observed_when_window_expires(
     assert episode.status is HistoryStatus.HISTORICAL_LAST_OBSERVED
     assert episode.departure_reason is DepartureReason.INSUFFICIENT_COVERAGE
     assert episode.valid_to == START
-
-
-def test_eligible_likely_eviction_after_covered_window_closes_as_likely_evicted() -> None:
-    episode = apply_observation(None, resident_observation(START))
-    for offset in range(1, 22):
-        episode = apply_observation(
-            episode,
-            inactive_observation(START + timedelta(days=offset), likely_evicted=True),
-        )
-
-    assert episode.status is HistoryStatus.LIKELY_EVICTED
-    assert episode.departure_reason is DepartureReason.ELIGIBLE_STRUCTURE_LOSS_AND_INACTIVITY

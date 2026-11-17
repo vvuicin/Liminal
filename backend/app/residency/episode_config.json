@@ -1,5 +1,5 @@
 {
-  "version": "corp-residency-v17",
+  "version": "corp-residency-v18",
   "history_days": 365,
   "activity_window_days": 90,
   "potential_days": 5,
@@ -14,12 +14,11 @@
   "continuation_dense_days": 3,
   "resident_recency_days": 60,
   "departure_days": 90,
-  "eviction_inactivity_days": 60,
   "minimum_coverage_ratio": 0.9,
-  "campaign_lookback_days": 30,
+  "operation_lookback_days": 30,
   "association_window_days": 30,
-  "campaign_gap_days": 14,
-  "campaign_max_days": 90,
+  "operation_gap_days": 14,
+  "operation_max_days": 90,
   "structure_support_days": 180,
   "holding_minimum_homes": 2,
   "visitor_window_days": 90,
@@ -27,11 +26,7 @@
   "visitor_minimum_days": 3,
   "visitor_opposing_share": 0.7,
   "alliance_evidence_days": 90,
-  "recovery_window_days": 30,
-  "recovery_days": 2,
-  "recovery_weeks": 2,
-  "recovery_span_days": 14,
-  "campaign_attacker_minimum_events": 5,
-  "campaign_attacker_minimum_days": 3,
-  "campaign_attacker_minimum_homes": 1
+  "operation_attacker_minimum_events": 5,
+  "operation_attacker_minimum_days": 3,
+  "operation_attacker_minimum_homes": 1
 }

@@ -70,5 +70,5 @@ def load_setup_status(connection) -> SetupStatus:
     if status == "failed":
         return SetupStatus("needs_attention", failure or "Historical import needs attention", completed, required)
     if completed >= required:
-        return SetupStatus("building_history", "Building residency and eviction history", completed, required)
+        return SetupStatus("building_history", "Building residency history", completed, required)
     return SetupStatus("downloading_archives", "Downloading historical combat archives", completed, required)

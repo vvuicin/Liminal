@@ -4,7 +4,6 @@ from app.residency.scoring import (
     DEFAULT_RESIDENCY_CONFIG,
     ConflictEvidence,
     CorporationDailyActivity,
-    EvictionEvidence,
     ResidencyDisposition,
     SystemEligibility,
     score_corporation_system,
@@ -106,39 +105,8 @@ def test_potential_resident_allows_an_irregular_gap_when_90_day_evidence_is_sust
     assert result.disposition is ResidencyDisposition.POTENTIAL_RESIDENT
 
 
-def test_confirmed_eviction_suppresses_current_residency_without_changing_score() -> None:
-    start = date(2026, 8, 20)
-    observations = [
-        activity(start + timedelta(days=offset), losses=1, pilots=(1, 2, 3))
-        for offset in (0, 7, 14, 21, 28, 35, 42, 49)
-    ]
-    baseline = score(observations)
-    evicted = score_corporation_system(
-        corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
-        activities=observations, eligibility=eligible_system(), covered_days=90,
-        eviction_evidence=EvictionEvidence(
-            status="likely_evicted", confidence=.8, event_id="event-1",
-        ),
-    )
-    assert baseline.disposition is ResidencyDisposition.RESIDENT_CANDIDATE
-    assert evicted.score == baseline.score
-    assert evicted.disposition is ResidencyDisposition.VISITOR
-    assert evicted.evidence["eviction_assessment"]["suppresses_current_residency"] is True
 
 
-def test_non_final_eviction_assessments_do_not_suppress_residency() -> None:
-    start = date(2026, 8, 20)
-    observations = [
-        activity(start + timedelta(days=offset), losses=1, pilots=(1, 2, 3))
-        for offset in (0, 7, 14, 21, 28, 35, 42, 49)
-    ]
-    for status in ("structure_lost", "assessment_pending", "possible_eviction", "uncertain", "residency_maintained"):
-        result = score_corporation_system(
-            corporation_id=PLAYER_CORP, solar_system_id=HOME_SYSTEM,
-            activities=observations, eligibility=eligible_system(), covered_days=90,
-            eviction_evidence=EvictionEvidence(status=status, confidence=.5, event_id="event-1"),
-        )
-        assert result.disposition is ResidencyDisposition.RESIDENT_CANDIDATE
 
 
 def test_six_opposing_kills_in_a_week_remove_a_likely_resident_candidate() -> None:

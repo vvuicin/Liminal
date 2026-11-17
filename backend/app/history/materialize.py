@@ -196,22 +196,8 @@ def _close_inactive_history(cursor: Any, as_of: date, *, ruleset_id: str = "lega
         covered_days = cursor.fetchone()[0]
         if covered_days < 21:
             continue
-        likely_evicted = False
-        if entity_type == "corporation":
-            cursor.execute(
-                """SELECT EXISTS(
-                     SELECT 1 FROM eviction_events
-                     WHERE affected_corporation_id=%s AND solar_system_id=%s
-                       AND ruleset_id=%s
-                       AND status='likely_evicted')""",
-                (entity_id, system_id, ruleset_id),
-            )
-            likely_evicted = cursor.fetchone()[0]
-        status = "likely_evicted" if likely_evicted else "likely_moved_out"
-        reason = (
-            "eligible_structure_loss_and_inactivity"
-            if likely_evicted else "no_activity_after_covered_window"
-        )
+        status = "likely_moved_out"
+        reason = "no_activity_after_covered_window"
         cursor.execute(
             """UPDATE residency_history SET status=%s,valid_to=last_observed_at,
                  departure_reason=%s,departure_evidence=%s::jsonb,
