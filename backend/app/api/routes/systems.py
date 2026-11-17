@@ -65,6 +65,8 @@ def suggest_systems(q: str = Query(min_length=2, max_length=80)) -> dict[str, An
     query = q.strip()
     if len(query) < 2:
         raise HTTPException(status_code=422, detail="Enter at least two characters")
+    if query.isascii() and query.isdecimal() and len(query) <= 6:
+        query = f"J{query}"
     literal = query.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     prefix = f"{literal}%"
     with connect_database() as connection, connection.cursor() as cursor:

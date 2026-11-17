@@ -60,7 +60,10 @@ def suggest_search(q: str = Query(min_length=2, max_length=80)) -> dict[str, Any
 def search(q: str = Query(min_length=2, max_length=80)) -> dict[str, Any]:
     """Retain corporation fragment and exact public lookup on explicit submission."""
     systems = suggest_systems(q)
-    corporations = search_corporations(q)
+    query = q.strip()
+    corporations = ({"matches": [], "lookup_status": "local"}
+                    if query.isascii() and query.isdecimal() and len(query) <= 6
+                    else search_corporations(q))
     matches, trimmed = _combine_results(systems["matches"], corporations["matches"])
     return {
         "matches": matches,

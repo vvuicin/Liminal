@@ -66,3 +66,24 @@ def test_suggestions_cap_combined_results_and_report_more(monkeypatch):
     assert {row["kind"] for row in response.json()["matches"]} == {"system", "corporation"}
     assert response.json()["has_more"] is True
     assert TestClient(app).get("/api/v1/search/suggest", params={"q": "j"}).status_code == 422
+
+
+def test_bare_six_digit_system_search_skips_corporation_id_lookup(monkeypatch):
+    system = {"solar_system_id": 31002119, "j_name": "J211908",
+              "anoik_name": None, "system_url": "/?system=J211908"}
+    monkeypatch.setattr(search_routes, "suggest_systems", lambda q: {
+        "matches": [system], "has_more": False})
+    monkeypatch.setattr(search_routes, "suggest_corporations", lambda q: {
+        "matches": [], "has_more": False})
+    monkeypatch.setattr(search_routes, "search_corporations", lambda q: (_ for _ in ()).throw(
+        AssertionError("six-digit J-code must not be treated as a corporation ID")))
+
+    client = TestClient(app)
+    suggestion = client.get("/api/v1/search/suggest", params={"q": "211908"})
+    submitted = client.get("/api/v1/search", params={"q": "211908"})
+
+    expected = {"kind": "system", "id": 31002119, "label": "J211908",
+                "detail": "ID 31002119", "href": "/?system=J211908"}
+    assert suggestion.status_code == submitted.status_code == 200
+    assert suggestion.json()["matches"] == [expected]
+    assert submitted.json()["matches"] == [expected]

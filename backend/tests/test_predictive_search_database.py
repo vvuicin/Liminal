@@ -79,6 +79,8 @@ def test_system_suggestions_match_case_insensitive_j_code_and_thera_prefixes(mon
         assert [(row["solar_system_id"], row["j_name"]) for row in lower.json()["matches"]] == [
             (31009301, "J876543"), (31009302, "J876544"),
         ]
+        assert [row["j_name"] for row in client.get(
+            "/api/v1/systems/suggest", params={"q": "876543"}).json()["matches"]] == ["J876543"]
         assert (31009304, "Thera") in [
             (row["solar_system_id"], row["j_name"])
             for row in client.get("/api/v1/systems/suggest", params={"q": "th"}).json()["matches"]

@@ -885,7 +885,8 @@ async function resolveSubmittedSearch(query: string, search: typeof fetch = fetc
     if (!response.ok) return resultsUrl;
     const result = await response.json() as { matches: SearchSuggestion[]; has_more: boolean };
     const exactMatches = result.matches.filter((match) =>
-      match.label.localeCompare(term, undefined, { sensitivity: "accent" }) === 0 || String(match.id) === term,
+      match.label.localeCompare(term, undefined, { sensitivity: "accent" }) === 0 || String(match.id) === term ||
+      (match.kind === "system" && /^\d{6}$/.test(term) && match.label.toUpperCase() === `J${term}`),
     );
     if (exactMatches.length === 1) return exactMatches[0].href;
     if (!result.has_more && result.matches.length === 1) return result.matches[0].href;

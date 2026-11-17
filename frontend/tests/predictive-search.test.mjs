@@ -32,6 +32,13 @@ test("submitting a unique partial match opens its report and ambiguous input kee
   assert.equal(await resolveSubmittedSearch("k1", ambiguous), "/?q=k1");
 });
 
+test("submitting a six-digit J-code without J opens its system report", async () => {
+  const system = { kind: "system", id: 31002119, label: "J211908", detail: "ID 31002119", href: "/?system=J211908" };
+  const corporation = { kind: "corporation", id: 29990001, label: "211908 Trading", detail: "ID 29990001", href: "/?corporation=29990001" };
+  const search = async () => ({ ok: true, json: async () => ({ matches: [system, corporation], has_more: false }) });
+  assert.equal(await resolveSubmittedSearch("211908", search), system.href);
+});
+
 test("corporation suggestions show selectable prefix results and a narrowing hint", () => {
   const html = renderToStaticMarkup(React.createElement(SearchSuggestionList, {
     id: "entity-search-suggestions", label: "Search suggestions", activeIndex: 0,
