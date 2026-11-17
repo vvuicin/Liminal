@@ -34,7 +34,7 @@ test("corporation search keeps similar local names separate and shows cached tic
   assert.match(html, /\?corporation=29991002/);
 });
 
-test("corporation residency uses the system report's occupancy and past resident sections", () => {
+test("corporation residency labels current and former systems", () => {
   const current = {
     corporation_id: 29992001, solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
     disposition: "resident_candidate", score: 80, confidence: .8,
@@ -54,14 +54,14 @@ test("corporation residency uses the system report's occupancy and past resident
       history: [{ j_name: "J998001", system_url: "/?system=J998001", status: "likely_moved_out", valid_from: "2026-01-01", valid_to: "2026-03-01", departure_reason: "no_activity_after_covered_window" }],
     },
   }));
-  assert.match(html, /<h2>Occupancy<\/h2>/);
-  assert.match(html, /<h2>Past residents<\/h2>/);
+  assert.match(html, /<h2>Currently resides<\/h2>/);
+  assert.match(html, /<h2>Previously resided<\/h2>/);
   assert.match(html, /<h2>Possible past residents<\/h2>/);
   assert.doesNotMatch(html, /<h2>Current resident systems<\/h2>|<h2>Potential resident systems<\/h2>|<h2>Past residency<\/h2>/);
   assert.ok(html.indexOf('class="candidate-card resident') < html.indexOf('class="candidate-card potential'));
-  assert.ok(html.indexOf('<h2>Occupancy</h2>') < html.indexOf('<h2>Past residents</h2>'));
+  assert.ok(html.indexOf('<h2>Currently resides</h2>') < html.indexOf('<h2>Previously resided</h2>'));
   assert.match(html, /class="report-main corporation-report-sections"/);
-  assert.match(html, /<h2>Occupancy<\/h2>[\s\S]*?<div class="result-grid">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?<div class="result-grid">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
   assert.match(html, /Resident/);
   assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
@@ -93,8 +93,8 @@ test("current and potential homes share an overflow window while past homes use 
     potential_resident_systems: [{ ...candidate, solar_system_id: 31009803, j_name: "J998003", system_url: "/?system=J998003" }],
     past_resident_systems: [past(1), past(2), past(3)], possible_past_resident_systems: [],
   } }));
-  assert.match(html, /<h2>Occupancy<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Occupancy"/);
-  assert.match(html, /<h2>Past residents<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Past residents"/);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Currently resides"/);
+  assert.match(html, /<h2>Previously resided<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Previously resided"/);
   assert.equal((html.match(/class="result-grid is-scrollable"/g) ?? []).length, 2);
 });
 
