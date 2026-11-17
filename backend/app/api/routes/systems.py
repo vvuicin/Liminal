@@ -323,17 +323,10 @@ def system_report(
         for loss in structure_losses:
             if loss["occurred_at"] > recent_interactions_as_of:
                 continue
-            corporation_id = (
-                loss["affected_corporation_id"]
-                or loss["owner_corporation_id"]
-            )
+            corporation_id = loss["owner_corporation_id"]
             if corporation_id is None:
                 continue
-            corporation_name = (
-                loss["affected_corporation_name"]
-                if loss["affected_corporation_id"]
-                else loss["owner_corporation_name"]
-            )
+            corporation_name = loss["owner_corporation_name"]
             timeline_names.setdefault(corporation_id, corporation_name)
             timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
             structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
@@ -350,9 +343,6 @@ def system_report(
                 timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
                 continue
             timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 2), 2)
-            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
-                event["last_loss_at"].date()
-            )
         timeline_corporation_ids = sorted(
             timeline_names,
             key=lambda corporation_id: (

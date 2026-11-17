@@ -131,7 +131,7 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
     systems_by_name = {
         "J998001": 31009801, "J998002": 31009802, "J998003": 31009803,
         "J998004": 31009804, "J998005": 31009805,
-        "J998006": 31009806,
+        "J998006": 31009806, "J998007": 31009807,
     }
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
@@ -212,10 +212,11 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             cursor.execute(
                 """INSERT INTO corp_system_daily(corporation_id,solar_system_id,day)
                    VALUES (%s,%s,'2026-11-14'),(%s,%s,'2026-11-16'),
-                          (%s,%s,'2026-11-14')""",
+                          (%s,%s,'2026-11-14'),(%s,%s,'2026-11-15')""",
                 (corporation_id, systems_by_name["J998001"],
                  corporation_id, systems_by_name["J998002"],
-                 corporation_id, systems_by_name["J998003"]),
+                 corporation_id, systems_by_name["J998003"],
+                 corporation_id, systems_by_name["J998007"]),
             )
             cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (ruleset,))
             connection.commit()
@@ -232,15 +233,19 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                 ("J998004", "likely_evicted")]
             assert [entry["j_name"] for entry in report["possible_past_resident_systems"]] == ["J998005"]
             timeline = report["activity_timeline"]
-            assert {entry["j_name"] for entry in timeline["systems"]} == {"J998001", "J998002"}
-            assert timeline["systems"] == [
-                {"solar_system_id": systems_by_name["J998001"], "j_name": "J998001",
-                 "system_url": "/?system=J998001", "active_days": ["2026-11-14"],
-                 "structure_loss_days": []},
-                {"solar_system_id": systems_by_name["J998002"], "j_name": "J998002",
-                 "system_url": "/?system=J998002", "active_days": ["2026-11-16"],
-                 "structure_loss_days": ["2026-11-15"]},
-            ]
+            timeline_by_system = {entry["j_name"]: entry for entry in timeline["systems"]}
+            assert {name: entry["status"] for name, entry in timeline_by_system.items()} == {
+                "J998001": "resident_candidate", "J998002": "resident_candidate",
+                "J998003": "potential_resident", "J998004": "likely_evicted",
+                "J998005": "possible_past_resident", "J998007": "observed_activity",
+            }
+            assert timeline_by_system["J998001"]["active_days"] == ["2026-11-14"]
+            assert timeline_by_system["J998002"]["active_days"] == ["2026-11-16"]
+            assert timeline_by_system["J998002"]["structure_loss_days"] == ["2026-11-15"]
+            assert timeline_by_system["J998003"]["active_days"] == ["2026-11-14"]
+            assert timeline_by_system["J998004"]["active_days"] == []
+            assert timeline_by_system["J998005"]["structure_loss_days"] == ["2026-07-01"]
+            assert timeline_by_system["J998007"]["active_days"] == ["2026-11-15"]
             assert [entry["status"] for entry in report["history"] if entry["j_name"] == "J998001"] == [
                 "current_resident", "likely_moved_out"]
             for system_name in ("J998001", "J998002", "J998003"):
@@ -254,6 +259,13 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             assert not any(entry["j_name"] == "J998001" for entry in report["past_resident_systems"])
             assert not any(entry["j_name"] == "J998004" for entry in report["current_resident_systems"])
             assert not any(entry["j_name"] == "J998006" for entry in report["past_resident_systems"])
+            cursor.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s", (ruleset,))
+            connection.commit()
+            former_only = TestClient(app).get(f"/api/v1/corporations/{corporation_id}").json()
+            assert former_only["current_resident_systems"] == []
+            assert {entry["j_name"] for entry in former_only["activity_timeline"]["systems"]} >= {
+                "J998004", "J998007",
+            }
         finally:
             connection.rollback()
             cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (previous_ruleset,))

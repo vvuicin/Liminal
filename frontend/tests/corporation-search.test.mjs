@@ -99,9 +99,9 @@ test("corporation report reuses System Search weekly cells with system links", (
       activity_timeline: {
         start_day: "2026-11-09", end_day: "2026-11-17", systems: [
           { solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
-            active_days: ["2026-11-14"], structure_loss_days: [] },
+            status: "likely_moved_out", active_days: ["2026-11-14"], structure_loss_days: [] },
           { solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002",
-            active_days: [], structure_loss_days: ["2026-11-15"] },
+            status: "observed_activity", active_days: [], structure_loss_days: ["2026-11-15"] },
         ],
       },
     },
@@ -113,7 +113,21 @@ test("corporation report reuses System Search weekly cells with system links", (
   assert.match(html, /href="\/\?system=J998002"/);
   assert.match(html, /11 Nov 2026 — 17 Nov 2026\n1 active day/);
   assert.match(html, /structure loss observed/);
+  assert.match(html, /Likely Moved Out/);
+  assert.match(html, /Observed activity/);
   assert.doesNotMatch(html, /J998003/);
+});
+
+test("corporation with no public activity still shows an empty timeline", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationReportSections, {
+    report: {
+      corporation_id: 29992002, current_resident_systems: [], potential_resident_systems: [],
+      past_resident_systems: [], possible_past_resident_systems: [], history: [],
+      activity_timeline: { start_day: "2026-11-09", end_day: "2026-11-17", systems: [] },
+    },
+  }));
+  assert.match(html, /Activity timeline/);
+  assert.match(html, /No public J-space activity recorded/);
 });
 
 test("system corporation cards open the corporation report", () => {

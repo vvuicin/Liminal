@@ -165,7 +165,7 @@ type CorporationReport = {
   history: CorporationHistoryEntry[];
   activity_timeline?: {
     start_day: string; end_day: string;
-    systems: { solar_system_id: number; j_name: string; system_url: string; active_days: string[]; structure_loss_days: string[] }[];
+    systems: { solar_system_id: number; j_name: string; system_url: string; status: string; active_days: string[]; structure_loss_days: string[] }[];
   };
 };
 
@@ -538,6 +538,7 @@ function timelineDateLabel(value: string) {
 function residencyLabel(status: string) {
   switch (status) {
     case "current_resident":
+    case "resident_candidate":
     case "resident": return "Resident";
     case "potential_resident": return "Potential Resident";
     case "likely_moved_out": return "Likely Moved Out";
@@ -623,15 +624,18 @@ function useDesktopTimelineVirtualization() {
   return enabled;
 }
 
-type WeeklyTimelineRow = { id: number; label: string; url: string; active_days: string[]; structure_loss_days: string[] };
+type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[] };
 
-function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false }: {
-  startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean;
+function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage }: {
+  startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string;
 }) {
   const weekCount = Math.ceil((Date.parse(`${endDay.slice(0, 10)}T00:00:00Z`) - Date.parse(`${startDay.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
   const today = endDay.slice(0, 10);
   const virtualizeRows = useDesktopTimelineVirtualization();
-  if (!rows.length || !Number.isFinite(weekCount) || weekCount < 1) return null;
+  if (!Number.isFinite(weekCount) || weekCount < 1) return null;
+  if (!rows.length) return emptyMessage
+    ? <section className="activity-timeline" aria-label="Activity timeline"><div className="activity-timeline-heading"><h2>Activity timeline</h2></div><p className="section-empty">{emptyMessage}</p></section>
+    : null;
   const renderRow = (row: WeeklyTimelineRow) => {
     const activeDaysByWeek = new Map<number, number>();
     for (const day of row.active_days) {
@@ -641,7 +645,7 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     const activeWeeks = new Set(activeDaysByWeek.keys());
     const structureLossWeeks = new Set(row.structure_loss_days.map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
     return <div className="activity-timeline-row" role="row" key={row.id}>
-      <strong role="cell"><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a></strong>
+      <strong role="cell" className={row.statusLabel ? "activity-timeline-row-with-status" : undefined}><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a>{row.statusLabel && <small className="activity-timeline-row-status">{row.statusLabel}</small>}</strong>
       <div className="activity-weeks" role="cell" aria-label={`${row.label} weekly activity`}>
         {Array.from({ length: weekCount }, (_, week) => {
           const [weekStart, weekEnd] = timelineWeekBounds(startDay, endDay, week);
@@ -685,8 +689,10 @@ function ResidencyActivityTimeline({ timeline, statuses }: {
 function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<CorporationReport["activity_timeline"]> }) {
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={timeline.systems.map((entry) => ({ id: entry.solar_system_id, label: entry.j_name,
-      url: entry.system_url, active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
-    columnLabel="System" tableLabel="Corporation activity by system and week" />;
+      url: entry.system_url, statusLabel: entry.status === "observed_activity" ? "Observed activity" : residencyLabel(entry.status),
+      active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
+    columnLabel="System" tableLabel="Corporation activity by system and week"
+    emptyMessage="No public J-space activity recorded in the retained archive." />;
 }
 
 function percent(value: number) { return `${Math.round(value * 100)}%`; }
