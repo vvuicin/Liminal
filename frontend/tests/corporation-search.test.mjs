@@ -12,7 +12,7 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchResults, CorporationReportSections, CorporationSearchView, CorporationIdentity } = module.exports;
+const { UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CorporationIdentity } = module.exports;
 
 const setup = {
   phase: "ready", message: "Ready", completed_days: 365, required_days: 365,
@@ -21,11 +21,11 @@ const setup = {
 };
 
 test("corporation search keeps similar local names separate and shows cached ticker", () => {
-  const html = renderToStaticMarkup(React.createElement(CorporationSearchResults, {
+  const html = renderToStaticMarkup(React.createElement(UnifiedSearchResults, {
     matches: [
-      { corporation_id: 29991001, name: "Quiet Holders", ticker: "QHLD", source: "local" },
-      { corporation_id: 29991002, name: "Quiet Hunters", ticker: null, source: "local" },
-    ], lookupStatus: "local",
+      { kind: "corporation", id: 29991001, label: "Quiet Holders", detail: "[QHLD] · ID 29991001", href: "/?corporation=29991001" },
+      { kind: "corporation", id: 29991002, label: "Quiet Hunters", detail: "ID 29991002", href: "/?corporation=29991002" },
+    ], lookupStatus: "local", hasMore: false,
   }));
   assert.match(html, /Quiet Holders/);
   assert.match(html, /Quiet Hunters/);
