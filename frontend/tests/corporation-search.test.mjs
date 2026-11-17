@@ -118,7 +118,7 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /No current or potential resident systems/);
   assert.match(html, /No past resident systems/);
   assert.match(html, /class="report-layout corporation-report-layout"/);
-  assert.match(html, /class="report-sidebar activity-feeds-flow"/);
+  assert.match(html, /class="report-sidebar"/);
   assert.match(html, /<h2>Recent activity<\/h2>/);
   assert.match(html, /<h2>Structure losses<\/h2>/);
   assert.match(html, /Observed J-space combat may be absent/);

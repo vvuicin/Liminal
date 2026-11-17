@@ -214,7 +214,7 @@ test("occupancy combines resident confidence levels before past residents", () =
 test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
   assert.match(source, /<div className="report-layout">/);
   assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
-  assert.match(source, /<aside className={`report-sidebar \$\{sidebarActivityClass\}`} aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
+  assert.match(source, /<aside className="report-sidebar" aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
   assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
   assert.match(styles, /\.report-sidebar \{[^}]*position: absolute[^}]*inset: 0 0 0 auto[^}]*height: auto[^}]*overflow: hidden/s);
   assert.match(styles, /\.report-sidebar \{[^}]*width: calc\(\(100% - 24px\) \/ 3\)/s);
@@ -222,19 +222,13 @@ test("report places residency results and timeline in the wide pane beside compa
   assert.match(styles, /\.report-sidebar \.live-kill \{[^}]*min-height: 96px/);
 });
 
-test("sidebar activity feeds fill the timeline height while balancing only when both overflow", () => {
-  assert.match(source, /const recentActivityCount = report\?\.recent_interactions\.reduce\(/);
-  assert.match(source, /const structureLossCount = report\?\.observed_facts\.structure_losses\.length \?\? 0;/);
-  assert.match(source, /const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2\s*\? "balanced-activity-feeds"[\s\S]*?recentActivityCount > 0 && structureLossCount === 0\s*\? "recent-activity-only"[\s\S]*?recentActivityCount === 0 && structureLossCount > 0\s*\? "structure-losses-only"[\s\S]*?: "activity-feeds-flow";/);
-  assert.match(source, /className={`report-sidebar \$\{sidebarActivityClass\}`}/);
-  assert.match(styles, /\.report-sidebar \{[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
-  assert.match(styles, /\.report-sidebar\.balanced-activity-feeds \{ grid-template-rows: minmax\(0, 1fr\) minmax\(0, 1fr\); \}/);
-  assert.match(styles, /\.report-sidebar\.recent-activity-only \{ grid-template-rows: minmax\(0, 1fr\) auto; \}/);
-  assert.match(styles, /\.report-sidebar\.recent-activity-only \.visitors \.live-feed-list \{ flex: 1; \}/);
-  assert.match(styles, /\.report-sidebar\.structure-losses-only \{ grid-template-rows: auto minmax\(0, 1fr\); \}/);
-  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.live-feed-list \{ flex: 0 0 auto; \}/);
-  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.structure-losses \.live-feed-list \{ flex: 1; \}/);
-  assert.match(styles, /\.report-sidebar\.activity-feeds-flow \.visitors \.live-feed-list\.is-scrollable \{ max-height: calc\(var\(--result-card-height\) \* 2 \+ var\(--result-gap\)\); \}/);
+test("sidebar activity feeds use available height before scrolling", () => {
+  assert.match(source, /<aside className="report-sidebar" aria-label="Activity feeds">/g);
+  assert.match(styles, /\.report-sidebar \{[^}]*display: flex;[^}]*flex-direction: column;/);
+  assert.match(styles, /\.report-sidebar \.section-block \{[^}]*flex: 0 0 auto;/);
+  assert.match(styles, /\.report-sidebar \.section-block:has\(\.live-feed-list\.is-scrollable\) \{ flex: 0 1 auto; \}/);
+  assert.match(styles, /\.report-sidebar \.live-feed-list \{[^}]*flex: 0 1 auto;/);
+  assert.doesNotMatch(styles, /\.report-sidebar\.activity-feeds-flow \.visitors \.live-feed-list\.is-scrollable \{ max-height:/);
 });
 
 test("activity timeline uses corporation residency labels", () => {

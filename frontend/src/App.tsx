@@ -1139,15 +1139,6 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   }, [selectedId, report?.corporation_id]);
 
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
-  const recentActivityCount = report?.recent_activity_total ?? 0;
-  const structureLossCount = report?.observed_facts?.structure_losses.length ?? 0;
-  const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2
-    ? "balanced-activity-feeds"
-    : recentActivityCount > 0 && structureLossCount === 0
-      ? "recent-activity-only"
-      : recentActivityCount === 0 && structureLossCount > 0
-        ? "structure-losses-only"
-        : "activity-feeds-flow";
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
@@ -1156,7 +1147,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />
-        <aside className={`report-sidebar ${sidebarActivityClass}`} aria-label="Activity feeds">
+        <aside className="report-sidebar" aria-label="Activity feeds">
           <CorporationRecentActivitySection report={report} />
           <StructureLossesSection report={report} context="corporation" />
         </aside>
@@ -1281,16 +1272,6 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
   const pastResidents = report?.past_residents ?? [];
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
-  const recentActivityCount = report?.recent_interactions.reduce((count, interaction) => count + interaction.killmails.length, 0) ?? 0;
-  const structureLossCount = report?.observed_facts.structure_losses.length ?? 0;
-  const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2
-    ? "balanced-activity-feeds"
-    : recentActivityCount > 0 && structureLossCount === 0
-      ? "recent-activity-only"
-      : recentActivityCount === 0 && structureLossCount > 0
-        ? "structure-losses-only"
-        : "activity-feeds-flow";
-
   return <main className={`app-shell${report ? "" : " landing-shell"}`}>
     {report ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
@@ -1306,7 +1287,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
           <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
           {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
         </div>
-        <aside className={`report-sidebar ${sidebarActivityClass}`} aria-label="Activity feeds">
+        <aside className="report-sidebar" aria-label="Activity feeds">
           <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
           <StructureLossesSection report={report} />
         </aside>
