@@ -1074,8 +1074,9 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
 
 function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const pilots = (profile?.top_pilots ?? []).slice(0, 10);
+  const scrollable = pilots.length > 2;
   return <section className="section-block corporation-top-pilots"><div className="section-heading"><div><h2>Top pilots</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{pilots.length} PILOT{pilots.length === 1 ? "" : "S"}</span></div>
-    {pilots.length ? <ol className="top-activity-list">{pilots.map((pilot, index) => <li key={pilot.character_id}>
+    {pilots.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top pilots" : undefined}>{pilots.map((pilot, index) => <li key={pilot.character_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
       <div className="top-activity-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
@@ -1086,8 +1087,9 @@ function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["
 
 function CorporationTopShipsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const ships = (profile?.top_ships ?? []).slice(0, 10);
+  const scrollable = ships.length > 2;
   return <section className="section-block corporation-top-ships"><div className="section-heading"><div><h2>Top ships</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{ships.length} SHIP{ships.length === 1 ? "" : "S"}</span></div>
-    {ships.length ? <ol className="top-activity-list">{ships.map((ship, index) => <li key={ship.ship_type_id}>
+    {ships.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top ships" : undefined}>{ships.map((ship, index) => <li key={ship.ship_type_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/types/${ship.ship_type_id}/render?size=64`} alt="" loading="lazy" decoding="async" />
       <div className="top-activity-identity"><a href={`https://zkillboard.com/ship/${ship.ship_type_id}/`} target="_blank" rel="noreferrer">{ship.name}</a><span>Last observed {formatDate(ship.last_active_at, true)} UTC</span></div>
