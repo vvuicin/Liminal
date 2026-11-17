@@ -180,6 +180,7 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.match(html, /\?character=30000000|zkillboard\.com\/character\/30000000/);
   assert.match(html, /zkillboard\.com\/ship\/10000/);
   assert.doesNotMatch(html, /Pilot 11|Pilot 12|Ship 11|Ship 12/);
+  assert.match(styles, /--top-activity-card-height:\s*74px/);
   assert.match(styles, /\.top-activity-list\.is-scrollable\s*\{[^}]*max-height:\s*var\(--top-activity-window-height\)[^}]*overflow-y:\s*auto/s);
   assert.match(styles, /\.top-activity-list li\s*\{[^}]*height:\s*var\(--top-activity-card-height\)/s);
 });
