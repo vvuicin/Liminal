@@ -363,6 +363,20 @@ test("past resident cards fall back to their final episode date when no last act
   assert.match(html, /<dt>Resident until<\/dt><dd>1 Feb 2026<\/dd>/);
 });
 
+test("possible past resident cards use the shared residency-card anatomy", () => {
+  const html = renderToStaticMarkup(React.createElement(PossiblePastResidentCard, {
+    resident: {
+      corporation_id: 2, corporation_name: "Uncertain owner", structure_loss_count: 1,
+      tier_1_losses: 1, tier_2_losses: 0, first_loss_at: "2026-01-01", last_loss_at: "2026-01-01",
+    },
+  }));
+
+  assert.match(html, /class="candidate-card possible-past-resident result-card"/);
+  assert.match(html, /class="result-card-layout"/);
+  assert.match(html, /class="result-card-image corporation-logo"/);
+  assert.doesNotMatch(html, /class="status-square"/);
+});
+
 test("residents under possible eviction retain resident-first timeline ordering", () => {
   const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
     timeline: { start_day: "2026-11-01", end_day: "2026-11-16", corporations: [
