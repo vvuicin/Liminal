@@ -880,14 +880,16 @@ function CorporationSearchResults({ matches, lookupStatus }: { matches: Corporat
 
 type SearchSuggestion = { id: number; label: string; detail: string; href: string };
 
-function SearchSuggestionList({ id, label, suggestions, activeIndex, hasMore, onActivate }: {
+function SearchSuggestionList({ id, label, suggestions, activeIndex, hasMore, onActivate, onSelect }: {
   id: string; label: string; suggestions: SearchSuggestion[]; activeIndex: number;
-  hasMore: boolean; onActivate: (index: number) => void;
+  hasMore: boolean; onActivate: (index: number) => void; onSelect: (suggestion: SearchSuggestion) => void;
 }) {
   return <div id={id} className="search-suggestions" role="listbox" aria-label={label}>
     {suggestions.map((suggestion, index) => <a key={suggestion.id} id={`${id}-${index}`}
       role="option" aria-selected={index === activeIndex} className={`search-suggestion${index === activeIndex ? " is-active" : ""}`}
-      href={suggestion.href} onMouseEnter={() => onActivate(index)}>
+      href={suggestion.href} onMouseEnter={() => onActivate(index)}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => { event.preventDefault(); onSelect(suggestion); }}>
       <strong>{suggestion.label}</strong><small>{suggestion.detail}</small>
     </a>)}
     {hasMore && <p className="search-suggestions-more">Keep typing to narrow results</p>}
@@ -906,6 +908,12 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
   const listId = `${inputId}-suggestions`;
   const label = kind === "system" ? "System" : "Corporation";
   const showSuggestions = isOpen && query.trim().length >= 2 && suggestions.length > 0;
+
+  function selectSuggestion(suggestion: SearchSuggestion) {
+    onQueryChange(suggestion.label);
+    setIsOpen(false);
+    window.location.assign(suggestion.href);
+  }
 
   useEffect(() => {
     const term = query.trim();
@@ -950,7 +958,7 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
       setActiveIndex((index) => (index <= 0 ? suggestions.length : index) - 1);
     } else if (event.key === "Enter" && activeIndex >= 0) {
       event.preventDefault();
-      window.location.assign(suggestions[activeIndex].href);
+      selectSuggestion(suggestions[activeIndex]);
     }
   }
 
@@ -965,7 +973,7 @@ function PredictiveSearchForm({ kind, query, onQueryChange, onSubmit, isBusy, in
         onFocus={() => setIsOpen(true)} onKeyDown={handleKeyDown} placeholder={placeholder}
         autoComplete="off" spellCheck={false} maxLength={80} />
       {showSuggestions && <SearchSuggestionList id={listId} label={`${label} suggestions`}
-        suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} />}
+        suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} onSelect={selectSuggestion} />}
     </div><button type="submit" disabled={isBusy}>{isBusy ? (kind === "system" ? "SCANNING…" : "SEARCHING…") : buttonLabel}</button></div>
   </form>;
 }
@@ -1029,7 +1037,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   initialReport?: CorporationReport | null; initialProfile?: CorporationProfile | null;
 }) {
   const selectedId = initialCorporationId ?? (typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("corporation")) || null : null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialProfile?.name ?? initialReport?.corporation_name ?? "");
   const [matches, setMatches] = useState<CorporationMatch[] | null>(null);
   const [lookupStatus, setLookupStatus] = useState("");
   const [report, setReport] = useState<CorporationReport | null>(initialReport);
@@ -1037,6 +1045,11 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   const [reportError, setReportError] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  const selectedName = profile?.name ?? report?.corporation_name;
+
+  useEffect(() => {
+    if (selectedId && selectedName) setQuery((current) => current || selectedName);
+  }, [selectedId, selectedName]);
 
   useEffect(() => {
     if (!selectedId) return;
