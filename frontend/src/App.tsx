@@ -167,6 +167,7 @@ type CorporationReport = {
     lookback_days: number;
     activity_window: Candidate["activity_window"];
     top_pilots: { character_id: number; name: string | null; killmail_count: number; active_days: number; last_active_at: string }[];
+    top_ships: { ship_type_id: number; name: string; killmail_count: number; active_days: number; last_active_at: string }[];
   };
   current_resident_systems: CorporationSystemCandidate[];
   potential_resident_systems: CorporationSystemCandidate[];
@@ -1052,7 +1053,7 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{report.past_resident_systems.length} RECORDED</span></div>
       {report.past_resident_systems.length ? <ResultGrid count={report.past_resident_systems.length} label="Previously resided">{report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
     {report.possible_past_resident_systems.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_resident_systems.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_resident_systems.length} label="Possible past residents">{report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid></section>}
-    <CorporationTopPilotsSection profile={report.activity_profile} />
+    <div className="corporation-top-activity"><CorporationTopPilotsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
   </div>;
 }
@@ -1060,12 +1061,24 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
 function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const pilots = (profile?.top_pilots ?? []).slice(0, 10);
   return <section className="section-block corporation-top-pilots"><div className="section-heading"><div><h2>Top pilots</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{pilots.length} PILOT{pilots.length === 1 ? "" : "S"}</span></div>
-    {pilots.length ? <ol className="top-pilots-list">{pilots.map((pilot, index) => <li key={pilot.character_id}>
-      <span className="top-pilot-rank">{String(index + 1).padStart(2, "0")}</span>
+    {pilots.length ? <ol className="top-activity-list">{pilots.map((pilot, index) => <li key={pilot.character_id}>
+      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-pilot-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
-      <div className="top-pilot-activity"><strong>{pilot.killmail_count.toLocaleString()} killmails</strong><span>{pilot.active_days} active day{pilot.active_days === 1 ? "" : "s"}</span></div>
+      <div className="top-activity-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
+      <div className="top-activity-count"><strong>{pilot.killmail_count.toLocaleString()} killmails</strong><span>{pilot.active_days} active day{pilot.active_days === 1 ? "" : "s"}</span></div>
     </li>)}</ol> : <p className="section-empty">No pilot activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
+  </section>;
+}
+
+function CorporationTopShipsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
+  const ships = (profile?.top_ships ?? []).slice(0, 10);
+  return <section className="section-block corporation-top-ships"><div className="section-heading"><div><h2>Top ships</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{ships.length} SHIP{ships.length === 1 ? "" : "S"}</span></div>
+    {ships.length ? <ol className="top-activity-list">{ships.map((ship, index) => <li key={ship.ship_type_id}>
+      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
+      <img src={`https://images.evetech.net/types/${ship.ship_type_id}/render?size=64`} alt="" loading="lazy" decoding="async" />
+      <div className="top-activity-identity"><a href={`https://zkillboard.com/ship/${ship.ship_type_id}/`} target="_blank" rel="noreferrer">{ship.name}</a><span>Last observed {formatDate(ship.last_active_at, true)} UTC</span></div>
+      <div className="top-activity-count"><strong>{ship.killmail_count.toLocaleString()} killmails</strong><span>{ship.active_days} active day{ship.active_days === 1 ? "" : "s"}</span></div>
+    </li>)}</ol> : <p className="section-empty">No ship activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
   </section>;
 }
 

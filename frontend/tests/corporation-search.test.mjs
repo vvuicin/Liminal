@@ -124,10 +124,15 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /Observed J-space combat may be absent/);
 });
 
-test("corporation header and top pilots show observed J-space activity", () => {
+test("corporation header and paired top pilots and ships show observed J-space activity", () => {
   const topPilots = Array.from({ length: 12 }, (_, index) => ({
     character_id: 30000000 + index, name: `Pilot ${index + 1}`,
     killmail_count: 24 - index, active_days: 12 - index,
+    last_active_at: "2026-11-17T12:00:00Z",
+  }));
+  const topShips = Array.from({ length: 12 }, (_, index) => ({
+    ship_type_id: 10000 + index, name: `Ship ${index + 1}`,
+    killmail_count: 30 - index, active_days: 14 - index,
     last_active_at: "2026-11-17T12:00:00Z",
   }));
   const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
@@ -140,18 +145,22 @@ test("corporation header and top pilots show observed J-space activity", () => {
       activity_profile: { lookback_days: 90, activity_window: {
         timezone: "EUTZ", start_hour_utc: 16, end_hour_utc: 22,
         observed_events: 42,
-      }, top_pilots: topPilots },
+      }, top_pilots: topPilots, top_ships: topShips },
     },
   }));
   const header = html.slice(html.indexOf('class="corporation-hero"'), html.indexOf('</section>', html.indexOf('class="corporation-hero"')));
   assert.match(header, /Timezone<\/dt><dd>EUTZ<\/dd>/);
   assert.match(header, /Typical activity<\/dt><dd>16:00–22:00<\/dd>/);
   assert.match(html, /<h2>Top pilots<\/h2>/);
+  assert.match(html, /class="corporation-top-activity"[\s\S]*?<h2>Top pilots<\/h2>[\s\S]*?<h2>Top ships<\/h2>/);
   assert.match(html, /Last 90 days · Public J-space/);
   assert.ok(html.indexOf("Pilot 1") < html.indexOf("Pilot 2"));
+  assert.ok(html.indexOf("Ship 1") < html.indexOf("Ship 2"));
   assert.match(html, /24 killmails/);
+  assert.match(html, /30 killmails/);
   assert.match(html, /\?character=30000000|zkillboard\.com\/character\/30000000/);
-  assert.doesNotMatch(html, /Pilot 11|Pilot 12/);
+  assert.match(html, /zkillboard\.com\/ship\/10000/);
+  assert.doesNotMatch(html, /Pilot 11|Pilot 12|Ship 11|Ship 12/);
 });
 
 test("corporation profile stays in the header and owned public losses use system feed cards", () => {

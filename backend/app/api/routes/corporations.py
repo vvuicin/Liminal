@@ -28,6 +28,7 @@ SUGGESTION_LIMIT = 20
 RECENT_ACTIVITY_LIMIT = 24
 ACTIVITY_PROFILE_DAYS = 90
 TOP_PILOT_LIMIT = 10
+TOP_SHIP_LIMIT = 10
 
 
 @router.get("/corporations/suggest")
@@ -247,6 +248,24 @@ def _load_corporation_activity_profile(
         (start, observed_at, corporation_id, TOP_PILOT_LIMIT),
     )
     pilots = cursor.fetchall()
+    cursor.execute(
+        """SELECT participant.ship_type_id,ship.type_name,
+                  count(DISTINCT (participant.killmail_id,participant.occurred_at)) AS killmail_count,
+                  count(DISTINCT (participant.occurred_at AT TIME ZONE 'UTC')::date) AS active_days,
+                  max(participant.occurred_at) AS last_active_at
+           FROM killmail_participants AS participant
+           JOIN eve_type_classifications AS ship ON ship.type_id=participant.ship_type_id
+           WHERE participant.occurred_at >= %s AND participant.occurred_at <= %s
+             AND COALESCE(participant.event_corporation_id,
+                          participant.corporation_id)=%s
+             AND ship.category_id=6 AND NOT ship.is_pod
+           GROUP BY participant.ship_type_id,ship.type_name
+           ORDER BY killmail_count DESC,active_days DESC,last_active_at DESC,
+                    participant.ship_type_id
+           LIMIT %s""",
+        (start, observed_at, corporation_id, TOP_SHIP_LIMIT),
+    )
+    ships = cursor.fetchall()
     return {
         "lookback_days": ACTIVITY_PROFILE_DAYS,
         "activity_window": ({
@@ -260,6 +279,11 @@ def _load_corporation_activity_profile(
             "killmail_count": row[2], "active_days": row[3],
             "last_active_at": row[4],
         } for row in pilots[:TOP_PILOT_LIMIT]],
+        "top_ships": [{
+            "ship_type_id": row[0], "name": row[1],
+            "killmail_count": row[2], "active_days": row[3],
+            "last_active_at": row[4],
+        } for row in ships[:TOP_SHIP_LIMIT]],
     }
 
 
