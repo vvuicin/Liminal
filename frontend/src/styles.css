@@ -220,17 +220,8 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .corporation-system-card .evidence-grid dt, .corporation-system-card .evidence-grid dd { overflow: visible; text-overflow: clip; white-space: normal; }
 .corporation-report-sections .candidate-card { min-height: 0; }
 .corporation-system-card h3 { margin: 0 0 12px; font: 500 23px/1.2 var(--font-display); }
-.corporation-system-card h3 a, .corporation-history-list a { color: var(--hud-ink); text-decoration: none; }
-.corporation-system-card h3 a:hover, .corporation-history-list a:hover { color: var(--hud-accent); }
+.corporation-system-card h3 a { color: var(--hud-ink); text-decoration: none; }
+.corporation-system-card h3 a:hover { color: var(--hud-accent); }
 .corporation-system-card .result-card-placeholder { display: grid; width: 64px; height: 64px; place-items: center; color: var(--hud-accent); font-size: 30px; }
-.corporation-history { border-top: 1px solid var(--hud-hairline); padding-top: 14px; }
-.corporation-history summary { cursor: pointer; color: var(--hud-accent); font: 500 13px/1.4 var(--font-display); }
-.corporation-history-list { display: grid; gap: 8px; margin-top: 16px; }
-.corporation-history-list p { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; margin: 0; border: 1px solid var(--hud-hairline-soft); padding: 10px 12px; font-size: 11px; }
-.corporation-history-list strong { color: var(--hud-cool); font-weight: 500; }
-.corporation-history-list span { color: var(--hud-steel); }
-.corporation-history-entry { border: 1px solid var(--hud-hairline-soft); }
-.corporation-history-entry p { border: 0; }
-.corporation-history-entry small { display: block; padding: 0 12px 10px; color: var(--hud-ink-dim); font-size: 11px; line-height: 1.4; }
 @media (max-width: 900px) { .corporation-profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .masthead { flex-wrap: wrap; padding: 12px 0; } .masthead-search { order: 3; width: 100%; } }
-@media (max-width: 600px) { .corporation-hero { grid-template-columns: minmax(0, 1fr) 72px; padding: 16px; } .corporation-hero > img { width: 72px; height: 72px; } .corporation-profile-grid { grid-template-columns: 1fr 1fr; gap: 14px; } .corporation-history-list p { grid-template-columns: 1fr; gap: 4px; } .corporation-report-sections .result-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .corporation-hero { grid-template-columns: minmax(0, 1fr) 72px; padding: 16px; } .corporation-hero > img { width: 72px; height: 72px; } .corporation-profile-grid { grid-template-columns: 1fr 1fr; gap: 14px; } .corporation-report-sections .result-grid { grid-template-columns: 1fr; } }

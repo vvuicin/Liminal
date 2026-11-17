@@ -63,9 +63,8 @@ test("corporation residency keeps current homes prominent and links every status
   for (const name of ["J998001", "J998002", "J998003", "J998004"]) {
     assert.match(html, new RegExp(`\\?system=${name}`));
   }
-  assert.match(html, /Residency history/);
+  assert.doesNotMatch(html, /Residency history/);
   assert.doesNotMatch(html, /Eligible structure loss followed by covered inactivity/);
-  assert.match(html, /No supporting activity after a covered observation window/);
   assert.doesNotMatch(html, /Ships|Fittings/);
 });
 
