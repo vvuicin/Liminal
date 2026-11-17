@@ -70,8 +70,7 @@ def test_timeline_keeps_retained_archive_start_and_recent_ingested_facts(monkeyp
                 "structure_loss_days": [date(2026, 11, 15)],
                 "owned_structure_loss_days": [date(2026, 11, 15)],
             }
-            assert by_corporation[21009690]["structure_loss_days"] == [date(2026, 11, 15)]
-            assert by_corporation[21009690]["owned_structure_loss_days"] == []
+            assert 21009690 not in by_corporation
             assert systems._load_activity_timeline(
                 cursor, system_id=system_id, corporation_ids=[corporation_id],
                 start_day=date(2026, 11, 14),

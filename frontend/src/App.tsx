@@ -606,7 +606,7 @@ function useDesktopTimelineVirtualization() {
   return enabled;
 }
 
-type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[]; owned_structure_loss_days?: string[] };
+type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[] };
 
 function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage }: {
   startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string;
@@ -626,7 +626,6 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     }
     const activeWeeks = new Set(activeDaysByWeek.keys());
     const structureLossWeeks = new Set(row.structure_loss_days.map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
-    const ownedLossWeeks = new Set((row.owned_structure_loss_days ?? row.structure_loss_days).map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
     return <div className="activity-timeline-row" role="row" key={row.id}>
       <strong role="cell" className={row.statusLabel ? "activity-timeline-row-with-status" : undefined}><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a>{row.statusLabel && <small className="activity-timeline-row-status">{row.statusLabel}</small>}</strong>
       <div className="activity-weeks" role="cell" aria-label={`${row.label} weekly activity`}>
@@ -635,10 +634,7 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
           const activeDays = activeDaysByWeek.get(week) ?? 0;
           const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
           const lossLabel = structureLossWeeks.has(week)
-            ? ownedLossWeeks.has(week)
-              ? " · structure loss observed: owned by this corporation"
-              : " · structure loss observed: supporting link, owned by another corporation"
-            : "";
+            ? " · structure loss observed: owned by this corporation" : "";
           const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
           return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${lossLabel.replace(" · ", "; ")}`} />;
         })}
@@ -646,7 +642,7 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     </div>;
   };
   return <section className="activity-timeline" aria-label="Activity timeline">
-    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure loss or support</span></div></div>
+    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label={tableLabel}>
       <div className="activity-timeline-columns" role="row"><span role="columnheader">{columnLabel}</span><span className="activity-archive-column" role="columnheader"><time dateTime={startDay.slice(0, 10)}>{timelineDateLabel(startDay)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {virtualizeRows
@@ -669,18 +665,17 @@ function ResidencyActivityTimeline({ timeline, statuses }: {
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={corporations.map((entry) => ({ id: entry.corporation_id, label: entry.corporation_name ?? "Corporation name pending",
       url: `https://zkillboard.com/corporation/${entry.corporation_id}/`, active_days: entry.active_days,
-      structure_loss_days: entry.structure_loss_days, owned_structure_loss_days: entry.owned_structure_loss_days }))}
+      structure_loss_days: entry.structure_loss_days }))}
     columnLabel="Corporation" tableLabel="Corporation activity by week" externalLinks />;
 }
 
 function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<CorporationReport["activity_timeline"]> }) {
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={timeline.systems.map((entry) => ({ id: entry.solar_system_id, label: entry.j_name,
-      url: entry.system_url, statusLabel: entry.status === "observed_activity" ? "Observed activity" : residencyLabel(entry.status),
-      active_days: entry.active_days, structure_loss_days: entry.structure_loss_days,
-      owned_structure_loss_days: entry.owned_structure_loss_days }))}
+      url: entry.system_url, statusLabel: residencyLabel(entry.status),
+      active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
     columnLabel="System" tableLabel="Corporation activity by system and week"
-    emptyMessage="No public J-space activity recorded in the retained archive." />;
+    emptyMessage="No resident or potential resident systems are inferred from the published evidence." />;
 }
 
 function percent(value: number) { return `${Math.round(value * 100)}%`; }

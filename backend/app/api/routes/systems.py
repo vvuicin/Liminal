@@ -320,23 +320,17 @@ def system_report(
             timeline_names.setdefault(corporation_id, resident["corporation_name"])
             timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
         structure_loss_days_by_corporation: dict[int, list[date]] = {}
-        owned_structure_loss_days_by_corporation: dict[int, list[date]] = {}
         for loss in structure_losses:
             if loss["occurred_at"] > recent_interactions_as_of:
                 continue
-            if loss["owner_corporation_id"] is not None:
-                owned_structure_loss_days_by_corporation.setdefault(
-                    loss["owner_corporation_id"], [],
-                ).append(loss["occurred_at"].date())
-            corporation_ids = set(loss["supported_corporation_ids"])
-            corporation_ids.update(i for i in (loss["owner_corporation_id"], loss["affected_corporation_id"]) if i)
-            for corporation_id in corporation_ids:
-                corporation_name = (loss["owner_corporation_name"] if corporation_id == loss["owner_corporation_id"]
-                                    else loss["affected_corporation_name"] if corporation_id == loss["affected_corporation_id"]
-                                    else timeline_names.get(corporation_id))
-                timeline_names.setdefault(corporation_id, corporation_name)
-                timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
-                structure_loss_days_by_corporation.setdefault(corporation_id, []).append(loss["occurred_at"].date())
+            corporation_id = loss["owner_corporation_id"]
+            if corporation_id is None:
+                continue
+            timeline_names.setdefault(corporation_id, loss["owner_corporation_name"])
+            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
+            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
+                loss["occurred_at"].date()
+            )
 
         timeline_corporation_ids = sorted(
             timeline_names,
@@ -371,7 +365,7 @@ def system_report(
                         if timeline_start <= day <= timeline_end
                     ),
                     "owned_structure_loss_days": sorted(set(
-                        day for day in owned_structure_loss_days_by_corporation.get(corporation_id, [])
+                        day for day in structure_loss_days_by_corporation.get(corporation_id, [])
                         if timeline_start <= day <= timeline_end
                     )),
                 }

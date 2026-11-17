@@ -269,51 +269,6 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
                 possible.append({**owner, "solar_system_id": system_id,
                                  "j_name": j_name, "system_url": f"/?system={j_name}",
                                  "status": "possible_past_resident"})
-        cursor.execute(
-            """SELECT activity.solar_system_id,system.j_name,
-                      array_agg(activity.day ORDER BY activity.day)
-               FROM (
-                 SELECT solar_system_id,day FROM corp_system_daily
-                 WHERE corporation_id=%s AND day >= %s AND day <= %s
-                 UNION
-                 SELECT killmail.solar_system_id,
-                        (killmail.occurred_at AT TIME ZONE 'UTC')::date
-                 FROM killmail_participants AS participant
-                 JOIN killmails AS killmail
-                   ON (killmail.killmail_id,killmail.occurred_at)=
-                      (participant.killmail_id,participant.occurred_at)
-                 WHERE participant.occurred_at >= %s::date
-                   AND participant.occurred_at <= %s
-                   AND COALESCE(participant.event_corporation_id,
-                                participant.corporation_id)=%s
-               ) AS activity
-               JOIN wormhole_systems AS system USING(solar_system_id)
-               GROUP BY activity.solar_system_id,system.j_name""",
-            (corporation_id, cutoff, observed_at.date(), cutoff, observed_at,
-             corporation_id),
-        )
-        activity_by_system = {row[0]: (row[1], row[2]) for row in cursor.fetchall()}
-        cursor.execute(
-            """SELECT loss.solar_system_id,system.j_name,
-                      array_agg(DISTINCT (loss.occurred_at AT TIME ZONE 'UTC')::date),
-                      array_agg(DISTINCT (loss.occurred_at AT TIME ZONE 'UTC')::date)
-                        FILTER (WHERE loss.owner_corporation_id=%s)
-               FROM structure_loss_events AS loss
-               JOIN wormhole_systems AS system USING(solar_system_id)
-               LEFT JOIN structure_loss_correlations AS correlation
-                 ON correlation.killmail_id=loss.killmail_id
-                AND correlation.ruleset_id=%s
-               WHERE loss.occurred_at >= %s::date AND loss.occurred_at <= %s
-                 AND loss.structure_tier IN ('high_residency','medium_utility')
-                 AND (loss.owner_corporation_id=%s
-                   OR correlation.affected_corporation_id=%s
-                   OR correlation.rationale->'affected_corporation_ids' @> jsonb_build_array(%s::bigint))
-               GROUP BY loss.solar_system_id,system.j_name""",
-            (corporation_id, ruleset_id, cutoff, observed_at,
-             corporation_id, corporation_id, corporation_id),
-        )
-        losses_by_system = {row[0]: (row[1], sorted(row[2]), sorted(row[3] or []))
-                            for row in cursor.fetchall()}
         timeline_entries: dict[int, tuple[str, str, int]] = {}
         for rank, status, entries in (
             (0, "resident_candidate", current),
@@ -326,17 +281,54 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
                 timeline_entries.setdefault(system_id, (
                     entry["j_name"], status or entry["status"], rank,
                 ))
-        for system_id, (j_name, _days) in activity_by_system.items():
-            timeline_entries.setdefault(system_id, (j_name, "observed_activity", 4))
-        for system_id, (j_name, _days, _owned_days) in losses_by_system.items():
-            timeline_entries.setdefault(system_id, (j_name, "observed_activity", 4))
+        timeline_system_ids = sorted(timeline_entries)
+        activity_by_system: dict[int, list[date]] = {}
+        structure_loss_days: dict[int, list[date]] = {}
+        if timeline_system_ids:
+            cursor.execute(
+                """SELECT activity.solar_system_id,
+                      array_agg(activity.day ORDER BY activity.day)
+               FROM (
+                 SELECT solar_system_id,day FROM corp_system_daily
+                 WHERE corporation_id=%s AND solar_system_id=ANY(%s)
+                   AND day >= %s AND day <= %s
+                 UNION
+                 SELECT killmail.solar_system_id,
+                        (killmail.occurred_at AT TIME ZONE 'UTC')::date
+                 FROM killmail_participants AS participant
+                 JOIN killmails AS killmail
+                   ON (killmail.killmail_id,killmail.occurred_at)=
+                      (participant.killmail_id,participant.occurred_at)
+                 WHERE participant.occurred_at >= %s::date
+                   AND participant.occurred_at <= %s
+                   AND killmail.solar_system_id=ANY(%s)
+                   AND COALESCE(participant.event_corporation_id,
+                                participant.corporation_id)=%s
+               ) AS activity
+               GROUP BY activity.solar_system_id""",
+                (corporation_id, timeline_system_ids, cutoff, observed_at.date(),
+                 cutoff, observed_at, timeline_system_ids, corporation_id),
+            )
+            activity_by_system = {row[0]: row[1] for row in cursor.fetchall()}
+            cursor.execute(
+                """SELECT loss.solar_system_id,
+                      array_agg(DISTINCT (loss.occurred_at AT TIME ZONE 'UTC')::date)
+               FROM structure_loss_events AS loss
+               WHERE loss.owner_corporation_id=%s
+                 AND loss.solar_system_id=ANY(%s)
+                 AND loss.occurred_at >= %s::date AND loss.occurred_at <= %s
+                 AND loss.structure_tier IN ('high_residency','medium_utility')
+               GROUP BY loss.solar_system_id""",
+                (corporation_id, timeline_system_ids, cutoff, observed_at),
+            )
+            structure_loss_days = {row[0]: sorted(row[1]) for row in cursor.fetchall()}
         timeline_systems = [{
             "solar_system_id": system_id, "j_name": j_name,
             "system_url": f"/?system={j_name}", "status": status,
-            "active_days": activity_by_system.get(system_id, (None, []))[1],
-            "structure_loss_days": losses_by_system.get(system_id, (None, [], []))[1],
-            "owned_structure_loss_days": losses_by_system.get(system_id, (None, [], []))[2],
-        } for system_id, (j_name, status, rank) in sorted(
+            "active_days": activity_by_system.get(system_id, []),
+            "structure_loss_days": structure_loss_days.get(system_id, []),
+            "owned_structure_loss_days": structure_loss_days.get(system_id, []),
+        } for system_id, (j_name, status, _rank) in sorted(
             timeline_entries.items(),
             key=lambda item: (item[1][2], item[1][0]),
         )]

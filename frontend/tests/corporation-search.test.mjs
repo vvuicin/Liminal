@@ -101,8 +101,8 @@ test("corporation report reuses System Search weekly cells with system links", (
           { solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
             status: "likely_moved_out", active_days: ["2026-11-14"], structure_loss_days: [] },
           { solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002",
-            status: "observed_activity", active_days: [], structure_loss_days: ["2026-11-15"],
-            owned_structure_loss_days: [] },
+            status: "potential_resident", active_days: [], structure_loss_days: ["2026-11-15"],
+            owned_structure_loss_days: ["2026-11-15"] },
         ],
       },
     },
@@ -114,9 +114,9 @@ test("corporation report reuses System Search weekly cells with system links", (
   assert.match(html, /href="\/\?system=J998002"/);
   assert.match(html, /11 Nov 2026 — 17 Nov 2026\n1 active day/);
   assert.match(html, /structure loss observed/);
-  assert.match(html, /supporting link, owned by another corporation/);
+  assert.doesNotMatch(html, /supporting link/);
   assert.match(html, /Likely Moved Out/);
-  assert.match(html, /Observed activity/);
+  assert.match(html, /Potential Resident/);
   assert.doesNotMatch(html, /J998003/);
 });
 
@@ -129,7 +129,7 @@ test("corporation with no public activity still shows an empty timeline", () => 
     },
   }));
   assert.match(html, /Activity timeline/);
-  assert.match(html, /No public J-space activity recorded/);
+  assert.match(html, /No resident or potential resident systems/);
 });
 
 test("system corporation cards open the corporation report", () => {

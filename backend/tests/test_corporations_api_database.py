@@ -247,10 +247,10 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             assert {name: entry["status"] for name, entry in timeline_by_system.items()} == {
                 "J998001": "resident_candidate", "J998002": "resident_candidate",
                 "J998003": "potential_resident", "J998004": "likely_evicted",
-                "J998005": "possible_past_resident", "J998007": "observed_activity",
+                "J998005": "possible_past_resident",
             }
             assert timeline_by_system["J998001"]["active_days"] == ["2026-11-14"]
-            assert timeline_by_system["J998001"]["structure_loss_days"] == ["2026-11-13"]
+            assert timeline_by_system["J998001"]["structure_loss_days"] == []
             assert timeline_by_system["J998001"]["owned_structure_loss_days"] == []
             assert timeline_by_system["J998002"]["active_days"] == ["2026-11-16"]
             assert timeline_by_system["J998002"]["structure_loss_days"] == ["2026-11-15"]
@@ -258,14 +258,14 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             assert timeline_by_system["J998003"]["active_days"] == ["2026-11-14"]
             assert timeline_by_system["J998004"]["active_days"] == []
             assert timeline_by_system["J998005"]["structure_loss_days"] == ["2026-07-01"]
-            assert timeline_by_system["J998007"]["active_days"] == ["2026-11-15"]
+            assert "J998007" not in timeline_by_system
             assert [entry["status"] for entry in report["history"] if entry["j_name"] == "J998001"] == [
                 "current_resident", "likely_moved_out"]
             for system_name in ("J998001", "J998002", "J998003"):
                 system_report = TestClient(app).get(f"/api/v1/systems/{system_name}").json()
                 if system_name == "J998001":
                     local = next(row for row in system_report["activity_timeline"]["corporations"] if row["corporation_id"] == corporation_id)
-                    assert local["structure_loss_days"] == ["2026-11-13"]
+                    assert local["structure_loss_days"] == []
                     assert local["owned_structure_loss_days"] == []
                 group = "potential_residents" if system_name == "J998003" else "current_likely_residents"
                 published = next(item for item in system_report[group] if item["corporation_id"] == corporation_id)
@@ -280,8 +280,8 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             connection.commit()
             former_only = TestClient(app).get(f"/api/v1/corporations/{corporation_id}").json()
             assert former_only["current_resident_systems"] == []
-            assert {entry["j_name"] for entry in former_only["activity_timeline"]["systems"]} >= {
-                "J998004", "J998007",
+            assert {entry["j_name"] for entry in former_only["activity_timeline"]["systems"]} == {
+                "J998002", "J998004", "J998005", "J998006",
             }
         finally:
             connection.rollback()
