@@ -839,7 +839,12 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
   const recentActivityCount = report?.recent_interactions.reduce((count, interaction) => count + interaction.killmails.length, 0) ?? 0;
   const structureLossCount = report?.observed_facts.structure_losses.length ?? 0;
   const sidebarActivityClass = recentActivityCount > 2 && structureLossCount > 2
-    ? "balanced-activity-feeds" : "activity-feeds-flow";
+    ? "balanced-activity-feeds"
+    : recentActivityCount > 0 && structureLossCount === 0
+      ? "recent-activity-only"
+      : recentActivityCount === 0 && structureLossCount > 0
+        ? "structure-losses-only"
+        : "activity-feeds-flow";
 
   return <main className="app-shell">
     <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>

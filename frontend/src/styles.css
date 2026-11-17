@@ -93,6 +93,8 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .report-main .result-grid.is-scrollable { max-height: 264px; }
 .report-sidebar { position: absolute; inset: 0 0 0 auto; width: calc((100% - 24px) / 3); height: auto; overflow: hidden; grid-template-rows: auto minmax(0, 1fr); border-left: 1px solid var(--hud-hairline); padding-left: 16px; }
 .report-sidebar.balanced-activity-feeds { grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+.report-sidebar.recent-activity-only { grid-template-rows: minmax(0, 1fr) auto; }
+.report-sidebar.structure-losses-only { grid-template-rows: auto minmax(0, 1fr); }
 .report-sidebar .section-block { display: flex; min-height: 0; flex-direction: column; padding-top: 0; border-top: 0; }
 .report-sidebar .section-heading { margin-bottom: 8px; }.report-sidebar .section-heading > span { font-size: 8px; }
 .report-sidebar .recent-refresh { margin: 0 0 8px; font-size: 9px; }
@@ -100,6 +102,7 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .report-sidebar.activity-feeds-flow .live-feed-list { flex: 0 0 auto; }
 .report-sidebar.activity-feeds-flow .structure-losses .live-feed-list { flex: 1; }
 .report-sidebar.activity-feeds-flow .visitors .live-feed-list.is-scrollable { max-height: calc(var(--result-card-height) * 2 + var(--result-gap)); }
+.report-sidebar.recent-activity-only .visitors .live-feed-list { flex: 1; }
 .report-sidebar .live-feed-list.is-scrollable { max-height: none; }
 .report-sidebar .live-kill { min-height: 96px; grid-template-columns: minmax(0, 1fr) 64px; }
 .report-sidebar .live-kill .result-card-media { margin: 8px 8px 8px 0; padding-left: 8px; }
