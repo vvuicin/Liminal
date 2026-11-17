@@ -1,0 +1,255 @@
+"""Corporation selection and reverse residency use real migrated PostgreSQL."""
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+
+import psycopg2
+import pytest
+from app.main import app
+from fastapi.testclient import TestClient
+
+
+@pytest.mark.integration
+def test_local_search_disambiguates_similar_names_and_cached_ticker(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    now = datetime(2026, 11, 17, tzinfo=UTC)
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO corporations(corporation_id,name,is_npc,resolution_status)
+               VALUES (29991001,'Quiet Holders',false,'resolved'),
+                      (29991002,'Quiet Hunters',false,'resolved')"""
+        )
+        cursor.execute(
+            """INSERT INTO corporation_public_profiles
+               (corporation_id,ticker,fetched_at,expires_at)
+               VALUES (29991001,'QHLD',%s,%s)""",
+            (now, now + timedelta(hours=1)),
+        )
+        connection.commit()
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    try:
+        by_name = TestClient(app).get("/api/v1/corporations/search", params={"q": "Quiet"})
+        assert by_name.status_code == 200
+        assert [row["corporation_id"] for row in by_name.json()["matches"]] == [29991001, 29991002]
+        by_ticker = TestClient(app).get("/api/v1/corporations/search", params={"q": "QHLD"})
+        assert by_ticker.status_code == 200
+        assert [row["corporation_id"] for row in by_ticker.json()["matches"]] == [29991001]
+    finally:
+        with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM corporation_public_profiles WHERE corporation_id=29991001")
+            cursor.execute("DELETE FROM corporations WHERE corporation_id IN (29991001,29991002)")
+
+
+@pytest.mark.integration
+def test_exact_public_name_fallback_does_not_claim_partial_discovery(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    class Client:
+        def resolve_ids(self, names):
+            assert names == ["Unseen Holding Corp"]
+            return {"corporations": [{"id": 29991003, "name": "Unseen Holding Corp"}]}
+
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    monkeypatch.setattr(routes, "esi_client", Client())
+    response = TestClient(app).get("/api/v1/corporations/search", params={"q": "Unseen Holding Corp"})
+    assert response.status_code == 200
+    assert response.json()["lookup_status"] == "exact_public"
+    assert response.json()["matches"] == [{
+        "corporation_id": 29991003, "name": "Unseen Holding Corp",
+        "ticker": None, "source": "exact_public",
+    }]
+
+
+@pytest.mark.integration
+def test_exact_public_name_is_found_alongside_similar_local_names(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    class Client:
+        def resolve_ids(self, names):
+            assert names == ["Quiet Holders"]
+            return {"corporations": [{"id": 29991005, "name": "Quiet Holders"}]}
+
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute("""INSERT INTO corporations(corporation_id,name,is_npc,resolution_status)
+                          VALUES (29991006,'Quiet Holders Annex',false,'resolved')""")
+        connection.commit()
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    monkeypatch.setattr(routes, "esi_client", Client())
+    try:
+        response = TestClient(app).get("/api/v1/corporations/search", params={"q": "Quiet Holders"})
+        assert response.status_code == 200
+        assert [row["corporation_id"] for row in response.json()["matches"]] == [29991005, 29991006]
+    finally:
+        with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM corporations WHERE corporation_id=29991006")
+
+
+@pytest.mark.integration
+def test_numeric_id_selection_does_not_require_combat(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    response = TestClient(app).get("/api/v1/corporations/search", params={"q": "29991004"})
+    assert response.status_code == 200
+    assert response.json()["matches"] == [{
+        "corporation_id": 29991004, "name": None,
+        "ticker": None, "source": "id",
+    }]
+
+
+def test_npc_corporation_profile_is_rejected() -> None:
+    response = TestClient(app).get("/api/v1/corporations/1000001/profile")
+    assert response.status_code == 422
+
+
+@pytest.mark.integration
+def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_history(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+    from app.api.routes import systems
+
+    corporation_id = 29992001
+    ruleset = "corporation-search-test"
+    systems_by_name = {
+        "J998001": 31009801, "J998002": 31009802, "J998003": 31009803,
+        "J998004": 31009804, "J998005": 31009805,
+        "J998006": 31009806,
+    }
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
+        previous_ruleset = cursor.fetchone()[0]
+        try:
+            cursor.execute(
+                """INSERT INTO corporations(corporation_id,name,is_npc,resolution_status)
+                   VALUES (%s,'Many Homes',false,'resolved')""",
+                (corporation_id,),
+            )
+            for name, system_id in systems_by_name.items():
+                cursor.execute(
+                    """INSERT INTO wormhole_systems
+                       (solar_system_id,j_name,region_id,residency_inference_allowed,
+                        can_anchor_structures,has_npc_stations,source_name,source_version,source_url)
+                       VALUES (%s,%s,11000001,true,true,false,'test','test','test')""",
+                    (system_id, name),
+                )
+            for index, disposition in ((1, "resident_candidate"), (2, "resident_candidate"),
+                                       (3, "potential_resident"), (4, "visitor")):
+                evidence = {
+                    "algorithm": "corp-residency-v16",
+                    "observed_activity": {"active_days": 0, "active_weeks": 0,
+                                          "unique_pilots": 0, "local_losses": 0},
+                    "observation_limitations": {"coverage_ratio": 1,
+                                                "coverage_below_recommended": False,
+                                                "absence_is_not_evidence_of_absence": True},
+                    "persistence": {"last_active_day": None, "days_since_last_active": None},
+                    "eviction_assessment": {"status": "possible_eviction" if index == 2 else None},
+                }
+                cursor.execute(
+                    """INSERT INTO corp_residency_scores
+                       (corporation_id,solar_system_id,config_version,score,confidence,
+                        system_concentration_ratio,feature_breakdown,computed_at,ruleset_id)
+                       VALUES (%s,%s,'corp-residency-v16',80,.8,0,%s::jsonb,%s,%s)""",
+                    (corporation_id, systems_by_name[f"J99800{index}"],
+                     json.dumps({"disposition": disposition, "as_of": "2026-11-16", "evidence": evidence}),
+                     datetime(2026, 11, 16, 12, tzinfo=UTC), ruleset),
+                )
+            cursor.execute(
+                """INSERT INTO corp_residency_scores
+                   (corporation_id,solar_system_id,config_version,score,confidence,
+                    system_concentration_ratio,feature_breakdown,computed_at,ruleset_id)
+                   VALUES (%s,%s,'corp-residency-v11',20,.2,0,%s::jsonb,%s,%s)""",
+                (corporation_id, systems_by_name["J998006"],
+                 json.dumps({"disposition": "potential_resident", "evidence": {
+                     "algorithm": "corp-residency-v11", "observed_activity": {"active_days": 0}}}),
+                 datetime(2026, 11, 16, 12, tzinfo=UTC), ruleset),
+            )
+            for system_name, start, end, status in (
+                ("J998001", "2026-01-01", "2026-03-01", "likely_moved_out"),
+                ("J998001", "2026-04-01", None, "current_resident"),
+                ("J998004", "2026-02-01", "2026-05-01", "likely_evicted"),
+                ("J998006", "2026-02-01", "2026-05-01", "likely_evicted"),
+            ):
+                cursor.execute(
+                    """INSERT INTO residency_history
+                       (entity_type,entity_id,solar_system_id,valid_from,valid_to,status,
+                        confidence,summary_evidence,config_version,ruleset_id)
+                       VALUES ('corporation',%s,%s,%s,%s,%s,.7,'{}'::jsonb,
+                               'corp-residency-v16',%s)""",
+                    (corporation_id, systems_by_name[system_name], start, end, status, ruleset),
+                )
+            cursor.execute(
+                """INSERT INTO structure_loss_events
+                   (killmail_id,occurred_at,solar_system_id,owner_corporation_id,
+                    structure_type_id,structure_tier)
+                   VALUES (9998005,'2026-07-01',%s,%s,35835,'high_residency')""",
+                (systems_by_name["J998005"], corporation_id),
+            )
+            cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (ruleset,))
+            connection.commit()
+            monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+            monkeypatch.setattr(systems, "connect_database", lambda: psycopg2.connect(url))
+
+            response = TestClient(app).get(f"/api/v1/corporations/{corporation_id}")
+            assert response.status_code == 200
+            report = response.json()
+            assert report["ruleset_id"] == ruleset
+            assert {entry["j_name"] for entry in report["current_resident_systems"]} == {"J998001", "J998002"}
+            assert [entry["j_name"] for entry in report["potential_resident_systems"]] == ["J998003"]
+            assert [(entry["j_name"], entry["status"]) for entry in report["past_resident_systems"]] == [
+                ("J998004", "likely_evicted")]
+            assert [entry["j_name"] for entry in report["possible_past_resident_systems"]] == ["J998005"]
+            assert [entry["status"] for entry in report["history"] if entry["j_name"] == "J998001"] == [
+                "current_resident", "likely_moved_out"]
+            for system_name in ("J998001", "J998002", "J998003"):
+                system_report = TestClient(app).get(f"/api/v1/systems/{system_name}").json()
+                group = "potential_residents" if system_name == "J998003" else "current_likely_residents"
+                published = next(item for item in system_report[group] if item["corporation_id"] == corporation_id)
+                reverse_group = "potential_resident_systems" if system_name == "J998003" else "current_resident_systems"
+                reverse = next(item for item in report[reverse_group] if item["j_name"] == system_name)
+                for field in ("score", "confidence", "disposition", "residency_evidence", "eviction_assessment"):
+                    assert reverse[field] == published[field]
+            assert not any(entry["j_name"] == "J998001" for entry in report["past_resident_systems"])
+            assert not any(entry["j_name"] == "J998004" for entry in report["current_resident_systems"])
+            assert not any(entry["j_name"] == "J998006" for entry in report["past_resident_systems"])
+        finally:
+            connection.rollback()
+            cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (previous_ruleset,))
+            cursor.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s", (ruleset,))
+            cursor.execute("DELETE FROM residency_history WHERE ruleset_id=%s", (ruleset,))
+            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id=9998005")
+            cursor.execute("DELETE FROM corporations WHERE corporation_id=%s", (corporation_id,))
+            cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id = ANY(%s)", (list(systems_by_name.values()),))
+            connection.commit()
+
+
+@pytest.mark.integration
+def test_unobserved_corporation_has_empty_local_residency_report(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    response = TestClient(app).get("/api/v1/corporations/29999999")
+    assert response.status_code == 200
+    report = response.json()
+    assert report["current_resident_systems"] == []
+    assert report["potential_resident_systems"] == []
+    assert report["past_resident_systems"] == []
+    assert report["history"] == []

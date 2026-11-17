@@ -140,6 +140,30 @@ type Candidate = {
   activity_window?: { timezone: string; start_hour_utc: number; end_hour_utc: number; observed_events: number } | null;
   limitations: { coverage_below_recommended: boolean; absence_is_not_evidence_of_absence: boolean };
   computed_at: string;
+  residency_evidence?: { structure_supported?: boolean; last_supporting_evidence?: string | null };
+};
+
+type CorporationMatch = { corporation_id: number; name: string | null; ticker: string | null; source: "local" | "id" | "exact_public" };
+type CorporationProfile = {
+  corporation_id: number; name: string | null; ticker: string | null; date_founded: string | null;
+  ceo_id?: number | null; ceo_name: string | null; alliance_id?: number | null;
+  alliance_name: string | null; member_count: number | null;
+  refreshed_at: string | null; status: "fresh" | "stale" | "unavailable";
+};
+type CorporationSystemCandidate = Candidate & { solar_system_id: number; j_name: string; system_url: string };
+type CorporationHistoryEntry = {
+  solar_system_id: number; j_name: string; system_url: string; status: string;
+  valid_from: string; valid_to: string | null; last_observed_at: string | null;
+  confidence: number; evidence?: { window_limited?: boolean; evidence_kind?: string };
+  departure_reason?: string | null; departure_evidence?: { detected_at?: string | null } | null;
+};
+type CorporationReport = {
+  ruleset_id: string; corporation_id: number; corporation_name: string | null;
+  current_resident_systems: CorporationSystemCandidate[];
+  potential_resident_systems: CorporationSystemCandidate[];
+  past_resident_systems: CorporationHistoryEntry[];
+  possible_past_resident_systems: { solar_system_id: number; j_name: string; system_url: string; status: string; structure_loss_count: number; last_loss_at: string }[];
+  history: CorporationHistoryEntry[];
 };
 
 type RecentInteraction = {
@@ -510,6 +534,7 @@ function timelineDateLabel(value: string) {
 
 function residencyLabel(status: string) {
   switch (status) {
+    case "current_resident":
     case "resident": return "Resident";
     case "potential_resident": return "Potential Resident";
     case "likely_moved_out": return "Likely Moved Out";
@@ -681,7 +706,7 @@ function ResultGrid({ count, label, className, children }: { count: number; labe
 
 function CorporationIdentity({ corporationId, name, alliance, showMarker = true }: { corporationId: number; name: string | null; alliance: Alliance | null; showMarker?: boolean }) {
   const displayName = name ?? "Corporation name pending";
-  return <div className="corporation-identity">{showMarker && <span className="status-square" aria-hidden="true" />}<div><h3><a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
+  return <div className="corporation-identity">{showMarker && <span className="status-square" aria-hidden="true" />}<div><h3><a href={`/?corporation=${corporationId}`}>{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
 }
 
 function CorporationImage({ corporationId }: { corporationId: number }) {
@@ -818,8 +843,160 @@ function startRecentFeedPolling(
   return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
 }
 
+function CorporationSearchResults({ matches, lookupStatus }: { matches: CorporationMatch[]; lookupStatus: string }) {
+  if (!matches.length) {
+    const message = lookupStatus === "unavailable"
+      ? "Public exact-name lookup is unavailable. Local matches were not found."
+      : "No local or exact public corporation match was found. Partial public name discovery is not exhaustive.";
+    return <p className="section-empty">{message}</p>;
+  }
+  return <div className="corporation-search-results" aria-label="Corporation matches">
+    {matches.map((match) => <a className="result-card corporation-search-match" key={match.corporation_id} href={`/?corporation=${match.corporation_id}`}>
+      <span><strong>{match.name ?? "Corporation name pending"}</strong><small>{match.ticker ? `[${match.ticker}] · ` : ""}ID {match.corporation_id}</small></span>
+      <span aria-hidden="true">↗</span>
+    </a>)}
+  </div>;
+}
+
+function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCandidate; kind: "resident" | "potential" }) {
+  const { label, warning } = candidateStatusLabels(entry, kind);
+  const support = entry.residency_evidence?.last_supporting_evidence ?? entry.persistence?.last_active_day;
+  return <article className={`candidate-card ${kind} result-card corporation-system-card`}><div className="result-card-layout">
+    <div className="result-card-content">
+      <p className="candidate-kicker">{label}{warning && <><span aria-hidden="true"> - </span><span className="candidate-eviction-label">{warning}</span></>}</p>
+      <h3><a href={entry.system_url}>{entry.j_name}</a></h3>
+      <dl className="evidence-grid">
+        <div><dt>Observed active days</dt><dd>{entry.active_days}</dd></div>
+        <div><dt>Observed active weeks</dt><dd>{entry.active_weeks}</dd></div>
+        <div><dt>Active pilots observed</dt><dd>{entry.unique_pilots}</dd></div>
+        <div><dt>Local losses</dt><dd>{entry.local_losses}</dd></div>
+        <div><dt>Last supporting evidence</dt><dd>{support ? timelineDateLabel(support) : "Not dated"}</dd></div>
+        <div><dt>Coverage</dt><dd>{Math.round(entry.coverage * 100)}%</dd></div>
+        <div><dt>Evidence confidence</dt><dd>{Math.round(entry.confidence * 100)}%</dd></div>
+      </dl>
+      {entry.residency_evidence?.structure_supported && <p className="result-card-note">Structure evidence supports this assessment, including for a quiet holding corporation.</p>}
+      <p className="result-card-note">{kind === "resident" ? "Published resident assessment" : "Published potential resident assessment"} reflects the displayed activity, structure support and archive coverage in the active ruleset.</p>
+      {entry.eviction_assessment.status && !warning && entry.eviction_assessment.status !== "likely_evicted" && <p className="result-card-note">Eviction assessment: {evictionLabel(entry.eviction_assessment.status)}</p>}
+      <p className="result-card-note">Evidence confidence is an assessment, not the probability of residency.</p>
+    </div>
+    <div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div>
+  </div></article>;
+}
+
+function departureExplanation(entry: CorporationHistoryEntry) {
+  const reason = entry.departure_reason;
+  const explanation = reason === "eligible_structure_loss_and_inactivity"
+    ? "Eligible structure loss followed by covered inactivity."
+    : reason === "no_activity_after_covered_window"
+      ? "No supporting activity after a covered observation window."
+      : reason === "insufficient_coverage"
+        ? "Available coverage was insufficient to maintain the earlier assessment."
+        : null;
+  if (!explanation) return null;
+  return `${explanation}${entry.departure_evidence?.detected_at ? ` Detected ${timelineDateLabel(entry.departure_evidence.detected_at)}.` : ""}`;
+}
+
+function CorporationReportSections({ report }: { report: CorporationReport }) {
+  return <div className="corporation-report-sections">
+    <section className="section-block"><div className="section-heading"><h2>Current resident systems</h2><span>{report.current_resident_systems.length} SYSTEMS</span></div>
+      {report.current_resident_systems.length ? <ResultGrid count={report.current_resident_systems.length} label="Current resident systems">{report.current_resident_systems.map((entry) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind="resident" />)}</ResultGrid> : <p className="section-empty">No current resident systems are inferred from the published evidence.</p>}</section>
+    <section className="section-block"><div className="section-heading"><h2>Potential resident systems</h2><span>{report.potential_resident_systems.length} SYSTEMS</span></div>
+      {report.potential_resident_systems.length ? <ResultGrid count={report.potential_resident_systems.length} label="Potential resident systems">{report.potential_resident_systems.map((entry) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind="potential" />)}</ResultGrid> : <p className="section-empty">No potential resident systems are inferred from the published evidence.</p>}</section>
+    {(report.past_resident_systems.length > 0 || report.possible_past_resident_systems.length > 0) && <section className="section-block history"><div className="section-heading"><h2>Past residency</h2><span>{report.past_resident_systems.length + report.possible_past_resident_systems.length} SYSTEMS</span></div>
+      <ResultGrid count={report.past_resident_systems.length + report.possible_past_resident_systems.length} label="Past residency">
+        {report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><p className="candidate-kicker">{residencyLabel(entry.status)}</p><h3><a href={entry.system_url}>{entry.j_name}</a></h3><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Unknown"}</dd></div><div><dt>Evidence confidence</dt><dd>{Math.round(entry.confidence * 100)}%</dd></div></dl>{departureExplanation(entry) && <p className="result-card-note">{departureExplanation(entry)}</p>}</article>)}
+        {report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><p className="candidate-kicker">{residencyLabel(entry.status)}</p><h3><a href={entry.system_url}>{entry.j_name}</a></h3><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count}</dd></div><div><dt>Last observed loss</dt><dd>{timelineDateLabel(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible past residency; occupancy dates are not established.</p></article>)}
+      </ResultGrid></section>}
+    {report.history.length > 0 && <details className="section-block corporation-history"><summary>Residency history · {report.history.length} dated records</summary><div className="corporation-history-list">{report.history.map((entry, index) => <div className="corporation-history-entry" key={`${entry.solar_system_id}-${entry.valid_from}-${index}`}><p><a href={entry.system_url}>{entry.j_name}</a><strong>{residencyLabel(entry.status)}</strong><span>{timelineDateLabel(entry.valid_from)} – {entry.valid_to ? timelineDateLabel(entry.valid_to) : "Current"}</span></p>{departureExplanation(entry) && <small>{departureExplanation(entry)}</small>}</div>)}</div></details>}
+  </div>;
+}
+
+function CorporationSearchView({ setup, initialCorporationId, initialReport = null, initialProfile = null }: {
+  setup: SetupStatus; initialCorporationId?: number | null;
+  initialReport?: CorporationReport | null; initialProfile?: CorporationProfile | null;
+}) {
+  const selectedId = initialCorporationId ?? (typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("corporation")) || null : null);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<CorporationMatch[] | null>(null);
+  const [lookupStatus, setLookupStatus] = useState("");
+  const [report, setReport] = useState<CorporationReport | null>(initialReport);
+  const [profile, setProfile] = useState<CorporationProfile | null>(initialProfile);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/v1/corporations/${selectedId}`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Residency report unavailable.");
+        if (active) setReport(await response.json() as CorporationReport);
+      } catch (error) { if (active) setReportError(error instanceof Error ? error.message : "Residency report unavailable."); }
+    })();
+    void (async () => {
+      try {
+        const response = await fetch(`/api/v1/corporations/${selectedId}/profile`, { cache: "no-store" });
+        if (response.status === 404) throw new Error("Corporation ID was not found in public ESI.");
+        if (!response.ok) throw new Error("Public profile unavailable.");
+        if (active) setProfile(await response.json() as CorporationProfile);
+      } catch (error) { if (active) setProfileError(error instanceof Error ? error.message : "Public profile unavailable."); }
+    })();
+    return () => { active = false; };
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!selectedId || !profile || (!profile.ceo_id || profile.ceo_name) && (!profile.alliance_id || profile.alliance_name)) return;
+    let active = true;
+    const timer = window.setInterval(async () => {
+      try {
+        const response = await fetch(`/api/v1/corporations/${selectedId}/profile`, { cache: "no-store" });
+        if (response.ok && active) setProfile(await response.json() as CorporationProfile);
+      } catch { /* Keep the last public profile while names resolve. */ }
+    }, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [selectedId, profile?.ceo_id, profile?.ceo_name, profile?.alliance_id, profile?.alliance_name]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!query.trim()) return;
+    setIsSearching(true);
+    setMatches(null);
+    try {
+      const response = await fetch(`/api/v1/corporations/search?q=${encodeURIComponent(query.trim())}`);
+      if (!response.ok) throw new Error("Corporation search unavailable.");
+      const result = await response.json() as { matches: CorporationMatch[]; lookup_status: string };
+      setMatches(result.matches);
+      setLookupStatus(result.lookup_status);
+    } catch { setMatches([]); setLookupStatus("unavailable"); }
+    finally { setIsSearching(false); }
+  }
+
+  const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
+  return <main className="app-shell">
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={(event) => void submit(event)}><div className="search-controls"><input aria-label="Corporation search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CORPORATION NAME, TICKER OR ID" autoComplete="off" /><button type="submit" disabled={isSearching}>{isSearching ? "SEARCHING…" : "▸ FIND CORPORATION"}</button></div></form><a className="search-mode-link" href="/">System Search</a></header>
+    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
+    {matches && <section className="section-block corporation-match-section"><div className="section-heading"><h2>Corporation matches</h2><span>{matches.length} FOUND</span></div><CorporationSearchResults matches={matches} lookupStatus={lookupStatus} /></section>}
+    {selectedId && <>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      {reportError && <p className="notice error" role="alert">{reportError}</p>}
+      {report && <><p className="corporation-report-note">Residency uses the published System Search assessment. Observed J-space combat may be absent, especially for quiet holding corporations.</p><CorporationReportSections report={report} /></>}
+    </>}
+    <SiteFooter />
+  </main>;
+}
+
 function IntelligenceApp({ setup }: { setup: SetupStatus }) {
-  const [query, setQuery] = useState("J231710");
+  const parameters = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  return parameters?.has("corporation") || parameters?.get("mode") === "corporation"
+    ? <CorporationSearchView setup={setup} />
+    : <SystemSearchView setup={setup} />;
+}
+
+function SystemSearchView({ setup }: { setup: SetupStatus }) {
+  const initialSystem = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("system") : null;
+  const [query, setQuery] = useState(initialSystem ?? "J231710");
   const [report, setReport] = useState<SystemReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -880,6 +1057,8 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
     finally { setIsLoading(false); }
   }
 
+  useEffect(() => { if (initialSystem) void search(initialSystem); }, []);
+
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void search(query); }
   const coverageNotice = report && report.coverage.covered_system_days < 30;
   const displayedResidents = report?.current_likely_residents ?? [];
@@ -902,7 +1081,7 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
         : "activity-feeds-flow";
 
   return <main className="app-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form></header>
+    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a><form className="masthead-search" onSubmit={submit}><div className="search-controls"><input id="system-search" aria-label="System search" value={query} onChange={(event) => setQuery(normalizeSystem(event.target.value))} placeholder="J231710 OR THERA" autoComplete="off" spellCheck="false" /><button type="submit" disabled={isLoading}>{isLoading ? "SCANNING…" : "▸ SCAN SYSTEM"}</button></div></form><a className="search-mode-link" href="/?mode=corporation">Corporation Search</a></header>
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
@@ -928,5 +1107,6 @@ function IntelligenceApp({ setup }: { setup: SetupStatus }) {
 
 export {
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, EvictionIntelligence, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
+  CorporationSearchResults, CorporationReportSections, CorporationSearchView, SystemSearchView,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, relativeTime,
 };

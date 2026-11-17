@@ -1,5 +1,4 @@
 import pytest
-
 from app.esi.client import (
     EsiCircuitOpen,
     EsiClient,
@@ -41,3 +40,39 @@ def test_client_rejects_oversized_or_nonpositive_name_batches_without_http() -> 
         client.resolve_names(list(range(1, 1002)))
     with pytest.raises(ValueError):
         client.resolve_names([0])
+
+
+def test_public_corporation_get_uses_compatibility_date_and_etag() -> None:
+    requests = []
+
+    def get_transport(url: str, headers: dict[str, str], timeout: float) -> TransportResponse:
+        requests.append((url, headers, timeout))
+        return TransportResponse(304, {"cache-control": "public, max-age=3600"}, None)
+
+    client = EsiClient(get_transport=get_transport)
+    result = client.get_public_corporation(98648714, etag='W/"old"')
+
+    assert result.status == 304
+    assert requests == [(
+        "https://esi.evetech.net/corporations/98648714/",
+        {"X-Compatibility-Date": "2026-07-21", "If-None-Match": 'W/"old"'},
+        30.0,
+    )]
+
+
+def test_public_corporation_get_rejects_npc_ids_without_http() -> None:
+    client = EsiClient(get_transport=lambda *_: pytest.fail("HTTP must not be called"))
+    with pytest.raises(ValueError):
+        client.get_public_corporation(1000001)
+
+
+def test_public_corporation_get_respects_configured_esi_host() -> None:
+    requests = []
+
+    def get_transport(url, headers, timeout):
+        requests.append(url)
+        return TransportResponse(200, {}, {"name": "Example"})
+
+    client = EsiClient(base_url="https://test.example/esi/latest", get_transport=get_transport)
+    client.get_public_corporation(98648714)
+    assert requests == ["https://test.example/esi/corporations/98648714/"]

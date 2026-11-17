@@ -36,12 +36,43 @@ class Transport(Protocol):
     def __call__(self, url: str, body: Any, timeout: float) -> TransportResponse: ...
 
 
+class GetTransport(Protocol):
+    def __call__(self, url: str, headers: Mapping[str, str], timeout: float) -> TransportResponse: ...
+
+
 def urllib_transport(url: str, body: Any, timeout: float) -> TransportResponse:
     request = Request(
         url,
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "User-Agent": "Liminal/0.1"},
         method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return TransportResponse(
+                response.status,
+                {name.lower(): value for name, value in response.headers.items()},
+                json.load(response),
+            )
+    except HTTPError as error:
+        try:
+            payload = json.load(error)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            payload = None
+        return TransportResponse(
+            error.code,
+            {name.lower(): value for name, value in error.headers.items()},
+            payload,
+        )
+
+
+def urllib_get_transport(
+    url: str, headers: Mapping[str, str], timeout: float,
+) -> TransportResponse:
+    request = Request(
+        url,
+        headers={"User-Agent": "Liminal/0.1", **headers},
+        method="GET",
     )
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -111,11 +142,13 @@ class EsiClient:
         base_url: str = "https://esi.evetech.net/latest",
         timeout: float = 30.0,
         transport: Transport = urllib_transport,
+        get_transport: GetTransport = urllib_get_transport,
         error_budget: EsiErrorBudget | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.transport = transport
+        self.get_transport = get_transport
         self.error_budget = error_budget or EsiErrorBudget()
 
     def post(self, path: str, body: Any) -> Any:
@@ -141,3 +174,22 @@ class EsiClient:
         if not isinstance(payload, dict):
             raise TypeError("ESI universe/ids response was not an object")
         return payload
+
+    def get_public_corporation(
+        self, corporation_id: int, *, etag: str | None = None,
+    ) -> TransportResponse:
+        if corporation_id < 2_000_000:
+            raise ValueError("Public corporation profile requires a player corporation ID")
+        self.error_budget.check()
+        headers = {"X-Compatibility-Date": "2026-07-21"}
+        if etag:
+            headers["If-None-Match"] = etag
+        response = self.get_transport(
+            f"{self.base_url.removesuffix('/latest')}/corporations/{corporation_id}/",
+            headers,
+            self.timeout,
+        )
+        self.error_budget.observe(response.headers)
+        if response.status != 304 and not 200 <= response.status < 300:
+            raise EsiResponseError(response.status, response.payload)
+        return response
