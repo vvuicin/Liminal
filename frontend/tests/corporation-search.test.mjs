@@ -34,12 +34,14 @@ test("corporation search keeps similar local names separate and shows cached tic
   assert.match(html, /\?corporation=29991002/);
 });
 
-test("corporation residency keeps current homes prominent and links every status to System Search", () => {
+test("corporation residency uses the system report's occupancy and past resident sections", () => {
   const current = {
     corporation_id: 29992001, solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
     disposition: "resident_candidate", score: 80, confidence: .8,
     active_days: 0, active_weeks: 0, unique_pilots: 0, local_losses: 0, coverage: 1,
-    persistence: { last_active_day: null }, last_active_at: null,
+    persistence: { last_active_day: null, days_since_last_active: 3 }, last_active_at: null,
+    resident_conflict: { filter_applied: false, opposing_events: 0 },
+    activity_window: { timezone: "EU", start_hour_utc: 17, end_hour_utc: 21 },
     eviction_assessment: { status: "possible_eviction", confidence: .6, last_assessed_at: "2026-11-16" },
     residency_evidence: { structure_supported: true, last_supporting_evidence: "2026-11-15" },
   };
@@ -48,24 +50,52 @@ test("corporation residency keeps current homes prominent and links every status
       corporation_id: 29992001, current_resident_systems: [current],
       potential_resident_systems: [{ ...current, solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002", disposition: "potential_resident", eviction_assessment: { status: null } }],
       past_resident_systems: [{ solar_system_id: 31009803, j_name: "J998003", system_url: "/?system=J998003", status: "likely_evicted", last_observed_at: "2026-05-01", confidence: .7, departure_reason: "eligible_structure_loss_and_inactivity", departure_evidence: { detected_at: "2026-05-09" } }],
-      possible_past_resident_systems: [{ solar_system_id: 31009804, j_name: "J998004", system_url: "/?system=J998004", status: "possible_past_resident", structure_loss_count: 1, last_loss_at: "2026-07-01" }],
+      possible_past_resident_systems: [{ solar_system_id: 31009804, j_name: "J998004", system_url: "/?system=J998004", status: "possible_past_resident", structure_loss_count: 1, first_loss_at: "2026-06-01", last_loss_at: "2026-07-01", tier_1_losses: 1, tier_2_losses: 0 }],
       history: [{ j_name: "J998001", system_url: "/?system=J998001", status: "likely_moved_out", valid_from: "2026-01-01", valid_to: "2026-03-01", departure_reason: "no_activity_after_covered_window" }],
     },
   }));
-  assert.match(html, /Current resident systems/);
+  assert.match(html, /<h2>Occupancy<\/h2>/);
+  assert.match(html, /<h2>Past residents<\/h2>/);
+  assert.match(html, /<h2>Possible past residents<\/h2>/);
+  assert.doesNotMatch(html, /<h2>Current resident systems<\/h2>|<h2>Potential resident systems<\/h2>|<h2>Past residency<\/h2>/);
+  assert.ok(html.indexOf('class="candidate-card resident') < html.indexOf('class="candidate-card potential'));
+  assert.ok(html.indexOf('<h2>Occupancy</h2>') < html.indexOf('<h2>Past residents</h2>'));
+  assert.match(html, /class="report-main corporation-report-sections"/);
+  assert.match(html, /<h2>Occupancy<\/h2>[\s\S]*?<div class="result-grid">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
   assert.match(html, /Resident/);
   assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
   assert.match(html, /Past Resident/);
   assert.match(html, /Possible Past Resident/);
-  assert.match(html, /80%/);
-  assert.match(html, /15 Nov 2026/);
+  assert.match(html, /Timezone/);
+  assert.match(html, /Typical activity/);
+  assert.match(html, /Last active in system/);
   for (const name of ["J998001", "J998002", "J998003", "J998004"]) {
     assert.match(html, new RegExp(`\\?system=${name}`));
   }
   assert.doesNotMatch(html, /Residency history/);
   assert.doesNotMatch(html, /Eligible structure loss followed by covered inactivity/);
   assert.doesNotMatch(html, /Ships|Fittings/);
+});
+
+test("current and potential homes share an overflow window while past homes use their own", () => {
+  const candidate = {
+    corporation_id: 29992001, solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
+    persistence: { days_since_last_active: 2 }, resident_conflict: { filter_applied: false },
+    last_active_at: null, activity_window: null,
+  };
+  const past = (number) => ({
+    solar_system_id: 31009810 + number, j_name: `J99801${number}`, system_url: `/?system=J99801${number}`,
+    status: "likely_moved_out", last_observed_at: "2026-05-01", valid_to: "2026-05-08",
+  });
+  const html = renderToStaticMarkup(React.createElement(CorporationReportSections, { report: {
+    current_resident_systems: [candidate, { ...candidate, solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002" }],
+    potential_resident_systems: [{ ...candidate, solar_system_id: 31009803, j_name: "J998003", system_url: "/?system=J998003" }],
+    past_resident_systems: [past(1), past(2), past(3)], possible_past_resident_systems: [],
+  } }));
+  assert.match(html, /<h2>Occupancy<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Occupancy"/);
+  assert.match(html, /<h2>Past residents<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Past residents"/);
+  assert.equal((html.match(/class="result-grid is-scrollable"/g) ?? []).length, 2);
 });
 
 test("unobserved identity shows profile fields and clear empty residency", () => {
@@ -85,8 +115,10 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /Quiet Holders/);
   assert.match(html, /QHLD/);
   assert.match(html, /The CEO/);
-  assert.match(html, /No current resident systems/);
-  assert.match(html, /No potential resident systems/);
+  assert.match(html, /No current or potential resident systems/);
+  assert.match(html, /No past resident systems/);
+  assert.match(html, /class="report-layout corporation-report-layout"/);
+  assert.match(html, /class="corporation-report-sidebar"/);
   assert.match(html, /Observed J-space combat may be absent/);
 });
 
