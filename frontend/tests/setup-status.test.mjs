@@ -211,9 +211,10 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.doesNotMatch(source, /RESIDENT_LIMIT|VISITOR_LIMIT|current_likely_residents\.slice|potential_residents\.slice/);
 });
 
-test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
+test("report places every residency category before the bottom activity timeline", () => {
   assert.match(source, /<div className="report-layout">/);
-  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<h2>Possible past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+  assert.match(source, /<h2>Previously resided<\/h2>[\s\S]*?possible_past_resident_systems[\s\S]*?<CorporationTopPilotsSection[\s\S]*?<CorporationActivityTimeline/s);
   assert.match(source, /<aside className="report-sidebar" aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
   assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
   assert.match(styles, /\.report-sidebar \{[^}]*position: absolute[^}]*inset: 0 0 0 auto[^}]*height: auto[^}]*overflow: hidden/s);
@@ -354,6 +355,20 @@ test("past resident cards fall back to their final episode date when no last act
   }));
 
   assert.match(html, /<dt>Resident until<\/dt><dd>1 Feb 2026<\/dd>/);
+});
+
+test("possible past resident cards use the shared residency-card anatomy", () => {
+  const html = renderToStaticMarkup(React.createElement(PossiblePastResidentCard, {
+    resident: {
+      corporation_id: 2, corporation_name: "Uncertain owner", structure_loss_count: 1,
+      tier_1_losses: 1, tier_2_losses: 0, first_loss_at: "2026-01-01", last_loss_at: "2026-01-01",
+    },
+  }));
+
+  assert.match(html, /class="candidate-card possible-past-resident result-card"/);
+  assert.match(html, /class="result-card-layout"/);
+  assert.match(html, /class="result-card-image corporation-logo"/);
+  assert.doesNotMatch(html, /class="status-square"/);
 });
 
 test("residents under possible eviction retain resident-first timeline ordering", () => {

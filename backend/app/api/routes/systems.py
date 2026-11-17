@@ -424,7 +424,7 @@ def system_report(
     ]
     if not resident_eligible:
         limitations.append(
-            "This shattered/C13 system is residency-ineligible; permanent residents are not inferred."
+            "Residency inference is disabled for this system."
         )
     if not current_likely_residents and not potential_residents and not recent_interactions:
         limitations.append("No groups met the minimum three-day activity threshold.")

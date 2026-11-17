@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.routes import systems as systems_routes
+from app.api.routes import corporations as corporations_routes
 from app.main import app
 from app.residency.materialize import refresh_corporation_residency_scores
 
@@ -129,12 +130,12 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         cursor.execute(
             """INSERT INTO wormhole_systems
-               (solar_system_id,j_name,region_id,can_anchor_structures,has_npc_stations,
+               (solar_system_id,j_name,region_id,is_shattered,can_anchor_structures,has_npc_stations,
                 residency_inference_allowed,source_name,source_version,source_url)
                VALUES
-                 (%s,'J123456',11000001,true,false,true,'test','test','test'),
-                 (%s,'J654321',11000001,false,false,false,'test','test','test'),
-                 (%s,'J111112',11000001,true,false,true,'test','test','test')""",
+                 (%s,'J123456',11000001,false,true,false,true,'test','test','test'),
+                 (%s,'J654321',11000001,true,false,false,true,'test','test','test'),
+                 (%s,'J111112',11000001,false,true,false,true,'test','test','test')""",
             (resident_system_id, shattered_system_id, empty_system_id),
         )
         cursor.execute(
@@ -239,6 +240,9 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
 
     monkeypatch.setattr(
         systems_routes, "connect_database", lambda: psycopg2.connect(url)
+    )
+    monkeypatch.setattr(
+        corporations_routes, "connect_database", lambda: psycopg2.connect(url)
     )
     monkeypatch.setattr(systems_routes, "_utc_now", lambda: report_time, raising=False)
     client = TestClient(app)
@@ -357,9 +361,14 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     shattered_response = client.get("/api/v1/systems/J654321")
     assert shattered_response.status_code == 200
     shattered_payload = shattered_response.json()
-    assert shattered_payload["system"]["residency_inference_allowed"] is False
-    assert shattered_payload["current_likely_residents"] == []
-    assert "residency-ineligible" in shattered_payload["limitations"][1]
+    assert shattered_payload["system"]["can_anchor_structures"] is False
+    assert shattered_payload["system"]["is_shattered"] is True
+    assert shattered_payload["system"]["residency_inference_allowed"] is True
+    assert shattered_payload["current_likely_residents"][0]["corporation_id"] == shattered_corporation_id
+    assert not any("residency-ineligible" in item for item in shattered_payload["limitations"])
+    corporation_response = client.get(f"/api/v1/corporations/{shattered_corporation_id}")
+    assert corporation_response.status_code == 200
+    assert [item["j_name"] for item in corporation_response.json()["current_resident_systems"]] == ["J654321"]
 
     malformed_response = client.get("/api/v1/systems/not-a-j-system")
     assert malformed_response.status_code == 422
