@@ -211,9 +211,10 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.doesNotMatch(source, /RESIDENT_LIMIT|VISITOR_LIMIT|current_likely_residents\.slice|potential_residents\.slice/);
 });
 
-test("report places residency results and timeline in the wide pane beside compact activity feeds", () => {
+test("report places every residency category before the bottom activity timeline", () => {
   assert.match(source, /<div className="report-layout">/);
-  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<h2>Possible past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+  assert.match(source, /<h2>Past residents<\/h2>[\s\S]*?possible_past_resident_systems[\s\S]*?<CorporationActivityTimeline/s);
   assert.match(source, /<aside className={`report-sidebar \$\{sidebarActivityClass\}`} aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
   assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
   assert.match(styles, /\.report-sidebar \{[^}]*position: absolute[^}]*inset: 0 0 0 auto[^}]*height: auto[^}]*overflow: hidden/s);
