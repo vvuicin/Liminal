@@ -164,6 +164,10 @@ type CorporationReport = {
   past_resident_systems: CorporationHistoryEntry[];
   possible_past_resident_systems: { solar_system_id: number; j_name: string; system_url: string; status: string; structure_loss_count: number; last_loss_at: string }[];
   history: CorporationHistoryEntry[];
+  activity_timeline?: {
+    start_day: string; end_day: string;
+    systems: { solar_system_id: number; j_name: string; system_url: string; active_days: string[]; structure_loss_days: string[] }[];
+  };
 };
 
 type RecentInteraction = {
@@ -620,37 +624,28 @@ function useDesktopTimelineVirtualization() {
   return enabled;
 }
 
-function ResidencyActivityTimeline({
-  timeline,
-  statuses,
-}: {
-  timeline: SystemReport["activity_timeline"];
-  statuses: Map<number, string>;
+type WeeklyTimelineRow = { id: number; label: string; url: string; active_days: string[]; structure_loss_days: string[] };
+
+function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false }: {
+  startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean;
 }) {
-  const weekCount = Math.ceil((Date.parse(`${timeline.end_day.slice(0, 10)}T00:00:00Z`) - Date.parse(`${timeline.start_day.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
-  const today = timeline.end_day.slice(0, 10);
-  if (!timeline.corporations.length || !Number.isFinite(weekCount)) return null;
-  const corporations = [...timeline.corporations].sort((left, right) => {
-    const residentDifference = Number((statuses.get(right.corporation_id) ?? "").startsWith("Resident")) - Number((statuses.get(left.corporation_id) ?? "").startsWith("Resident"));
-    if (residentDifference) return residentDifference;
-    const activityDifference = right.active_days.length - left.active_days.length;
-    if (activityDifference) return activityDifference;
-    return (left.corporation_name ?? "").localeCompare(right.corporation_name ?? "");
-  });
+  const weekCount = Math.ceil((Date.parse(`${endDay.slice(0, 10)}T00:00:00Z`) - Date.parse(`${startDay.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
+  const today = endDay.slice(0, 10);
   const virtualizeRows = useDesktopTimelineVirtualization();
-  const renderCorporation = (corporation: SystemReport["activity_timeline"]["corporations"][number]) => {
+  if (!rows.length || !Number.isFinite(weekCount) || weekCount < 1) return null;
+  const renderRow = (row: WeeklyTimelineRow) => {
     const activeDaysByWeek = new Map<number, number>();
-    for (const day of corporation.active_days) {
-      const week = timelineWeek(day, timeline.start_day, timeline.end_day);
+    for (const day of row.active_days) {
+      const week = timelineWeek(day, startDay, endDay);
       if (week >= 0 && week < weekCount) activeDaysByWeek.set(week, (activeDaysByWeek.get(week) ?? 0) + 1);
     }
     const activeWeeks = new Set(activeDaysByWeek.keys());
-    const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day, timeline.end_day)).filter((week) => week >= 0 && week < weekCount));
-    return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
-      <strong role="cell"><a href={`https://zkillboard.com/corporation/${corporation.corporation_id}/`} target="_blank" rel="noreferrer">{corporation.corporation_name ?? "Corporation name pending"}</a></strong>
-      <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
+    const structureLossWeeks = new Set(row.structure_loss_days.map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
+    return <div className="activity-timeline-row" role="row" key={row.id}>
+      <strong role="cell"><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a></strong>
+      <div className="activity-weeks" role="cell" aria-label={`${row.label} weekly activity`}>
         {Array.from({ length: weekCount }, (_, week) => {
-          const [weekStart, weekEnd] = timelineWeekBounds(timeline.start_day, timeline.end_day, week);
+          const [weekStart, weekEnd] = timelineWeekBounds(startDay, endDay, week);
           const activeDays = activeDaysByWeek.get(week) ?? 0;
           const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
           const lossLabel = structureLossWeeks.has(week) ? " · structure loss" : "";
@@ -662,13 +657,37 @@ function ResidencyActivityTimeline({
   };
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
-    <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
-      <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
+    <div className="activity-timeline-table" role="table" aria-label={tableLabel}>
+      <div className="activity-timeline-columns" role="row"><span role="columnheader">{columnLabel}</span><span className="activity-archive-column" role="columnheader"><time dateTime={startDay.slice(0, 10)}>{timelineDateLabel(startDay)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {virtualizeRows
-        ? <VirtualRows items={corporations} rowHeight={44} className="activity-timeline-rows activity-timeline-rows-virtualized" role="rowgroup" ariaLabel="Corporation activity rows" renderRow={renderCorporation} />
-        : <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label="Corporation activity rows">{corporations.map(renderCorporation)}</div>}
+        ? <VirtualRows items={rows} rowHeight={44} className="activity-timeline-rows activity-timeline-rows-virtualized" role="rowgroup" ariaLabel={`${columnLabel} activity rows`} renderRow={renderRow} />
+        : <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label={`${columnLabel} activity rows`}>{rows.map(renderRow)}</div>}
     </div>
   </section>;
+}
+
+function ResidencyActivityTimeline({ timeline, statuses }: {
+  timeline: SystemReport["activity_timeline"]; statuses: Map<number, string>;
+}) {
+  const corporations = [...timeline.corporations].sort((left, right) => {
+    const residentDifference = Number((statuses.get(right.corporation_id) ?? "").startsWith("Resident")) - Number((statuses.get(left.corporation_id) ?? "").startsWith("Resident"));
+    if (residentDifference) return residentDifference;
+    const activityDifference = right.active_days.length - left.active_days.length;
+    if (activityDifference) return activityDifference;
+    return (left.corporation_name ?? "").localeCompare(right.corporation_name ?? "");
+  });
+  return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
+    rows={corporations.map((entry) => ({ id: entry.corporation_id, label: entry.corporation_name ?? "Corporation name pending",
+      url: `https://zkillboard.com/corporation/${entry.corporation_id}/`, active_days: entry.active_days,
+      structure_loss_days: entry.structure_loss_days }))}
+    columnLabel="Corporation" tableLabel="Corporation activity by week" externalLinks />;
+}
+
+function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<CorporationReport["activity_timeline"]> }) {
+  return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
+    rows={timeline.systems.map((entry) => ({ id: entry.solar_system_id, label: entry.j_name,
+      url: entry.system_url, active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
+    columnLabel="System" tableLabel="Corporation activity by system and week" />;
 }
 
 function percent(value: number) { return `${Math.round(value * 100)}%`; }
@@ -900,6 +919,7 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
   return <div className="corporation-report-sections">
     <section className="section-block"><div className="section-heading"><h2>Current resident systems</h2><span>{report.current_resident_systems.length} SYSTEMS</span></div>
       {report.current_resident_systems.length ? <ResultGrid count={report.current_resident_systems.length} label="Current resident systems">{report.current_resident_systems.map((entry) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind="resident" />)}</ResultGrid> : <p className="section-empty">No current resident systems are inferred from the published evidence.</p>}</section>
+    {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
     <section className="section-block"><div className="section-heading"><h2>Potential resident systems</h2><span>{report.potential_resident_systems.length} SYSTEMS</span></div>
       {report.potential_resident_systems.length ? <ResultGrid count={report.potential_resident_systems.length} label="Potential resident systems">{report.potential_resident_systems.map((entry) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind="potential" />)}</ResultGrid> : <p className="section-empty">No potential resident systems are inferred from the published evidence.</p>}</section>
     {(report.past_resident_systems.length > 0 || report.possible_past_resident_systems.length > 0) && <section className="section-block history"><div className="section-heading"><h2>Past residency</h2><span>{report.past_resident_systems.length + report.possible_past_resident_systems.length} SYSTEMS</span></div>

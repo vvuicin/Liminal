@@ -6,8 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg2
 import pytest
-from app.main import app
 from fastapi.testclient import TestClient
+
+from app.main import app
 
 
 @pytest.mark.integration
@@ -200,6 +201,21 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                    VALUES (9998005,'2026-07-01',%s,%s,35835,'high_residency')""",
                 (systems_by_name["J998005"], corporation_id),
             )
+            cursor.execute(
+                """INSERT INTO structure_loss_events
+                   (killmail_id,occurred_at,solar_system_id,owner_corporation_id,
+                    structure_type_id,structure_tier)
+                   VALUES (9998002,'2026-11-15',%s,%s,35835,'high_residency')""",
+                (systems_by_name["J998002"], corporation_id),
+            )
+            cursor.execute(
+                """INSERT INTO corp_system_daily(corporation_id,solar_system_id,day)
+                   VALUES (%s,%s,'2026-11-14'),(%s,%s,'2026-11-16'),
+                          (%s,%s,'2026-11-14')""",
+                (corporation_id, systems_by_name["J998001"],
+                 corporation_id, systems_by_name["J998002"],
+                 corporation_id, systems_by_name["J998003"]),
+            )
             cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (ruleset,))
             connection.commit()
             monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
@@ -214,6 +230,16 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             assert [(entry["j_name"], entry["status"]) for entry in report["past_resident_systems"]] == [
                 ("J998004", "likely_evicted")]
             assert [entry["j_name"] for entry in report["possible_past_resident_systems"]] == ["J998005"]
+            timeline = report["activity_timeline"]
+            assert {entry["j_name"] for entry in timeline["systems"]} == {"J998001", "J998002"}
+            assert timeline["systems"] == [
+                {"solar_system_id": systems_by_name["J998001"], "j_name": "J998001",
+                 "system_url": "/?system=J998001", "active_days": ["2026-11-14"],
+                 "structure_loss_days": []},
+                {"solar_system_id": systems_by_name["J998002"], "j_name": "J998002",
+                 "system_url": "/?system=J998002", "active_days": ["2026-11-16"],
+                 "structure_loss_days": ["2026-11-15"]},
+            ]
             assert [entry["status"] for entry in report["history"] if entry["j_name"] == "J998001"] == [
                 "current_resident", "likely_moved_out"]
             for system_name in ("J998001", "J998002", "J998003"):
@@ -232,7 +258,8 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (previous_ruleset,))
             cursor.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s", (ruleset,))
             cursor.execute("DELETE FROM residency_history WHERE ruleset_id=%s", (ruleset,))
-            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id=9998005")
+            cursor.execute("DELETE FROM corp_system_daily WHERE corporation_id=%s", (corporation_id,))
+            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id IN (9998002,9998005)")
             cursor.execute("DELETE FROM corporations WHERE corporation_id=%s", (corporation_id,))
             cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id = ANY(%s)", (list(systems_by_name.values()),))
             connection.commit()

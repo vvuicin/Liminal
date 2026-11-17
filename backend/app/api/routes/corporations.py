@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.error import URLError
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.routes.systems import (
+    _load_activity_timeline,
     _load_candidate_activity_metadata,
     _load_possible_past_residents,
     _serialize_score_row,
@@ -165,6 +166,62 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
                 "last_active_at": metadata.get("last_active_at"),
             })
             (current if score["disposition"] == "resident_candidate" else potential).append(score)
+        observed_at = datetime.now(UTC)
+        cursor.execute("SELECT max(day) FROM archive_import_runs WHERE status='completed'")
+        has_completed_archive = cursor.fetchone()[0] is not None
+        current_system_ids = [entry["solar_system_id"] for entry in current]
+        structure_loss_days: dict[int, list[date]] = {}
+        if current_system_ids:
+            cursor.execute(
+                """SELECT solar_system_id,loss_day FROM (
+                     SELECT loss.solar_system_id,
+                            (loss.occurred_at AT TIME ZONE 'UTC')::date AS loss_day
+                     FROM structure_loss_events AS loss
+                     LEFT JOIN structure_loss_correlations AS correlation
+                       ON correlation.killmail_id=loss.killmail_id
+                      AND correlation.ruleset_id=%s
+                     WHERE loss.solar_system_id=ANY(%s)
+                       AND loss.occurred_at >= %s::date AND loss.occurred_at <= %s
+                       AND loss.structure_tier IN ('high_residency','medium_utility')
+                       AND COALESCE(correlation.affected_corporation_id,
+                                    loss.owner_corporation_id)=%s
+                     UNION
+                     SELECT event.solar_system_id,
+                            (event.last_loss_at AT TIME ZONE 'UTC')::date
+                     FROM eviction_events AS event
+                     JOIN eviction_event_structure_losses AS link
+                       ON link.event_id=event.event_id AND link.ruleset_id=%s
+                     JOIN structure_loss_events AS linked_loss
+                       ON linked_loss.killmail_id=link.killmail_id
+                     WHERE event.solar_system_id=ANY(%s)
+                       AND event.ruleset_id=%s AND event.affected_corporation_id=%s
+                       AND event.status='likely_evicted'
+                       AND event.last_loss_at >= %s::date AND event.last_loss_at <= %s
+                       AND linked_loss.structure_tier IN ('high_residency','medium_utility')
+                   ) AS observed_losses ORDER BY solar_system_id,loss_day""",
+                (ruleset_id, current_system_ids, cutoff, observed_at, corporation_id,
+                 ruleset_id, current_system_ids, ruleset_id, corporation_id,
+                 cutoff, observed_at),
+            )
+            for system_id, day in cursor.fetchall():
+                structure_loss_days.setdefault(system_id, []).append(day)
+        timeline_systems = []
+        for entry in current:
+            system_id = entry["solar_system_id"]
+            active_days = _load_activity_timeline(
+                cursor, system_id=system_id, corporation_ids=[corporation_id],
+                start_day=cutoff, observed_at=observed_at,
+            ).get(corporation_id, [])
+            timeline_systems.append({
+                "solar_system_id": system_id, "j_name": entry["j_name"],
+                "system_url": entry["system_url"], "active_days": active_days,
+                "structure_loss_days": structure_loss_days.get(system_id, []),
+            })
+        timeline_start = cutoff if has_completed_archive else min(
+            (day for entry in timeline_systems
+             for day in (*entry["active_days"], *entry["structure_loss_days"])),
+            default=observed_at.date(),
+        )
         # Match System Search: a current assessment suppresses a past summary
         # even when its card is hidden by the display eligibility filter.
         cursor.execute(
@@ -241,6 +298,8 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
         "alliance": ({"alliance_id": identity[1], "alliance_name": identity[2]}
                      if identity and identity[1] else None),
         "history_cutoff": cutoff,
+        "activity_timeline": {"start_day": timeline_start,
+                              "end_day": observed_at.date(), "systems": timeline_systems},
         "current_resident_systems": current,
         "potential_resident_systems": potential,
         "past_resident_systems": past,

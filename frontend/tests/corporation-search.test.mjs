@@ -91,6 +91,31 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /Observed J-space combat may be absent/);
 });
 
+test("corporation report reuses System Search weekly cells with system links", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationReportSections, {
+    report: {
+      corporation_id: 29992001, current_resident_systems: [], potential_resident_systems: [],
+      past_resident_systems: [], possible_past_resident_systems: [], history: [],
+      activity_timeline: {
+        start_day: "2026-11-09", end_day: "2026-11-17", systems: [
+          { solar_system_id: 31009801, j_name: "J998001", system_url: "/?system=J998001",
+            active_days: ["2026-11-14"], structure_loss_days: [] },
+          { solar_system_id: 31009802, j_name: "J998002", system_url: "/?system=J998002",
+            active_days: [], structure_loss_days: ["2026-11-15"] },
+        ],
+      },
+    },
+  }));
+  assert.match(html, /Activity timeline/);
+  assert.match(html, /role="columnheader">System/);
+  assert.match(html, /Corporation activity by system and week/);
+  assert.match(html, /href="\/\?system=J998001"/);
+  assert.match(html, /href="\/\?system=J998002"/);
+  assert.match(html, /11 Nov 2026 — 17 Nov 2026\n1 active day/);
+  assert.match(html, /structure loss observed/);
+  assert.doesNotMatch(html, /J998003/);
+});
+
 test("system corporation cards open the corporation report", () => {
   const html = renderToStaticMarkup(React.createElement(CorporationIdentity, {
     corporationId: 98648714, name: "The Order of Omerta", alliance: null,
