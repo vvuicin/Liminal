@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import date
 
 from psycopg2.extensions import connection as Connection
 
-from app.evictions.materialize import refresh_structure_loss_correlations
-from app.evictions.materialize_events import refresh_eviction_events
 from app.history.materialize import materialize_history_as_of
 from app.history.prune import prune_history_window
 from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
 
 HISTORY_REPLAY_LOCK_ID = 673_913_107
+
+# Retired event tables stay here only to clean old rollback generations.
 DERIVED_TABLES = (
     "eviction_assessments", "eviction_event_structure_losses", "eviction_events",
     "structure_loss_correlations", "residency_observations", "residency_history",
@@ -69,17 +69,6 @@ def _clear_candidate(connection: Connection, ruleset_id: str) -> None:
 
 
 def _run_checkpoint(connection: Connection, *, ruleset_id: str, day: date) -> None:
-    cutoff = datetime.combine(day, time.max, UTC)
-    materialize_history_as_of(connection, as_of=day, ruleset_id=ruleset_id, commit=False)
-    from app.residency.episode_store import uses_episode_model
-    if uses_episode_model(connection, ruleset_id):
-        return  # V12 computes residency, campaigns and their outcomes together.
-    refresh_structure_loss_correlations(
-        connection, as_of=cutoff, ruleset_id=ruleset_id, commit=False
-    )
-    refresh_eviction_events(
-        connection, as_of=cutoff, ruleset_id=ruleset_id, commit=False
-    )
     materialize_history_as_of(connection, as_of=day, ruleset_id=ruleset_id, commit=False)
 
 

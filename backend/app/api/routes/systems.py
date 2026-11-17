@@ -151,7 +151,7 @@ def system_report(
         coverage_days, coverage_start, coverage_end, everef_days, r2z2_events, zkill_days, reconciled_days = (
             cursor.fetchone()
         )
-        structure_losses, eviction_events = _load_eviction_intelligence(
+        structure_losses = _load_structure_losses(
             cursor, system_id=system_id, ruleset_id=ruleset_id,
             cutoff=history_cutoff,
         )
@@ -168,12 +168,12 @@ def system_report(
                    LEFT JOIN corporations AS corporation USING(corporation_id)
                    LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
                    WHERE score.solar_system_id=%s
-                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17'))
+                     AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))
                      AND score.ruleset_id=%s
                      AND score.corporation_id >= 2000000
                      AND score.feature_breakdown->>'disposition'=%s
                      AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) >= 3
-                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17'))
+                       OR score.feature_breakdown->'evidence'->>'algorithm' IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))
                    ORDER BY score.score DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer, 0) DESC,
                             COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_weeks')::integer, 0) DESC,
@@ -313,7 +313,7 @@ def system_report(
         for resident in historical_residents:
             corporation_id = resident["corporation_id"]
             timeline_names.setdefault(corporation_id, resident["corporation_name"])
-            rank = 2 if resident["status"] == "likely_evicted" else 3
+            rank = 3
             timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, rank), rank)
         for resident in possible_past_residents:
             corporation_id = resident["corporation_id"]
@@ -323,36 +323,16 @@ def system_report(
         for loss in structure_losses:
             if loss["occurred_at"] > recent_interactions_as_of:
                 continue
-            corporation_id = (
-                loss["affected_corporation_id"]
-                or loss["owner_corporation_id"]
-            )
-            if corporation_id is None:
-                continue
-            corporation_name = (
-                loss["affected_corporation_name"]
-                if loss["affected_corporation_id"]
-                else loss["owner_corporation_name"]
-            )
-            timeline_names.setdefault(corporation_id, corporation_name)
-            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
-            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
-                loss["occurred_at"].date()
-            )
-        for event in eviction_events:
-            if event["last_loss_at"] > recent_interactions_as_of:
-                continue
-            corporation_id = event["affected_corporation_id"]
-            if corporation_id is None:
-                continue
-            timeline_names.setdefault(corporation_id, event["affected_corporation_name"])
-            if event["status"] != "likely_evicted":
+            corporation_ids = set(loss["supported_corporation_ids"])
+            corporation_ids.update(i for i in (loss["owner_corporation_id"], loss["affected_corporation_id"]) if i)
+            for corporation_id in corporation_ids:
+                corporation_name = (loss["owner_corporation_name"] if corporation_id == loss["owner_corporation_id"]
+                                    else loss["affected_corporation_name"] if corporation_id == loss["affected_corporation_id"]
+                                    else timeline_names.get(corporation_id))
+                timeline_names.setdefault(corporation_id, corporation_name)
                 timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 4), 4)
-                continue
-            timeline_ranks[corporation_id] = min(timeline_ranks.get(corporation_id, 2), 2)
-            structure_loss_days_by_corporation.setdefault(corporation_id, []).append(
-                event["last_loss_at"].date()
-            )
+                structure_loss_days_by_corporation.setdefault(corporation_id, []).append(loss["occurred_at"].date())
+
         timeline_corporation_ids = sorted(
             timeline_names,
             key=lambda corporation_id: (
@@ -471,7 +451,6 @@ def system_report(
             "public_structure_loss_count": len(structure_losses),
             "structure_losses": structure_losses,
         },
-        "eviction_events": eviction_events,
         "coverage": {
             "covered_system_days": coverage_days,
             "first_day": coverage_start,
@@ -528,10 +507,10 @@ def recent_interactions_feed(
     }
 
 
-def _load_eviction_intelligence(
+def _load_structure_losses(
     cursor: Any, *, system_id: int, ruleset_id: str, cutoff: date
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return observed losses separately from inferred event assessments."""
+) -> list[dict[str, Any]]:
+    """Return public loss facts and their residency-support links."""
     cursor.execute(
         """SELECT loss.killmail_id,loss.occurred_at,loss.owner_corporation_id,
                   owner.name,loss.structure_type_id,type_classification.type_name,
@@ -589,7 +568,8 @@ def _load_eviction_intelligence(
             "structure_type_id": row[4], "structure_name": row[5],
             "structure_tier": row[6], "co_defender_corp_ids": row[7],
             "affected_corporation_id": row[8], "affected_corporation_name": row[9],
-            "correlation_kind": row[10], "eligible_for_assessment": row[11],
+            "correlation_kind": row[10], "residency_supported": row[11],
+            "supported_corporation_ids": (row[12] or {}).get("affected_corporation_ids", []),
             "correlation_rationale": row[12],
             "victim_name": row[13], "victim_corporation_name": row[14],
             "ship_name": row[15], "ship_type_id": row[16],
@@ -598,40 +578,7 @@ def _load_eviction_intelligence(
         }
         for row in cursor.fetchall()
     ]
-    cursor.execute(
-        """SELECT event.event_id,event.affected_corporation_id,corporation.name,
-                  event.first_loss_at,event.last_loss_at,event.status,event.confidence,
-                  event.rationale,event.pre_loss_metrics,event.post_loss_metrics,
-                  event.last_assessed_at,
-                  count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
-                    IN ('high_residency','medium_utility'))
-             FROM eviction_events AS event
-             LEFT JOIN corporations AS corporation
-               ON corporation.corporation_id=event.affected_corporation_id
-             LEFT JOIN eviction_event_structure_losses AS link
-               ON link.event_id=event.event_id AND link.ruleset_id=%s
-             LEFT JOIN structure_loss_events AS linked_loss
-               ON linked_loss.killmail_id=link.killmail_id
-             WHERE event.solar_system_id=%s AND event.ruleset_id=%s
-               AND event.last_loss_at >= %s::date
-             GROUP BY event.event_id,corporation.name
-             HAVING count(link.killmail_id) FILTER (WHERE linked_loss.structure_tier
-               IN ('high_residency','medium_utility')) > 0
-             ORDER BY event.last_loss_at DESC,event.event_id DESC""",
-        (ruleset_id, system_id, ruleset_id, cutoff),
-    )
-    events = [
-        {
-            "event_id": str(row[0]), "affected_corporation_id": row[1],
-            "affected_corporation_name": row[2], "first_loss_at": row[3],
-            "last_loss_at": row[4], "status": row[5], "confidence": row[6],
-            "rationale": row[7], "pre_loss_metrics": row[8],
-            "post_loss_metrics": row[9], "last_assessed_at": row[10],
-            "structure_loss_count": row[11],
-        }
-        for row in cursor.fetchall()
-    ]
-    return losses, events
+    return losses
 
 
 def _load_possible_past_residents(
@@ -667,7 +614,7 @@ def _load_possible_past_residents(
                WHERE score.solar_system_id=loss.solar_system_id
                  AND score.corporation_id=loss.owner_corporation_id
                  AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
-                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17'))
+                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))
                  AND score.ruleset_id=%s
                  AND score.feature_breakdown->>'disposition' IN ('resident_candidate','potential_resident'))
              AND NOT COALESCE(correlation.eligible_for_assessment
@@ -695,7 +642,6 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
     limitations = feature_breakdown["evidence"]["observation_limitations"]
     persistence = feature_breakdown["evidence"]["persistence"]
     conflict = feature_breakdown["evidence"].get("resident_conflict", {})
-    eviction = feature_breakdown["evidence"].get("eviction_assessment", {})
     return {
         "corporation_id": row[0],
         "corporation_name": row[1],
@@ -716,18 +662,13 @@ def _serialize_score_row(row: tuple[Any, ...]) -> dict[str, Any]:
                 "resident_conflict_filter_applied", False
             ),
         },
-        "eviction_assessment": {
-            "status": eviction.get("status"),
-            "confidence": eviction.get("confidence"),
-            "last_assessed_at": eviction.get("last_assessed_at"),
-        },
         "limitations": {
             "coverage_below_recommended": limitations["coverage_below_recommended"],
             "absence_is_not_evidence_of_absence": limitations["absence_is_not_evidence_of_absence"],
         },
         "computed_at": row[5],
         **({"residency_evidence": feature_breakdown["evidence"]}
-           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13", "corp-residency-v14", "corp-residency-v15", "corp-residency-v16", "corp-residency-v17"} else {}),
+           if feature_breakdown["evidence"].get("algorithm") in {"corp-residency-v12", "corp-residency-v13", "corp-residency-v14", "corp-residency-v15", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18"} else {}),
         "alliance": (
             {"alliance_id": row[6], "alliance_name": row[7]}
             if row[6] is not None

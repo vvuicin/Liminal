@@ -169,13 +169,13 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
                  AND system.residency_inference_allowed
                  AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
                    IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                       'corp-residency-v15','corp-residency-v16','corp-residency-v17'))
+                       'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))
                  AND score.feature_breakdown->>'disposition'
                    IN ('resident_candidate','potential_resident')
                  AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer,0) >= 3
                    OR score.feature_breakdown->'evidence'->>'algorithm'
                      IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                         'corp-residency-v15','corp-residency-v16','corp-residency-v17'))
+                         'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18'))
                ORDER BY score.score DESC,system.j_name""",
             (corporation_id, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version),
         )
@@ -204,8 +204,7 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
         structure_loss_days: dict[int, list[date]] = {}
         if current_system_ids:
             cursor.execute(
-                """SELECT solar_system_id,loss_day FROM (
-                     SELECT loss.solar_system_id,
+                """SELECT DISTINCT loss.solar_system_id,
                             (loss.occurred_at AT TIME ZONE 'UTC')::date AS loss_day
                      FROM structure_loss_events AS loss
                      LEFT JOIN structure_loss_correlations AS correlation
@@ -214,25 +213,11 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
                      WHERE loss.solar_system_id=ANY(%s)
                        AND loss.occurred_at >= %s::date AND loss.occurred_at <= %s
                        AND loss.structure_tier IN ('high_residency','medium_utility')
-                       AND COALESCE(correlation.affected_corporation_id,
-                                    loss.owner_corporation_id)=%s
-                     UNION
-                     SELECT event.solar_system_id,
-                            (event.last_loss_at AT TIME ZONE 'UTC')::date
-                     FROM eviction_events AS event
-                     JOIN eviction_event_structure_losses AS link
-                       ON link.event_id=event.event_id AND link.ruleset_id=%s
-                     JOIN structure_loss_events AS linked_loss
-                       ON linked_loss.killmail_id=link.killmail_id
-                     WHERE event.solar_system_id=ANY(%s)
-                       AND event.ruleset_id=%s AND event.affected_corporation_id=%s
-                       AND event.status='likely_evicted'
-                       AND event.last_loss_at >= %s::date AND event.last_loss_at <= %s
-                       AND linked_loss.structure_tier IN ('high_residency','medium_utility')
-                   ) AS observed_losses ORDER BY solar_system_id,loss_day""",
-                (ruleset_id, current_system_ids, cutoff, observed_at, corporation_id,
-                 ruleset_id, current_system_ids, ruleset_id, corporation_id,
-                 cutoff, observed_at),
+                       AND (loss.owner_corporation_id=%s OR correlation.affected_corporation_id=%s
+                         OR correlation.rationale->'affected_corporation_ids' @> jsonb_build_array(%s::bigint))
+                     ORDER BY loss.solar_system_id,loss_day""",
+                (ruleset_id, current_system_ids, cutoff, observed_at,
+                 corporation_id, corporation_id, corporation_id),
             )
             for system_id, day in cursor.fetchall():
                 structure_loss_days.setdefault(system_id, []).append(day)

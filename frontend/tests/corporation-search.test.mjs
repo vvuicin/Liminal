@@ -54,9 +54,9 @@ test("corporation residency keeps current homes prominent and links every status
   }));
   assert.match(html, /Current resident systems/);
   assert.match(html, /Resident/);
-  assert.match(html, /Potentially Evicted/);
+  assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
-  assert.match(html, /Likely Evicted/);
+  assert.match(html, /Past Resident/);
   assert.match(html, /Possible Past Resident/);
   assert.match(html, /80%/);
   assert.match(html, /15 Nov 2026/);
@@ -64,7 +64,7 @@ test("corporation residency keeps current homes prominent and links every status
     assert.match(html, new RegExp(`\\?system=${name}`));
   }
   assert.match(html, /Residency history/);
-  assert.match(html, /Eligible structure loss followed by covered inactivity/);
+  assert.doesNotMatch(html, /Eligible structure loss followed by covered inactivity/);
   assert.match(html, /No supporting activity after a covered observation window/);
   assert.doesNotMatch(html, /Ships|Fittings/);
 });

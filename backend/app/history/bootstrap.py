@@ -10,8 +10,6 @@ from psycopg2.extensions import connection as Connection
 
 from app.activity.aggregates import aggregate_day
 from app.cli.run_live_ingestion import import_day
-from app.evictions.materialize import refresh_structure_loss_correlations
-from app.evictions.materialize_events import refresh_eviction_events
 from app.history.character_scoring import DEFAULT_CHARACTER_HISTORY_CONFIG
 from app.history.daily_coverage import available_daily_history_days
 from app.history.materialize import materialize_history_as_of
@@ -160,18 +158,6 @@ def rebuild_historical_foundation(
         materialized = 0
         for offset, observation_day in enumerate(days, start=1):
             if offset % config.observation_interval_days == 0 or observation_day == days[-1]:
-                # The first pass establishes the date-specific residency score
-                # used to correlate historical losses; the second persists the
-                # resulting eviction conclusion into the episode.
-                materialize_fn(connection, as_of=observation_day)
-                refresh_structure_loss_correlations(
-                    connection,
-                    as_of=datetime.combine(observation_day, datetime.max.time(), UTC),
-                )
-                refresh_eviction_events(
-                    connection,
-                    as_of=datetime.combine(observation_day, datetime.max.time(), UTC),
-                )
                 materialize_fn(connection, as_of=observation_day)
                 materialized += 1
         with connection.cursor() as cursor:

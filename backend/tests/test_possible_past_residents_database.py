@@ -66,7 +66,7 @@ def test_home_capable_losses_surface_possible_past_residents_only(monkeypatch) -
         "high_residency", "medium_utility"
     }
     assert payload["observed_facts"]["public_structure_loss_count"] == 2
-    assert payload["eviction_events"] == []
+    assert "eviction_events" not in payload
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         cursor.execute("DELETE FROM eviction_event_structure_losses WHERE event_id=%s", (low_event_id,))
         cursor.execute("DELETE FROM eviction_events WHERE event_id=%s", (low_event_id,))

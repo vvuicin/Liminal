@@ -99,10 +99,10 @@ def test_rolling_cutoff_clips_ongoing_history_and_expires_ended_and_evictions(mo
         )
         report = system_report("J199991")
         assert report["historical_residents"][0]["valid_from"].date() == cutoff
-        assert report["historical_residents"][0]["last_active_at"].date() == cutoff
+        assert report["historical_residents"][0]["last_active_at"].date() == date(2032, 12, 30)  # Clipping the start preserves the stored last observation.
         assert report["historical_residents"][0]["evidence"]["window_limited"] is True
         assert report["observed_facts"]["structure_losses"] == []
-        assert report["eviction_events"] == []
+        assert "eviction_events" not in report
         assert report["possible_past_residents"] == []
         episodes = corporation_history(20009991, limit=100)["episodes"]
         assert len(episodes) == 1 and episodes[0]["valid_from"].date() == cutoff

@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--system", action="append")
     parser.add_argument("--as-of", type=date.fromisoformat)
     parser.add_argument("--config", help="JSON overrides for episode_config.json")
-    parser.add_argument("--assertions", help="JSON list: system, corporation_id, as_of, status, optional eviction_status")
+    parser.add_argument("--assertions", help="JSON list: system, corporation_id, as_of, status")
     args = parser.parse_args()
     config = DEFAULT_EPISODE_CONFIG
     if args.config:
@@ -49,11 +49,9 @@ def main():
                 if assertion:
                     r = results.get(assertion["corporation_id"])
                     matched = r is not None and r.status == assertion["status"]
-                    if r and "eviction_status" in assertion:
-                        matched = matched and r.eviction_status == assertion["eviction_status"]
                     failed += not matched
                     print(json.dumps({"system": system, "as_of": str(day), "expected": assertion,
-                        "actual": {"status": r.status, "eviction_status": r.eviction_status,
+                        "actual": {"status": r.status,
                                    "last_supported": str(r.last_supported)} if r else None,
                         "passed": matched}, default=str))
                 else:

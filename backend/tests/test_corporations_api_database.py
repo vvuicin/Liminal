@@ -118,7 +118,7 @@ def test_npc_corporation_profile_is_rejected() -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v16", "corp-residency-v17"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
 def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_history(monkeypatch, algorithm) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
@@ -217,6 +217,16 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                  corporation_id, systems_by_name["J998002"],
                  corporation_id, systems_by_name["J998003"]),
             )
+            # A holding owner's loss must appear on each supported resident's timeline
+            # without relying on any eviction event or primary-corporation slot.
+            cursor.execute("""INSERT INTO structure_loss_events
+              (killmail_id,occurred_at,solar_system_id,owner_corporation_id,structure_type_id,structure_tier)
+              VALUES (9998001,'2026-11-13',%s,29992999,35835,'high_residency')""",
+              (systems_by_name["J998001"],))
+            cursor.execute("""INSERT INTO structure_loss_correlations
+              (killmail_id,affected_corporation_id,correlation_kind,eligible_for_assessment,rationale,computed_at,ruleset_id)
+              VALUES(9998001,29992999,'direct_resident_owner',true,%s::jsonb,now(),%s)""",
+              (json.dumps({"affected_corporation_ids":[corporation_id,29992999]}),ruleset))
             cursor.execute("UPDATE active_history_ruleset SET ruleset_id=%s WHERE singleton=true", (ruleset,))
             connection.commit()
             monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
@@ -236,7 +246,7 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             assert timeline["systems"] == [
                 {"solar_system_id": systems_by_name["J998001"], "j_name": "J998001",
                  "system_url": "/?system=J998001", "active_days": ["2026-11-14"],
-                 "structure_loss_days": []},
+                 "structure_loss_days": ["2026-11-13"]},
                 {"solar_system_id": systems_by_name["J998002"], "j_name": "J998002",
                  "system_url": "/?system=J998002", "active_days": ["2026-11-16"],
                  "structure_loss_days": ["2026-11-15"]},
@@ -245,11 +255,14 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                 "current_resident", "likely_moved_out"]
             for system_name in ("J998001", "J998002", "J998003"):
                 system_report = TestClient(app).get(f"/api/v1/systems/{system_name}").json()
+                if system_name == "J998001":
+                    local = next(row for row in system_report["activity_timeline"]["corporations"] if row["corporation_id"] == corporation_id)
+                    assert local["structure_loss_days"] == ["2026-11-13"]
                 group = "potential_residents" if system_name == "J998003" else "current_likely_residents"
                 published = next(item for item in system_report[group] if item["corporation_id"] == corporation_id)
                 reverse_group = "potential_resident_systems" if system_name == "J998003" else "current_resident_systems"
                 reverse = next(item for item in report[reverse_group] if item["j_name"] == system_name)
-                for field in ("score", "confidence", "disposition", "residency_evidence", "eviction_assessment"):
+                for field in ("score", "confidence", "disposition", "residency_evidence"):
                     assert reverse[field] == published[field]
             assert not any(entry["j_name"] == "J998001" for entry in report["past_resident_systems"])
             assert not any(entry["j_name"] == "J998004" for entry in report["current_resident_systems"])
@@ -260,7 +273,8 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             cursor.execute("DELETE FROM corp_residency_scores WHERE ruleset_id=%s", (ruleset,))
             cursor.execute("DELETE FROM residency_history WHERE ruleset_id=%s", (ruleset,))
             cursor.execute("DELETE FROM corp_system_daily WHERE corporation_id=%s", (corporation_id,))
-            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id IN (9998002,9998005)")
+            cursor.execute("DELETE FROM structure_loss_correlations WHERE ruleset_id=%s", (ruleset,))
+            cursor.execute("DELETE FROM structure_loss_events WHERE killmail_id IN (9998001,9998002,9998005)")
             cursor.execute("DELETE FROM corporations WHERE corporation_id=%s", (corporation_id,))
             cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id = ANY(%s)", (list(systems_by_name.values()),))
             connection.commit()

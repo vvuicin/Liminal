@@ -84,7 +84,7 @@ def test_materializer_replaces_one_config_snapshot_without_npc_scores() -> None:
 
 
 @pytest.mark.integration
-def test_materializer_hides_a_confirmed_evicted_corporation_from_current_residency() -> None:
+def test_retired_assessments_do_not_affect_legacy_activity_scores() -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is required")
@@ -132,8 +132,8 @@ def test_materializer_hides_a_confirmed_evicted_corporation_from_current_residen
         )
         score, disposition, suppressed = cursor.fetchone()
         assert score == 79
-        assert disposition == "visitor"
-        assert suppressed == "true"
+        assert disposition == "resident_candidate"
+        assert suppressed is None
         cursor.execute("DELETE FROM corp_residency_scores WHERE config_version='corp-residency-v11'")
         cursor.execute("DELETE FROM eviction_events WHERE affected_corporation_id=%s", (corporation_id,))
         cursor.execute("DELETE FROM corp_system_daily WHERE solar_system_id=%s", (system_id,))

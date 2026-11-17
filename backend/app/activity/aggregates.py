@@ -110,9 +110,9 @@ def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> 
         corporation_rows = cursor.rowcount
         # A type-classification correction can turn a previously classified
         # structure victim into a non-structure.  Reconciliation must remove
-        # the now-stale distilled fact before it is upserted again.  Facts that
-        # have been attached to a future eviction event are intentionally
-        # preserved; that workflow owns any historical correction policy.
+        # the now-stale distilled fact before it is upserted again.  Facts referenced
+        # by a frozen rollback projection are preserved until that projection
+        # is retired, so reclassification cannot break its historical links.
         cursor.execute(
             """DELETE FROM structure_loss_events AS loss
                WHERE loss.occurred_at >= %s AND loss.occurred_at < %s

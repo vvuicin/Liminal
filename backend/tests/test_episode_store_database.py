@@ -41,7 +41,7 @@ def test_episode_projection_is_idempotent_isolated_and_uses_real_evidence_dates(
 
 
 @pytest.mark.integration
-def test_one_holding_campaign_projects_individual_events_for_all_residents():
+def test_holding_losses_support_all_residents_without_eviction_events():
     from app.residency.episode_store import refresh_episode_projection
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
@@ -68,12 +68,15 @@ def test_one_holding_campaign_projects_individual_events_for_all_residents():
             refresh_episode_projection(c, as_of=start+timedelta(days=50), ruleset_id="holding-test", commit=False)
         q.execute("""SELECT affected_corporation_id,status FROM eviction_events
           WHERE ruleset_id='holding-test' ORDER BY affected_corporation_id""")
-        assert q.fetchall() == [(21009772,"possible_eviction"),(21009773,"possible_eviction"),(21009774,"possible_eviction")]
+        assert q.fetchall() == []
         q.execute("SELECT count(*) FROM eviction_event_structure_losses WHERE ruleset_id='holding-test'")
-        assert q.fetchone()[0] == 6
+        assert q.fetchone()[0] == 0
         q.execute("""SELECT DISTINCT affected_corporation_id,correlation_kind
           FROM structure_loss_correlations WHERE ruleset_id='holding-test'""")
         assert q.fetchall() == [(21009774,"direct_resident_owner")]
+        q.execute("""SELECT rationale->'affected_corporation_ids'
+          FROM structure_loss_correlations WHERE ruleset_id='holding-test'""")
+        assert q.fetchall() == [([21009772,21009773,21009774],)] * 2
         c.rollback()
 
 
@@ -130,7 +133,7 @@ def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback(tier, a
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17"])
 def test_old_active_episode_version_is_not_rewritten_by_new_engine(algorithm):
     import json
     from app.residency.episode_store import refresh_episode_projection
