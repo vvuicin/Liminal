@@ -214,22 +214,22 @@ def _load_corporation_recent_activity(
 def _load_corporation_activity_profile(
     cursor: Any, *, corporation_id: int, observed_at: datetime,
 ) -> dict[str, Any]:
-    """Summarize the corporation's observed J-space combat over the last 90 days."""
+    """Infer timing from retained J-space combat; rank pilots and ships over 90 days."""
     start = observed_at - timedelta(days=ACTIVITY_PROFILE_DAYS)
     cursor.execute(
-        """SELECT array_agg(event.hour_utc ORDER BY event.occurred_at),
+        """SELECT array_agg(event.hour_utc),
                   max(event.occurred_at)
            FROM (
              SELECT DISTINCT participant.killmail_id,participant.occurred_at,
                     EXTRACT(HOUR FROM participant.occurred_at AT TIME ZONE 'UTC')::integer AS hour_utc
              FROM killmail_participants AS participant
-             WHERE participant.occurred_at >= %s AND participant.occurred_at <= %s
+             WHERE participant.occurred_at <= %s
                AND COALESCE(participant.event_corporation_id,
                             participant.corporation_id)=%s
            ) AS event""",
-        (start, observed_at, corporation_id),
+        (observed_at, corporation_id),
     )
-    hours, recent_last_active_at = cursor.fetchone()
+    hours, latest_active_at = cursor.fetchone()
     hours = hours or []
     window = infer_activity_window(hours)
     cursor.execute(
@@ -275,9 +275,9 @@ def _load_corporation_activity_profile(
     )
     retained_last_active_day = cursor.fetchone()[0]
     # Today's live killmails may not have a completed daily aggregate yet.
-    recent_day = recent_last_active_at.date() if recent_last_active_at else None
-    last_active_day = max(filter(None, (recent_day, retained_last_active_day)), default=None)
-    last_active_at = (recent_last_active_at if recent_day == last_active_day else None)
+    exact_day = latest_active_at.date() if latest_active_at else None
+    last_active_day = max(filter(None, (exact_day, retained_last_active_day)), default=None)
+    last_active_at = (latest_active_at if exact_day == last_active_day else None)
     return {
         "lookback_days": ACTIVITY_PROFILE_DAYS,
         "last_active_at": last_active_at,

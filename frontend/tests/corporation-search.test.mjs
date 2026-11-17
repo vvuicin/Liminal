@@ -167,6 +167,7 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.match(header, /Timezone<\/dt><dd>EUTZ<\/dd>/);
   assert.match(header, /Typical activity<\/dt><dd>16:00–22:00<\/dd>/);
   assert.match(header, /Last active<\/dt><dd>[^<]+ UTC<\/dd>/);
+  assert.match(header, /Timezone, typical activity, and last active use all retained public J-space observations/);
   assert.match(html, /<h2>Top pilots<\/h2>/);
   assert.match(html, /class="corporation-top-activity"[\s\S]*?<h2>Top pilots<\/h2>[\s\S]*?<h2>Top ships<\/h2>/);
   assert.match(html, /Last 90 days · Public J-space/);

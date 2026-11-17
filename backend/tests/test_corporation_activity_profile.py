@@ -20,7 +20,7 @@ class ActivityCursor:
         return next(self.responses)
 
 
-def test_activity_profile_infers_utc_window_and_limits_ranked_pilots_and_ships():
+def test_activity_profile_infers_utc_window_from_all_retained_combat_and_limits_rankings():
     observed_at = datetime(2026, 11, 17, 12, tzinfo=UTC)
     pilots = [
         (30_000_000 + index, f"Pilot {index}", 20 - index, 10 - index // 2,
@@ -46,6 +46,7 @@ def test_activity_profile_infers_utc_window_and_limits_ranked_pilots_and_ships()
         "timezone": "EUTZ", "start_hour_utc": 16, "end_hour_utc": 22,
         "observed_events": 4,
     }
+    assert cursor.queries[0][1] == (observed_at, 2_999_000)
     assert len(result["top_pilots"]) == 10
     assert result["top_pilots"][0] == {
         "character_id": 30_000_000, "name": "Pilot 0", "killmail_count": 20,
@@ -60,6 +61,25 @@ def test_activity_profile_infers_utc_window_and_limits_ranked_pilots_and_ships()
     assert "category_id=6" in cursor.queries[2][0]
     assert "is_pod" in cursor.queries[2][0]
     assert "corp_system_daily" in cursor.queries[3][0]
+
+
+def test_activity_window_remains_available_when_all_events_are_older_than_90_days():
+    observed_at = datetime(2026, 11, 17, 12, tzinfo=UTC)
+    last_at = datetime(2026, 7, 2, 20, tzinfo=UTC)
+    cursor = ActivityCursor([([18, 19, 20], last_at), [], [], (last_at.date(),)])
+
+    result = corporations._load_corporation_activity_profile(
+        cursor, corporation_id=2_999_000, observed_at=observed_at,
+    )
+
+    assert result["activity_window"] == {
+        "timezone": "EUTZ", "start_hour_utc": 15, "end_hour_utc": 21,
+        "observed_events": 3,
+    }
+    assert result["last_active_at"] == last_at
+    assert result["top_pilots"] == []
+    assert result["top_ships"] == []
+    assert cursor.queries[0][1] == (observed_at, 2_999_000)
 
 
 def test_activity_profile_is_empty_without_public_combat():
