@@ -165,6 +165,8 @@ type CorporationReport = {
   ruleset_id: string; corporation_id: number; corporation_name: string | null;
   activity_profile?: {
     lookback_days: number;
+    last_active_at: string | null;
+    last_active_day: string | null;
     activity_window: Candidate["activity_window"];
     top_pilots: { character_id: number; name: string | null; killmail_count: number; active_days: number; last_active_at: string }[];
     top_ships: { ship_type_id: number; name: string; killmail_count: number; active_days: number; last_active_at: string }[];
@@ -714,6 +716,18 @@ function formatDate(value: string | null, time = false) {
   return new Intl.DateTimeFormat(undefined, time ? { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" } : { dateStyle: "medium", timeZone: "UTC" }).format(new Date(timestamp));
 }
 
+function corporationLastActive(report: CorporationReport | null) {
+  const profile = report?.activity_profile;
+  const latestFeedTime = report?.recent_activity?.[0]?.occurred_at;
+  const exactTime = [profile?.last_active_at, latestFeedTime]
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => Date.parse(right) - Date.parse(left))[0];
+  if (exactTime && (!profile?.last_active_day || exactTime.slice(0, 10) >= profile.last_active_day)) {
+    return `${formatDate(exactTime, true)} UTC`;
+  }
+  return profile?.last_active_day ? `${timelineDateLabel(profile.last_active_day)} (day only)` : "Not yet available";
+}
+
 function isk(value: number | null) {
   return value === null ? "Value unavailable" : `ISK ${Math.round(value).toLocaleString()}`;
 }
@@ -1174,7 +1188,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div></dl><p className="result-card-note">Activity timing uses observed public J-space combat from the last {report?.activity_profile?.lookback_days ?? 90} days.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{corporationLastActive(report)}</dd></div></dl><p className="result-card-note">Timezone and typical activity use public J-space combat from the last {report?.activity_profile?.lookback_days ?? 90} days. Last active uses retained public observations.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />

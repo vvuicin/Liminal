@@ -217,7 +217,8 @@ def _load_corporation_activity_profile(
     """Summarize the corporation's observed J-space combat over the last 90 days."""
     start = observed_at - timedelta(days=ACTIVITY_PROFILE_DAYS)
     cursor.execute(
-        """SELECT array_agg(event.hour_utc ORDER BY event.occurred_at)
+        """SELECT array_agg(event.hour_utc ORDER BY event.occurred_at),
+                  max(event.occurred_at)
            FROM (
              SELECT DISTINCT participant.killmail_id,participant.occurred_at,
                     EXTRACT(HOUR FROM participant.occurred_at AT TIME ZONE 'UTC')::integer AS hour_utc
@@ -228,7 +229,8 @@ def _load_corporation_activity_profile(
            ) AS event""",
         (start, observed_at, corporation_id),
     )
-    hours = cursor.fetchone()[0] or []
+    hours, recent_last_active_at = cursor.fetchone()
+    hours = hours or []
     window = infer_activity_window(hours)
     cursor.execute(
         """SELECT participant.character_id,character.name,
@@ -266,8 +268,20 @@ def _load_corporation_activity_profile(
         (start, observed_at, corporation_id, TOP_SHIP_LIMIT),
     )
     ships = cursor.fetchall()
+    cursor.execute(
+        """SELECT max(day) FROM corp_system_daily
+           WHERE corporation_id=%s AND encounters>0""",
+        (corporation_id,),
+    )
+    retained_last_active_day = cursor.fetchone()[0]
+    # Today's live killmails may not have a completed daily aggregate yet.
+    recent_day = recent_last_active_at.date() if recent_last_active_at else None
+    last_active_day = max(filter(None, (recent_day, retained_last_active_day)), default=None)
+    last_active_at = (recent_last_active_at if recent_day == last_active_day else None)
     return {
         "lookback_days": ACTIVITY_PROFILE_DAYS,
+        "last_active_at": last_active_at,
+        "last_active_day": last_active_day,
         "activity_window": ({
             "timezone": window.timezone,
             "start_hour_utc": window.start_hour_utc,

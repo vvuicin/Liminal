@@ -122,6 +122,21 @@ test("unobserved identity shows profile fields and clear empty residency", () =>
   assert.match(html, /<h2>Recent activity<\/h2>/);
   assert.match(html, /<h2>Structure losses<\/h2>/);
   assert.match(html, /Observed J-space combat may be absent/);
+  assert.match(html, /Last active<\/dt><dd>Not yet available<\/dd>/);
+});
+
+test("corporation header shows a retained activity date when no exact time is available", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
+    setup, initialCorporationId: 29999999,
+    initialReport: {
+      corporation_id: 29999999, corporation_name: "Quiet Holders",
+      activity_profile: { lookback_days: 90, activity_window: null,
+        last_active_at: null, last_active_day: "2026-07-02", top_pilots: [], top_ships: [] },
+      current_resident_systems: [], potential_resident_systems: [],
+      past_resident_systems: [], possible_past_resident_systems: [], history: [],
+    },
+  }));
+  assert.match(html, /Last active<\/dt><dd>2 Jul 2026 \(day only\)<\/dd>/);
 });
 
 test("corporation header and paired top pilots and ships show observed J-space activity", () => {
@@ -142,7 +157,7 @@ test("corporation header and paired top pilots and ships show observed J-space a
       corporation_id: 29999999, corporation_name: "Active Corp",
       current_resident_systems: [], potential_resident_systems: [],
       past_resident_systems: [], possible_past_resident_systems: [], history: [],
-      activity_profile: { lookback_days: 90, activity_window: {
+      activity_profile: { lookback_days: 90, last_active_at: "2026-11-17T12:00:00Z", last_active_day: "2026-11-17", activity_window: {
         timezone: "EUTZ", start_hour_utc: 16, end_hour_utc: 22,
         observed_events: 42,
       }, top_pilots: topPilots, top_ships: topShips },
@@ -151,6 +166,7 @@ test("corporation header and paired top pilots and ships show observed J-space a
   const header = html.slice(html.indexOf('class="corporation-hero"'), html.indexOf('</section>', html.indexOf('class="corporation-hero"')));
   assert.match(header, /Timezone<\/dt><dd>EUTZ<\/dd>/);
   assert.match(header, /Typical activity<\/dt><dd>16:00–22:00<\/dd>/);
+  assert.match(header, /Last active<\/dt><dd>[^<]+ UTC<\/dd>/);
   assert.match(html, /<h2>Top pilots<\/h2>/);
   assert.match(html, /class="corporation-top-activity"[\s\S]*?<h2>Top pilots<\/h2>[\s\S]*?<h2>Top ships<\/h2>/);
   assert.match(html, /Last 90 days · Public J-space/);

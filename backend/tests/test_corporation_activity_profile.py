@@ -1,6 +1,6 @@
 """Corporation activity summaries use public J-space observations."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from app.api.routes import corporations
 
@@ -32,13 +32,16 @@ def test_activity_profile_infers_utc_window_and_limits_ranked_pilots_and_ships()
          observed_at)
         for index in range(12)
     ]
-    cursor = ActivityCursor([([18, 19, 20, 21],), pilots, ships])
+    cursor = ActivityCursor([([18, 19, 20, 21], observed_at), pilots, ships,
+                             (date(2026, 11, 16),)])
 
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000, observed_at=observed_at,
     )
 
     assert result["lookback_days"] == 90
+    assert result["last_active_at"] == observed_at
+    assert result["last_active_day"] == date(2026, 11, 17)
     assert result["activity_window"] == {
         "timezone": "EUTZ", "start_hour_utc": 16, "end_hour_utc": 22,
         "observed_events": 4,
@@ -53,16 +56,39 @@ def test_activity_profile_infers_utc_window_and_limits_ranked_pilots_and_ships()
         "ship_type_id": 10_000, "name": "Ship 0", "killmail_count": 30,
         "active_days": 11, "last_active_at": observed_at,
     }
-    assert all("event_corporation_id" in query for query, _ in cursor.queries)
-    assert "category_id=6" in cursor.queries[-1][0]
-    assert "is_pod" in cursor.queries[-1][0]
+    assert all("event_corporation_id" in query for query, _ in cursor.queries[:3])
+    assert "category_id=6" in cursor.queries[2][0]
+    assert "is_pod" in cursor.queries[2][0]
+    assert "corp_system_daily" in cursor.queries[3][0]
 
 
 def test_activity_profile_is_empty_without_public_combat():
-    cursor = ActivityCursor([(None,), [], []])
+    cursor = ActivityCursor([(None, None), [], [], (None,)])
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000,
         observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),
     )
     assert result == {"lookback_days": 90, "activity_window": None,
+                      "last_active_at": None, "last_active_day": None,
                       "top_pilots": [], "top_ships": []}
+
+
+def test_activity_profile_uses_retained_daily_date_when_recent_window_is_empty():
+    cursor = ActivityCursor([(None, None), [], [], (date(2026, 7, 2),)])
+    result = corporations._load_corporation_activity_profile(
+        cursor, corporation_id=2_999_000,
+        observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),
+    )
+    assert result["last_active_at"] is None
+    assert result["last_active_day"] == date(2026, 7, 2)
+
+
+def test_activity_profile_does_not_show_an_older_exact_time_for_a_newer_daily_day():
+    recent = datetime(2026, 11, 15, 20, tzinfo=UTC)
+    cursor = ActivityCursor([([20], recent), [], [], (date(2026, 11, 16),)])
+    result = corporations._load_corporation_activity_profile(
+        cursor, corporation_id=2_999_000,
+        observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),
+    )
+    assert result["last_active_at"] is None
+    assert result["last_active_day"] == date(2026, 11, 16)
