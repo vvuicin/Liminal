@@ -148,6 +148,12 @@ type CorporationProfile = {
   alliance_name: string | null; member_count: number | null;
   refreshed_at: string | null; status: "fresh" | "stale" | "unavailable";
 };
+type CorporationCombatProfile = {
+  corporation_id: number; status: "available" | "unavailable"; source: "zKillboard";
+  danger_ratio?: number; snuggly_ratio?: number; avg_gang_size?: number | null;
+  gang_ratio?: number | null; solo_kills?: number | null;
+  ships_destroyed?: number | null; ships_lost?: number | null;
+};
 type CorporationSystemCandidate = Candidate & { solar_system_id: number; j_name: string; system_url: string };
 type CorporationHistoryEntry = {
   solar_system_id: number; j_name: string; system_url: string; status: string;
@@ -1045,14 +1051,34 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
   </div>;
 }
 
-function CorporationSearchView({ setup, initialCorporationId, initialReport = null, initialProfile = null }: {
+function CorporationCombatSummary({ corporationId, combat }: { corporationId: number; combat: CorporationCombatProfile | null }) {
+  const available = combat?.status === "available" && typeof combat.danger_ratio === "number";
+  const danger = available ? Math.max(0, Math.min(100, combat.danger_ratio!)) : 0;
+  return <div className="corporation-combat-profile">
+    <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
+    {available ? <>
+      <div className="corporation-danger-labels"><span>Dangerous {Math.round(danger)}%</span><span>Snuggly {Math.round(100 - danger)}%</span></div>
+      <div className="corporation-danger-bar" role="img" aria-label={`${Math.round(danger)}% dangerous, ${Math.round(100 - danger)}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
+      <dl className="corporation-combat-facts">
+        <div><dt>Average gang size</dt><dd>{combat.avg_gang_size ?? "Unavailable"}</dd></div>
+        <div><dt>Gang kills</dt><dd>{combat.gang_ratio == null ? "Unavailable" : `${Math.round(combat.gang_ratio)}%`}</dd></div>
+        <div><dt>Solo kills</dt><dd>{combat.solo_kills == null ? "Unavailable" : combat.solo_kills.toLocaleString()}</dd></div>
+        <div><dt>Ships destroyed / lost</dt><dd>{combat.ships_destroyed == null || combat.ships_lost == null ? "Unavailable" : `${combat.ships_destroyed.toLocaleString()} / ${combat.ships_lost.toLocaleString()}`}</dd></div>
+      </dl>
+    </> : <p className="result-card-note">{combat ? "Combat profile unavailable from zKillboard." : "Loading combat profile…"}</p>}
+  </div>;
+}
+
+function CorporationSearchView({ setup, initialCorporationId, initialReport = null, initialProfile = null, initialCombatProfile = null }: {
   setup: SetupStatus; initialCorporationId?: number | null;
   initialReport?: CorporationReport | null; initialProfile?: CorporationProfile | null;
+  initialCombatProfile?: CorporationCombatProfile | null;
 }) {
   const selectedId = initialCorporationId ?? (typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("corporation")) || null : null);
   const [query, setQuery] = useState(initialProfile?.name ?? initialReport?.corporation_name ?? "");
   const [report, setReport] = useState<CorporationReport | null>(initialReport);
   const [profile, setProfile] = useState<CorporationProfile | null>(initialProfile);
+  const [combatProfile, setCombatProfile] = useState<CorporationCombatProfile | null>(initialCombatProfile);
   const [reportError, setReportError] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const selectedName = profile?.name ?? report?.corporation_name;
@@ -1078,6 +1104,13 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
         if (!response.ok) throw new Error("Public profile unavailable.");
         if (active) setProfile(await response.json() as CorporationProfile);
       } catch (error) { if (active) setProfileError(error instanceof Error ? error.message : "Public profile unavailable."); }
+    })();
+    void (async () => {
+      try {
+        const response = await fetch(`/api/v1/corporations/${selectedId}/combat-profile`);
+        if (!response.ok) throw new Error("Combat profile unavailable.");
+        if (active) setCombatProfile(await response.json() as CorporationCombatProfile);
+      } catch { if (active) setCombatProfile({ corporation_id: selectedId, status: "unavailable", source: "zKillboard" }); }
     })();
     return () => { active = false; };
   }, [selectedId]);
@@ -1119,7 +1152,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div></dl><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />

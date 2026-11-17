@@ -164,6 +164,34 @@ test("corporation profile stays in the header and owned public losses use system
   assert.match(html, /href="https:\/\/zkillboard\.com\/kill\/9988102\/"/);
 });
 
+test("corporation header shows zKillboard danger and supporting combat facts", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
+    setup, initialCorporationId: 98648714,
+    initialProfile: { name: "The Order of Omerta", ticker: "OM7A", status: "fresh" },
+    initialCombatProfile: { status: "available", source: "zKillboard", corporation_id: 98648714,
+      danger_ratio: 43, snuggly_ratio: 57, avg_gang_size: 17.8, gang_ratio: 91,
+      solo_kills: 971, ships_destroyed: 10096, ships_lost: 6438 },
+  }));
+  const header = html.slice(html.indexOf('class="corporation-hero"'), html.indexOf('</section>', html.indexOf('class="corporation-hero"')));
+  assert.match(header, /Dangerous[^<]*43%/);
+  assert.match(header, /Snuggly[^<]*57%/);
+  assert.match(header, /Average gang size/);
+  assert.match(header, /17\.8/);
+  assert.match(header, /Solo kills/);
+  assert.match(header, /971/);
+  assert.match(header, /zKillboard/);
+  assert.match(header, /https:\/\/zkillboard\.com\/corporation\/98648714\//);
+});
+
+test("unavailable zKillboard stats do not invent a danger percentage", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationSearchView, {
+    setup, initialCorporationId: 98648714,
+    initialCombatProfile: { status: "unavailable", source: "zKillboard", corporation_id: 98648714 },
+  }));
+  assert.match(html, /Combat profile unavailable from zKillboard/);
+  assert.doesNotMatch(html, /corporation-danger-bar/);
+});
+
 test("open corporation polls its public kill feed every ten seconds", async () => {
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;

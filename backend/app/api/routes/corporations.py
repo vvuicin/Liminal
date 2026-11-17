@@ -18,6 +18,7 @@ from app.api.routes.systems import (
 from app.esi.client import EsiCircuitOpen, EsiClient, EsiResponseError
 from app.history.window import public_history_cutoff
 from app.identity.profiles import load_public_profile
+from app.identity.zkill_stats import load_zkill_combat_profile
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
 
 router = APIRouter()
@@ -219,6 +220,21 @@ def corporation_recent_activity(corporation_id: int, response: Response) -> dict
     return {
         "recent_activity": activity, "recent_activity_total": total,
         "recent_activity_as_of": observed_at.isoformat().replace("+00:00", "Z"),
+    }
+
+
+@router.get("/corporations/{corporation_id}/combat-profile")
+def corporation_combat_profile(corporation_id: int, response: Response) -> dict[str, Any]:
+    """Optional all-space combat summary from zKillboard, separate from local residency."""
+    if corporation_id < 2_000_000:
+        raise HTTPException(status_code=422, detail="NPC corporations are outside Corporation Search")
+    stats = load_zkill_combat_profile(corporation_id)
+    response.headers["Cache-Control"] = "public, max-age=600" if stats else "public, max-age=60"
+    if stats is None:
+        return {"status": "unavailable", "source": "zKillboard", "corporation_id": corporation_id}
+    return {
+        "status": "available", "source": "zKillboard", "corporation_id": corporation_id,
+        "snuggly_ratio": 100 - stats["danger_ratio"], **stats,
     }
 
 
