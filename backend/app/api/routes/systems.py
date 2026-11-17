@@ -7,7 +7,7 @@ from math import isfinite
 from typing import Annotated, Any
 
 import psycopg2
-from fastapi import APIRouter, HTTPException, Path, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from app.activity.time_windows import infer_activity_window
 from app.core.config import settings
@@ -18,6 +18,7 @@ from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyDisposition
 router = APIRouter()
 J_SYSTEM_PATTERN = r"^(?:[Jj]\d{6}|[Jj]1226-0|[Tt]hera|[A-Za-z]+ [A-Za-z]+)$"
 MAX_CANDIDATES_PER_GROUP = 24
+SUGGESTION_LIMIT = 20
 
 
 def connect_database() -> psycopg2.extensions.connection:
@@ -56,6 +57,35 @@ def _serialize_celestial_layout(
             }
         )
     return layout
+
+
+@router.get("/systems/suggest")
+def suggest_systems(q: str = Query(min_length=2, max_length=80)) -> dict[str, Any]:
+    """Offer local J-code and Anoik-name prefixes for the search field."""
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Enter at least two characters")
+    literal = query.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    prefix = f"{literal}%"
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT system.solar_system_id,system.j_name,reference.anoik_name
+               FROM wormhole_systems AS system
+               LEFT JOIN wormhole_system_reference AS reference USING(solar_system_id)
+               WHERE lower(system.j_name) LIKE %s OR lower(reference.anoik_name) LIKE %s
+               ORDER BY CASE WHEN lower(system.j_name)=lower(%s) THEN 0
+                             WHEN lower(system.j_name) LIKE %s THEN 1 ELSE 2 END,
+                        lower(system.j_name),system.solar_system_id
+               LIMIT %s""",
+            (prefix, prefix, query, prefix, SUGGESTION_LIMIT + 1),
+        )
+        rows = cursor.fetchall()
+    return {
+        "matches": [{"solar_system_id": row[0], "j_name": row[1],
+                     "anoik_name": row[2], "system_url": f"/?system={row[1]}"}
+                    for row in rows[:SUGGESTION_LIMIT]],
+        "has_more": len(rows) > SUGGESTION_LIMIT,
+    }
 
 
 @router.get("/systems/{j_name}")

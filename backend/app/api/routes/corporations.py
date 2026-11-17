@@ -22,6 +22,37 @@ from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
 
 router = APIRouter()
 esi_client = EsiClient()
+SUGGESTION_LIMIT = 20
+
+
+@router.get("/corporations/suggest")
+def suggest_corporations(q: str = Query(min_length=2, max_length=80)) -> dict[str, Any]:
+    """Offer locally known name and ticker prefixes without calling ESI per keystroke."""
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Enter at least two characters")
+    literal = query.casefold().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    prefix = f"{literal}%"
+    with connect_database() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """SELECT corporation.corporation_id,corporation.name,profile.ticker
+               FROM corporations AS corporation
+               LEFT JOIN corporation_public_profiles AS profile USING(corporation_id)
+               WHERE corporation.corporation_id >= 2000000
+                 AND (lower(corporation.name) LIKE %s OR lower(profile.ticker) LIKE %s)
+               ORDER BY CASE WHEN lower(corporation.name)=lower(%s) THEN 0
+                             WHEN lower(corporation.name) LIKE %s THEN 1 ELSE 2 END,
+                        lower(corporation.name),corporation.corporation_id
+               LIMIT %s""",
+            (prefix, prefix, query, prefix, SUGGESTION_LIMIT + 1),
+        )
+        rows = cursor.fetchall()
+    return {
+        "matches": [{"corporation_id": row[0], "name": row[1],
+                     "ticker": row[2], "source": "local"}
+                    for row in rows[:SUGGESTION_LIMIT]],
+        "has_more": len(rows) > SUGGESTION_LIMIT,
+    }
 
 
 @router.get("/corporations/search")
