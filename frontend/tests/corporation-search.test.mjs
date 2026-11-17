@@ -156,7 +156,7 @@ test("corporation profile stays in the header and owned public losses use system
   assert.match(header, /Public members/);
   assert.doesNotMatch(html, /<h2>Public profile<\/h2>/);
   assert.match(html, /class="report-sidebar[^"]*" aria-label="Activity feeds"/);
-  assert.match(html, /LAST 24 HOURS · 1 KILLS/);
+  assert.match(html, /LAST 24 HOURS · 1 KILL/);
   assert.match(html, /lost their Drake in J998001/);
   assert.match(html, /href="https:\/\/zkillboard\.com\/kill\/9988101\/"/);
   assert.match(html, /<h2>Structure losses<\/h2>/);

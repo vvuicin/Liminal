@@ -816,7 +816,7 @@ function RecentKillListSection({ kills, total, asOf, systemName, regionName }: {
   );
   const displayedKills = orderedKills.slice(0, LIVE_FEED_LIMIT);
   return <section className="section-block visitors">
-    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} KILLS`}</span></div>
+    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} KILL${total === 1 ? "" : "S"}`}</span></div>
     {asOf && <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>}
     {total ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map((killmail) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
