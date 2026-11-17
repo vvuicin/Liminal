@@ -434,9 +434,24 @@ test("activity timeline uses the available viewport height for every corporation
     timeline: { start_day: "2026-11-10", end_day: "2026-11-16", corporations }, statuses: new Map(),
   }));
 
-  assert.match(html, /class="activity-timeline-rows"/);
+  assert.match(html, /class="activity-timeline-rows(?: activity-timeline-rows-virtualized)?"/);
   assert.match(html, /role="rowgroup" tabindex="0" aria-label="Corporation activity rows"/);
   assert.match(styles, /\.activity-timeline-rows \{ max-height: max\(132px, calc\(100dvh - 108px\)\); overflow-x: hidden; overflow-y: auto;/);
+});
+
+test("activity timeline virtualizes offscreen corporation rows while preserving their scroll range", () => {
+  const corporations = Array.from({ length: 100 }, (_, index) => ({
+    corporation_id: index + 1, corporation_name: `Corporation ${index + 1}`,
+    active_days: [], structure_loss_days: [],
+  }));
+  const html = renderToStaticMarkup(React.createElement(ResidencyActivityTimeline, {
+    timeline: { start_day: "2026-11-10", end_day: "2026-11-16", corporations }, statuses: new Map(),
+  }));
+
+  assert.match(html, /class="activity-timeline-rows activity-timeline-rows-virtualized"/);
+  assert.match(html, /style="height:0" aria-hidden="true"/);
+  assert.match(html, /style="height:3608px" aria-hidden="true"/);
+  assert.ok((html.match(/class="activity-timeline-row"/g) ?? []).length < corporations.length);
 });
 
 test("resolved corporations show names without numeric ID subtitles", () => {
@@ -484,6 +499,11 @@ test("result card places corporation picture in the right-side media rail", () =
   assert.match(styles, /\.candidate-card \.result-card-media\s*\{[^}]*border-left:\s*0[^}]*padding-left:\s*0/s);
   assert.match(styles, /\.report-main \.result-grid\s*\{[^}]*grid-auto-rows:\s*min-content/s);
   assert.doesNotMatch(styles, /\.report-sidebar \.section-heading h2\s*\{/);
+});
+
+test("report media defers image work until a card is near its viewport", () => {
+  assert.match(source, /<img className="result-card-image corporation-logo"[^>]*loading="lazy" decoding="async"/);
+  assert.match(source, /<img className="result-card-image live-kill-image"[^>]*loading="lazy" decoding="async"/);
 });
 
 test("dense result cards retain every evidence field with compact focus-safe styling", () => {

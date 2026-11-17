@@ -1,4 +1,4 @@
-import { FormEvent, Fragment, ReactNode, useEffect, useState } from "react";
+import { FormEvent, Fragment, ReactNode, useEffect, useRef, useState } from "react";
 
 type SetupStatus = {
   phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
@@ -542,6 +542,59 @@ function activityTimelineStatuses(report: SystemReport) {
   return statuses;
 }
 
+const VIRTUAL_ROW_OVERSCAN = 4;
+const VIRTUAL_ROW_INITIAL_VIEWPORT = 600;
+
+function VirtualRows<T>({
+  items,
+  rowHeight,
+  className,
+  role,
+  ariaLabel,
+  renderRow,
+}: {
+  items: T[];
+  rowHeight: number;
+  className: string;
+  role?: "rowgroup";
+  ariaLabel: string;
+  renderRow: (item: T) => ReactNode;
+}) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(VIRTUAL_ROW_INITIAL_VIEWPORT);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const measure = () => setViewportHeight(viewport.clientHeight || VIRTUAL_ROW_INITIAL_VIEWPORT);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
+
+  const firstRow = Math.max(0, Math.floor(scrollTop / rowHeight) - VIRTUAL_ROW_OVERSCAN);
+  const lastRow = Math.min(items.length, Math.ceil((scrollTop + viewportHeight) / rowHeight) + VIRTUAL_ROW_OVERSCAN);
+  return <div ref={viewportRef} className={className} role={role} tabIndex={0} aria-label={ariaLabel} onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+    <div style={{ height: firstRow * rowHeight }} aria-hidden="true" />
+    {items.slice(firstRow, lastRow).map(renderRow)}
+    <div style={{ height: (items.length - lastRow) * rowHeight }} aria-hidden="true" />
+  </div>;
+}
+
+function useDesktopTimelineVirtualization() {
+  const [enabled, setEnabled] = useState(() => typeof window === "undefined" || window.matchMedia("(min-width: 761px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 761px)");
+    const update = () => setEnabled(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return enabled;
+}
+
 function ResidencyActivityTimeline({
   timeline,
   statuses,
@@ -559,32 +612,36 @@ function ResidencyActivityTimeline({
     if (activityDifference) return activityDifference;
     return (left.corporation_name ?? "").localeCompare(right.corporation_name ?? "");
   });
+  const virtualizeRows = useDesktopTimelineVirtualization();
+  const renderCorporation = (corporation: SystemReport["activity_timeline"]["corporations"][number]) => {
+    const activeDaysByWeek = new Map<number, number>();
+    for (const day of corporation.active_days) {
+      const week = timelineWeek(day, timeline.start_day, timeline.end_day);
+      if (week >= 0 && week < weekCount) activeDaysByWeek.set(week, (activeDaysByWeek.get(week) ?? 0) + 1);
+    }
+    const activeWeeks = new Set(activeDaysByWeek.keys());
+    const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day, timeline.end_day)).filter((week) => week >= 0 && week < weekCount));
+    return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
+      <strong role="cell"><a href={`https://zkillboard.com/corporation/${corporation.corporation_id}/`} target="_blank" rel="noreferrer">{corporation.corporation_name ?? "Corporation name pending"}</a></strong>
+      <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
+        {Array.from({ length: weekCount }, (_, week) => {
+          const [weekStart, weekEnd] = timelineWeekBounds(timeline.start_day, timeline.end_day, week);
+          const activeDays = activeDaysByWeek.get(week) ?? 0;
+          const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
+          const lossLabel = structureLossWeeks.has(week) ? " · structure loss" : "";
+          const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
+          return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${structureLossWeeks.has(week) ? "; structure loss observed" : ""}`} />;
+        })}
+      </div>
+    </div>;
+  };
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
     <div className="activity-timeline-table" role="table" aria-label="Corporation activity by week">
       <div className="activity-timeline-columns" role="row"><span role="columnheader">Corporation</span><span className="activity-archive-column" role="columnheader"><time dateTime={timeline.start_day.slice(0, 10)}>{timelineDateLabel(timeline.start_day)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
-      <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label="Corporation activity rows">{corporations.map((corporation) => {
-        const activeDaysByWeek = new Map<number, number>();
-        for (const day of corporation.active_days) {
-          const week = timelineWeek(day, timeline.start_day, timeline.end_day);
-          if (week >= 0 && week < weekCount) activeDaysByWeek.set(week, (activeDaysByWeek.get(week) ?? 0) + 1);
-        }
-        const activeWeeks = new Set(activeDaysByWeek.keys());
-        const structureLossWeeks = new Set(corporation.structure_loss_days.map((day) => timelineWeek(day, timeline.start_day, timeline.end_day)).filter((week) => week >= 0 && week < weekCount));
-        return <div className="activity-timeline-row" role="row" key={corporation.corporation_id}>
-          <strong role="cell"><a href={`https://zkillboard.com/corporation/${corporation.corporation_id}/`} target="_blank" rel="noreferrer">{corporation.corporation_name ?? "Corporation name pending"}</a></strong>
-          <div className="activity-weeks" role="cell" aria-label={`${corporation.corporation_name ?? "Corporation"} weekly activity`}>
-            {Array.from({ length: weekCount }, (_, week) => {
-              const [weekStart, weekEnd] = timelineWeekBounds(timeline.start_day, timeline.end_day, week);
-              const activeDays = activeDaysByWeek.get(week) ?? 0;
-              const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
-              const lossLabel = structureLossWeeks.has(week) ? " · structure loss" : "";
-              const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
-              return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${structureLossWeeks.has(week) ? "; structure loss observed" : ""}`} />;
-            })}
-          </div>
-        </div>;
-      })}</div>
+      {virtualizeRows
+        ? <VirtualRows items={corporations} rowHeight={44} className="activity-timeline-rows activity-timeline-rows-virtualized" role="rowgroup" ariaLabel="Corporation activity rows" renderRow={renderCorporation} />
+        : <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label="Corporation activity rows">{corporations.map(renderCorporation)}</div>}
     </div>
   </section>;
 }
@@ -628,7 +685,7 @@ function CorporationIdentity({ corporationId, name, alliance, showMarker = true 
 }
 
 function CorporationImage({ corporationId }: { corporationId: number }) {
-  return <img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=128`} alt="" />;
+  return <img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=128`} alt="" loading="lazy" decoding="async" />;
 }
 
 function evictionLabel(status: string) {
@@ -704,7 +761,7 @@ function LiveKillCard({
       <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
       <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
     </div>
-    <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
+    <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" loading="lazy" decoding="async" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
   </a>;
 }
 
