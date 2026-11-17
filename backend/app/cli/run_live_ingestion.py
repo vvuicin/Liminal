@@ -25,7 +25,6 @@ from app.importers.r2z2 import (
     poll_once,
 )
 from app.observability.metrics import record_ingestion_result
-from app.residency.materialize import refresh_corporation_residency_scores
 
 logger = logging.getLogger(__name__)
 DEFAULT_EVE_REF_RATE_LIMIT_RETRIES = 20
