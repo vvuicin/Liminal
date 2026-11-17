@@ -118,7 +118,8 @@ def test_npc_corporation_profile_is_rejected() -> None:
 
 
 @pytest.mark.integration
-def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_history(monkeypatch) -> None:
+@pytest.mark.parametrize("algorithm", ["corp-residency-v16", "corp-residency-v17"])
+def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_history(monkeypatch, algorithm) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is required")
@@ -152,7 +153,7 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
             for index, disposition in ((1, "resident_candidate"), (2, "resident_candidate"),
                                        (3, "potential_resident"), (4, "visitor")):
                 evidence = {
-                    "algorithm": "corp-residency-v16",
+                    "algorithm": algorithm,
                     "observed_activity": {"active_days": 0, "active_weeks": 0,
                                           "unique_pilots": 0, "local_losses": 0},
                     "observation_limitations": {"coverage_ratio": 1,
@@ -165,8 +166,8 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                     """INSERT INTO corp_residency_scores
                        (corporation_id,solar_system_id,config_version,score,confidence,
                         system_concentration_ratio,feature_breakdown,computed_at,ruleset_id)
-                       VALUES (%s,%s,'corp-residency-v16',80,.8,0,%s::jsonb,%s,%s)""",
-                    (corporation_id, systems_by_name[f"J99800{index}"],
+                       VALUES (%s,%s,%s,80,.8,0,%s::jsonb,%s,%s)""",
+                    (corporation_id, systems_by_name[f"J99800{index}"], algorithm,
                      json.dumps({"disposition": disposition, "as_of": "2026-11-16", "evidence": evidence}),
                      datetime(2026, 11, 16, 12, tzinfo=UTC), ruleset),
                 )
@@ -191,8 +192,8 @@ def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_histor
                        (entity_type,entity_id,solar_system_id,valid_from,valid_to,status,
                         confidence,summary_evidence,config_version,ruleset_id)
                        VALUES ('corporation',%s,%s,%s,%s,%s,.7,'{}'::jsonb,
-                               'corp-residency-v16',%s)""",
-                    (corporation_id, systems_by_name[system_name], start, end, status, ruleset),
+                               %s,%s)""",
+                    (corporation_id, systems_by_name[system_name], start, end, status, algorithm, ruleset),
                 )
             cursor.execute(
                 """INSERT INTO structure_loss_events

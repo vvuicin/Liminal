@@ -130,7 +130,8 @@ def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback(tier, a
 
 
 @pytest.mark.integration
-def test_old_active_episode_version_is_not_rewritten_by_new_engine():
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16"])
+def test_old_active_episode_version_is_not_rewritten_by_new_engine(algorithm):
     import json
     from app.residency.episode_store import refresh_episode_projection
     url = os.environ.get("TEST_DATABASE_URL")
@@ -145,17 +146,17 @@ def test_old_active_episode_version_is_not_rewritten_by_new_engine():
           (31009769,'J997769',11000001,true,true,false,'test','test','test')""")
         q.execute("""INSERT INTO corp_residency_scores(corporation_id,solar_system_id,
           config_version,score,confidence,system_concentration_ratio,feature_breakdown,computed_at,ruleset_id)
-          VALUES(21009769,31009769,'corp-residency-v12',80,.8,0,%s::jsonb,now(),%s)""",
-          (json.dumps({"disposition":"resident_candidate","as_of":"2026-11-15",
-                       "evidence":{"algorithm":"corp-residency-v12"}}),active))
+          VALUES(21009769,31009769,%s,80,.8,0,%s::jsonb,now(),%s)""",
+          (algorithm,json.dumps({"disposition":"resident_candidate","as_of":"2026-11-15",
+                       "evidence":{"algorithm":algorithm}}),active))
         for n in [0,7,14,21,28,35]:
             day = date(2026,10,1) + timedelta(days=n)
             q.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
             q.execute("""INSERT INTO corp_system_daily(corporation_id,solar_system_id,day,
               kills,encounters,active_pilot_ids) VALUES(21009769,31009769,%s,1,1,ARRAY[1]::bigint[])""", (day,))
         refresh_episode_projection(c, as_of=date(2026,11,16), ruleset_id=active, commit=False)
-        q.execute("SELECT config_version FROM corp_residency_scores WHERE ruleset_id=%s AND corporation_id=21009769", (active,))
-        assert q.fetchall() == [("corp-residency-v12",)]
+        q.execute("SELECT config_version,feature_breakdown->>'as_of' FROM corp_residency_scores WHERE ruleset_id=%s AND corporation_id=21009769", (active,))
+        assert q.fetchall() == [(algorithm,"2026-11-15")]
         from app.history.materialize import materialize_history_as_of
         q.execute("SELECT count(*) FROM residency_history WHERE ruleset_id=%s", (active,))
         before = q.fetchone()[0]

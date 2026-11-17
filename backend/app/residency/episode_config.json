@@ -1,8 +1,8 @@
 {
-  "version": "corp-residency-v16",
+  "version": "corp-residency-v17",
   "history_days": 365,
   "activity_window_days": 90,
-  "potential_days": 3,
+  "potential_days": 5,
   "potential_weeks": 3,
   "potential_span_days": 14,
   "resident_days": 6,
