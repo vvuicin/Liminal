@@ -40,7 +40,7 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .site-footer { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 11px/1.35 var(--font-display); letter-spacing: .06em; }
 .footer-status { justify-self: start; }
 .footer-tagline { display: inline-flex; align-items: center; justify-self: center; gap: 8px; white-space: nowrap; }
-.footer-eve-mark { display: inline-flex; align-items: center; background: var(--hud-ink); padding: 2px 4px; }
+.footer-eve-mark { display: inline-flex; align-items: center; }
 .footer-eve-mark img { display: block; width: 64px; height: auto; }
 .footer-about { justify-self: end; border: 0; border-bottom: 1px dotted var(--hud-accent); background: transparent; color: var(--hud-accent); padding: 0; font: inherit; letter-spacing: inherit; }
 .footer-about:hover:not(:disabled) { background: transparent; color: var(--hud-ink); }
