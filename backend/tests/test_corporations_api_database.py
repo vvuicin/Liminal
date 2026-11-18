@@ -394,7 +394,7 @@ def test_corporation_feeds_include_all_recent_participation_and_only_owned_home_
 
 
 @pytest.mark.integration
-def test_friends_count_distinct_shared_attacker_killmails_in_90_days(monkeypatch) -> None:
+def test_friends_require_ten_distinct_shared_attacker_killmails_in_90_days(monkeypatch) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:
         pytest.skip("TEST_DATABASE_URL is required")
@@ -440,6 +440,12 @@ def test_friends_count_distinct_shared_attacker_killmails_in_90_days(monkeypatch
             ("victim", victim_id, None), ("attacker", corporation_id, None),
         ]),
     ]
+    events.extend(
+        (9970008 + index, observed - timedelta(days=5 + index), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+            ("attacker", first_friend if index < 8 else second_friend, None),
+        ]) for index in range(15)
+    )
     with psycopg2.connect(url) as connection, connection.cursor() as cursor:
         for _, occurred_at, _ in events:
             cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)",
@@ -481,16 +487,13 @@ def test_friends_count_distinct_shared_attacker_killmails_in_90_days(monkeypatch
         friends = response.json()["activity_profile"]["friends"]
         assert [(item["corporation_id"], item["name"], item["shared_killmail_count"])
                 for item in friends] == [
-            (first_friend, "First Friend", 2),
-            (second_friend, "Second Friend", 2),
-            (old_friend, "Boundary Friend", 1),
+            (first_friend, "First Friend", 10),
         ]
         assert friends[0]["last_shared_at"] == "2026-11-17T12:00:00Z"
-        assert friends[1]["last_shared_at"] == "2026-11-15T12:00:00Z"
     finally:
         with psycopg2.connect(url) as connection, connection.cursor() as cursor:
-            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id BETWEEN 9970001 AND 9970007")
-            cursor.execute("DELETE FROM killmails WHERE killmail_id BETWEEN 9970001 AND 9970007")
+            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id BETWEEN 9970001 AND 9970022")
+            cursor.execute("DELETE FROM killmails WHERE killmail_id BETWEEN 9970001 AND 9970022")
             cursor.execute("DELETE FROM corporations WHERE corporation_id IN %s",
                            ((corporation_id, first_friend, second_friend, victim_id, old_friend, npc_id),))
             cursor.execute("DELETE FROM alliances WHERE alliance_id=29997000")

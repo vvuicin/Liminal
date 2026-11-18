@@ -1185,13 +1185,13 @@ function CorporationTopShipsSection({ profile }: { profile: CorporationReport["a
 function CorporationFriendsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const friends = (profile?.friends ?? []).slice(0, 10);
   const scrollable = friends.length > 2;
-  return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side</p></div><span>{friends.length} CORPORATION{friends.length === 1 ? "" : "S"}</span></div>
+  return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side · At least 10 shared killmails</p></div><span>{friends.length} CORPORATION{friends.length === 1 ? "" : "S"}</span></div>
     {friends.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Friends" : undefined}>{friends.map((friend, index) => <li key={friend.corporation_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/corporations/${friend.corporation_id}/logo?size=64`} alt="" loading="lazy" decoding="async" />
       <div className="top-activity-identity"><a href={`/?corporation=${friend.corporation_id}`}>{friend.name ?? `Corporation ${friend.corporation_id}`}</a><span>Last shared {formatDate(friend.last_shared_at, true)} UTC</span></div>
       <div className="top-activity-count"><strong>{friend.shared_killmail_count.toLocaleString()} shared killmail{friend.shared_killmail_count === 1 ? "" : "s"}</strong></div>
-    </li>)}</ol> : <p className="section-empty">No shared killmails recorded in the last {profile?.lookback_days ?? 90} days.</p>}
+    </li>)}</ol> : <p className="section-empty">No corporations with at least 10 shared killmails in the last {profile?.lookback_days ?? 90} days.</p>}
   </section>;
 }
 

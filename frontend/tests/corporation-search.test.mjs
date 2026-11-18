@@ -200,6 +200,7 @@ test("Friends ranks up to ten shared-killmail corporations after the existing to
   assert.ok(html.indexOf("<h2>Friends</h2>") < html.indexOf("<h2>Activity timeline</h2>"));
   const section = html.slice(html.indexOf("<h2>Friends</h2>"), html.indexOf("<h2>Activity timeline</h2>"));
   assert.match(section, /Last 90 days · Public J-space/);
+  assert.match(section, /At least 10 shared killmails/);
   assert.match(section, /class="top-activity-list is-scrollable"/);
   assert.match(section, /href="\/\?corporation=29997002"/);
   assert.match(section, /images\.evetech\.net\/corporations\/29997002\/logo/);
@@ -215,7 +216,7 @@ test("Friends shows an empty state without shared attacker killmails", () => {
     past_resident_systems: [], possible_past_resident_systems: [],
   } }));
   assert.match(html, /<h2>Friends<\/h2>/);
-  assert.match(html, /No shared killmails recorded in the last 90 days/);
+  assert.match(html, /No corporations with at least 10 shared killmails in the last 90 days/);
 });
 
 test("corporation profile stays in the header and owned public losses use system feed cards", () => {

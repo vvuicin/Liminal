@@ -30,6 +30,7 @@ ACTIVITY_PROFILE_DAYS = 90
 TOP_PILOT_LIMIT = 10
 TOP_SHIP_LIMIT = 10
 TOP_FRIEND_LIMIT = 10
+MIN_SHARED_FRIEND_KILLMAILS = 10
 
 
 @router.get("/corporations/suggest")
@@ -243,11 +244,12 @@ def _load_corporation_friends(
            LEFT JOIN corporations AS corporation
              ON corporation.corporation_id=shared.friend_corporation_id
            GROUP BY shared.friend_corporation_id,corporation.name
+           HAVING count(*) >= %s
            ORDER BY shared_killmail_count DESC,last_shared_at DESC,
                     shared.friend_corporation_id
            LIMIT %s""",
         (start, observed_at, corporation_id, start, observed_at,
-         corporation_id, TOP_FRIEND_LIMIT),
+         corporation_id, MIN_SHARED_FRIEND_KILLMAILS, TOP_FRIEND_LIMIT),
     )
     return [{
         "corporation_id": row[0], "name": row[1],
