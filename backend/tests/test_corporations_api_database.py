@@ -391,3 +391,107 @@ def test_corporation_feeds_include_all_recent_participation_and_only_owned_home_
             cursor.execute("DELETE FROM killmails WHERE killmail_id IN (9988801,9988802,9988803)")
             cursor.execute("DELETE FROM corporations WHERE corporation_id IN (%s,%s)", (corporation_id, other_id))
             cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id IN (%s,%s)", (first_system_id, second_system_id))
+
+
+@pytest.mark.integration
+def test_friends_count_distinct_shared_attacker_killmails_in_90_days(monkeypatch) -> None:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("TEST_DATABASE_URL is required")
+    from app.api.routes import corporations as routes
+
+    observed = datetime(2026, 11, 18, 12, tzinfo=UTC)
+    corporation_id, first_friend, second_friend = 29997001, 29997002, 29997003
+    victim_id, old_friend, npc_id = 29997004, 29997005, 1009701
+    system_id = 31009701
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return observed
+
+    events = [
+        (9970001, observed - timedelta(days=1), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+            ("attacker", corporation_id, None), ("final_blow", first_friend, None),
+            ("attacker", first_friend, None), ("attacker", npc_id, None),
+        ]),
+        (9970002, observed - timedelta(days=2), [
+            ("victim", victim_id, None), ("final_blow", corporation_id, None),
+            ("attacker", victim_id, first_friend),
+        ]),
+        (9970003, observed - timedelta(days=3), [
+            ("victim", victim_id, None), ("attacker", victim_id, corporation_id),
+            ("attacker", second_friend, None),
+        ]),
+        (9970004, observed - timedelta(days=4), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+            ("final_blow", second_friend, None),
+        ]),
+        (9970005, observed - timedelta(days=90), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+            ("attacker", old_friend, None),
+        ]),
+        (9970006, observed - timedelta(days=90, seconds=1), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+            ("attacker", old_friend, None),
+        ]),
+        (9970007, observed - timedelta(hours=1), [
+            ("victim", victim_id, None), ("attacker", corporation_id, None),
+        ]),
+    ]
+    with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+        for _, occurred_at, _ in events:
+            cursor.execute("SELECT ensure_liminal_monthly_partitions(%s)",
+                           (occurred_at.date().replace(day=1),))
+        cursor.execute("""INSERT INTO wormhole_systems
+          (solar_system_id,j_name,region_id,can_anchor_structures,has_npc_stations,
+           residency_inference_allowed,source_name,source_version,source_url)
+          VALUES (%s,'J997001',11000001,true,false,true,'test','test','test')""", (system_id,))
+        cursor.execute("INSERT INTO alliances(alliance_id,name) VALUES (29997000,'Test Alliance')")
+        cursor.executemany("""INSERT INTO corporations
+          (corporation_id,name,alliance_id,is_npc,resolution_status)
+          VALUES (%s,%s,%s,%s,'resolved')""", [
+            (corporation_id, "Viewed Corp", 29997000, False),
+            (first_friend, "First Friend", 29997000, False),
+            (second_friend, "Second Friend", None, False),
+            (victim_id, "Victim Corp", None, False),
+            (old_friend, "Boundary Friend", None, False),
+            (npc_id, "NPC Corp", None, True),
+        ])
+        for killmail_id, occurred_at, participants in events:
+            cursor.execute("""INSERT INTO killmails
+              (killmail_id,occurred_at,solar_system_id,killmail_hash,source_name,
+               payload_hash,normalized_version)
+              VALUES (%s,%s,%s,'test','test','test','test')""",
+              (killmail_id, occurred_at, system_id))
+            cursor.executemany("""INSERT INTO killmail_participants
+              (killmail_id,occurred_at,participant_index,role,corporation_id,event_corporation_id)
+              VALUES (%s,%s,%s,%s,%s,%s)""", [
+                (killmail_id, occurred_at, index, role, corp_id,
+                 event_corp_id if event_corp_id is not None else corp_id)
+                for index, (role, corp_id, event_corp_id) in enumerate(participants)
+            ])
+        connection.commit()
+    monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
+    monkeypatch.setattr(routes, "datetime", FrozenDatetime)
+    try:
+        response = TestClient(app).get(f"/api/v1/corporations/{corporation_id}")
+        assert response.status_code == 200
+        friends = response.json()["activity_profile"]["friends"]
+        assert [(item["corporation_id"], item["name"], item["shared_killmail_count"])
+                for item in friends] == [
+            (first_friend, "First Friend", 2),
+            (second_friend, "Second Friend", 2),
+            (old_friend, "Boundary Friend", 1),
+        ]
+        assert friends[0]["last_shared_at"] == "2026-11-17T12:00:00Z"
+        assert friends[1]["last_shared_at"] == "2026-11-15T12:00:00Z"
+    finally:
+        with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+            cursor.execute("DELETE FROM killmail_participants WHERE killmail_id BETWEEN 9970001 AND 9970007")
+            cursor.execute("DELETE FROM killmails WHERE killmail_id BETWEEN 9970001 AND 9970007")
+            cursor.execute("DELETE FROM corporations WHERE corporation_id IN %s",
+                           ((corporation_id, first_friend, second_friend, victim_id, old_friend, npc_id),))
+            cursor.execute("DELETE FROM alliances WHERE alliance_id=29997000")
+            cursor.execute("DELETE FROM wormhole_systems WHERE solar_system_id=%s", (system_id,))

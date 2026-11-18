@@ -33,7 +33,7 @@ def test_activity_profile_infers_utc_window_from_all_retained_combat_and_limits_
         for index in range(12)
     ]
     cursor = ActivityCursor([([18, 19, 20, 21], observed_at), pilots, ships,
-                             (date(2026, 11, 16),)])
+                             (date(2026, 11, 16),), []])
 
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000, observed_at=observed_at,
@@ -66,7 +66,7 @@ def test_activity_profile_infers_utc_window_from_all_retained_combat_and_limits_
 def test_activity_window_remains_available_when_all_events_are_older_than_90_days():
     observed_at = datetime(2026, 11, 17, 12, tzinfo=UTC)
     last_at = datetime(2026, 7, 2, 20, tzinfo=UTC)
-    cursor = ActivityCursor([([18, 19, 20], last_at), [], [], (last_at.date(),)])
+    cursor = ActivityCursor([([18, 19, 20], last_at), [], [], (last_at.date(),), []])
 
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000, observed_at=observed_at,
@@ -83,18 +83,18 @@ def test_activity_window_remains_available_when_all_events_are_older_than_90_day
 
 
 def test_activity_profile_is_empty_without_public_combat():
-    cursor = ActivityCursor([(None, None), [], [], (None,)])
+    cursor = ActivityCursor([(None, None), [], [], (None,), []])
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000,
         observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),
     )
     assert result == {"lookback_days": 90, "activity_window": None,
                       "last_active_at": None, "last_active_day": None,
-                      "top_pilots": [], "top_ships": []}
+                      "top_pilots": [], "top_ships": [], "friends": []}
 
 
 def test_activity_profile_uses_retained_daily_date_when_recent_window_is_empty():
-    cursor = ActivityCursor([(None, None), [], [], (date(2026, 7, 2),)])
+    cursor = ActivityCursor([(None, None), [], [], (date(2026, 7, 2),), []])
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000,
         observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),
@@ -105,7 +105,7 @@ def test_activity_profile_uses_retained_daily_date_when_recent_window_is_empty()
 
 def test_activity_profile_does_not_show_an_older_exact_time_for_a_newer_daily_day():
     recent = datetime(2026, 11, 15, 20, tzinfo=UTC)
-    cursor = ActivityCursor([([20], recent), [], [], (date(2026, 11, 16),)])
+    cursor = ActivityCursor([([20], recent), [], [], (date(2026, 11, 16),), []])
     result = corporations._load_corporation_activity_profile(
         cursor, corporation_id=2_999_000,
         observed_at=datetime(2026, 11, 17, 12, tzinfo=UTC),

@@ -29,6 +29,7 @@ RECENT_ACTIVITY_LIMIT = 24
 ACTIVITY_PROFILE_DAYS = 90
 TOP_PILOT_LIMIT = 10
 TOP_SHIP_LIMIT = 10
+TOP_FRIEND_LIMIT = 10
 
 
 @router.get("/corporations/suggest")
@@ -211,6 +212,49 @@ def _load_corporation_recent_activity(
     } for row in rows], rows[0][3] if rows else 0)
 
 
+def _load_corporation_friends(
+    cursor: Any, *, corporation_id: int, observed_at: datetime,
+) -> list[dict[str, Any]]:
+    """Rank player corporations observed on the same attacker-side killmails."""
+    start = observed_at - timedelta(days=ACTIVITY_PROFILE_DAYS)
+    cursor.execute(
+        """WITH viewed_kills AS (
+             SELECT DISTINCT killmail_id,occurred_at
+             FROM killmail_participants
+             WHERE occurred_at >= %s AND occurred_at <= %s
+               AND role IN ('attacker','final_blow')
+               AND COALESCE(event_corporation_id,corporation_id)=%s
+           ), shared_kills AS (
+             SELECT DISTINCT other.killmail_id,other.occurred_at,
+                    COALESCE(other.event_corporation_id,other.corporation_id)
+                      AS friend_corporation_id
+             FROM viewed_kills AS viewed
+             JOIN killmail_participants AS other
+               ON (other.killmail_id,other.occurred_at)=
+                  (viewed.killmail_id,viewed.occurred_at)
+             WHERE other.occurred_at >= %s AND other.occurred_at <= %s
+               AND other.role IN ('attacker','final_blow')
+               AND COALESCE(other.event_corporation_id,other.corporation_id)>=2000000
+               AND COALESCE(other.event_corporation_id,other.corporation_id)<>%s
+           )
+           SELECT shared.friend_corporation_id,corporation.name,
+                  count(*) AS shared_killmail_count,max(shared.occurred_at) AS last_shared_at
+           FROM shared_kills AS shared
+           LEFT JOIN corporations AS corporation
+             ON corporation.corporation_id=shared.friend_corporation_id
+           GROUP BY shared.friend_corporation_id,corporation.name
+           ORDER BY shared_killmail_count DESC,last_shared_at DESC,
+                    shared.friend_corporation_id
+           LIMIT %s""",
+        (start, observed_at, corporation_id, start, observed_at,
+         corporation_id, TOP_FRIEND_LIMIT),
+    )
+    return [{
+        "corporation_id": row[0], "name": row[1],
+        "shared_killmail_count": row[2], "last_shared_at": row[3],
+    } for row in cursor.fetchall()]
+
+
 def _load_corporation_activity_profile(
     cursor: Any, *, corporation_id: int, observed_at: datetime,
 ) -> dict[str, Any]:
@@ -298,6 +342,9 @@ def _load_corporation_activity_profile(
             "killmail_count": row[2], "active_days": row[3],
             "last_active_at": row[4],
         } for row in ships[:TOP_SHIP_LIMIT]],
+        "friends": _load_corporation_friends(
+            cursor, corporation_id=corporation_id, observed_at=observed_at,
+        ),
     }
 
 
