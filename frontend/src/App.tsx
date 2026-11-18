@@ -13,6 +13,21 @@ type SetupStatus = {
   history_error: string | null;
 };
 
+function internalAppDestination(href: string, currentHref: string): string | null {
+  const current = new URL(currentHref);
+  const destination = new URL(href, current);
+  return destination.origin === current.origin && destination.pathname === current.pathname && !destination.hash
+    ? destination.href : null;
+}
+
+function navigateToAppRoute(href: string) {
+  const destination = internalAppDestination(href, window.location.href);
+  if (!destination) { window.location.assign(href); return; }
+  window.history.pushState(null, "", destination);
+  window.dispatchEvent(new Event("liminal:navigate"));
+  window.scrollTo(0, 0);
+}
+
 function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [routeSearch, setRouteSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
@@ -36,21 +51,22 @@ function App() {
 
   useEffect(() => {
     const syncRoute = () => setRouteSearch(window.location.search);
-    const openSystemLink = (event: MouseEvent) => {
+    const openInternalLink = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       if (!(event.target instanceof Element)) return;
-      const link = event.target.closest<HTMLAnchorElement>('a[href^="/?system="]');
+      const link = event.target.closest<HTMLAnchorElement>("a[href]");
       if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      if (!internalAppDestination(link.href, window.location.href)) return;
       event.preventDefault();
-      window.history.pushState(null, "", link.href);
-      syncRoute();
-      window.scrollTo(0, 0);
+      navigateToAppRoute(link.href);
     };
     window.addEventListener("popstate", syncRoute);
-    document.addEventListener("click", openSystemLink);
+    window.addEventListener("liminal:navigate", syncRoute);
+    document.addEventListener("click", openInternalLink);
     return () => {
       window.removeEventListener("popstate", syncRoute);
-      document.removeEventListener("click", openSystemLink);
+      window.removeEventListener("liminal:navigate", syncRoute);
+      document.removeEventListener("click", openInternalLink);
     };
   }, []);
 
@@ -1034,7 +1050,7 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
   function selectSuggestion(suggestion: SearchSuggestion) {
     onQueryChange(suggestion.label);
     setIsOpen(false);
-    window.location.assign(suggestion.href);
+    navigateToAppRoute(suggestion.href);
   }
 
   useEffect(() => {
@@ -1095,7 +1111,7 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
 function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   return <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
     <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
-      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then((destination) => window.location.assign(destination));
+      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
   </header>;
 }
@@ -1104,7 +1120,7 @@ function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange:
   return <section className="landing-search">
     <a className="brand landing-brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
     <PredictiveSearchForm className="landing-search-form" query={query} onQueryChange={onQueryChange} onSubmit={() => {
-      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then((destination) => window.location.assign(destination));
+      if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
   </section>;
 }
@@ -1307,8 +1323,11 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
 
 function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
   const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
-  if (parameters?.has("corporation")) return <CorporationSearchView setup={setup} />;
-  if (parameters?.has("q")) return <SearchResultsView setup={setup} />;
+  if (parameters.has("corporation")) {
+    const corporationId = Number(parameters.get("corporation")) || null;
+    return <CorporationSearchView key={corporationId ?? "corporation"} setup={setup} initialCorporationId={corporationId} />;
+  }
+  if (parameters.has("q")) return <SearchResultsView key={parameters.get("q") ?? ""} setup={setup} />;
   const system = parameters.get("system");
   return <SystemSearchView key={system ?? "landing"} setup={setup} initialSystem={system} />;
 }
@@ -1419,4 +1438,5 @@ export {
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
+  internalAppDestination,
 };

@@ -21,7 +21,7 @@ const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
-  TranquilityStatusBadge, fetchTranquilityStatus,
+  TranquilityStatusBadge, fetchTranquilityStatus, internalAppDestination,
 } = componentModule.exports;
 
 const AU_METERS = 149_597_870_700;
@@ -245,6 +245,38 @@ test("client-side navigation selects the new system route before its report load
   } finally {
     globalThis.window = oldWindow;
   }
+});
+
+test("client-side navigation selects the new corporation route before its report loads", () => {
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { search: "?system=J211908" } };
+  try {
+    const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+      setup: {
+        phase: "ready", message: "Database ready", completed_days: 365,
+        required_days: 365, active_ruleset: "history-current",
+        candidate_ruleset: null, history_phase: "ready",
+        completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
+      },
+      routeSearch: "?corporation=98807291",
+    }));
+    assert.match(html, /class="corporation-hero"/);
+    assert.match(html, /ID 98807291/);
+    assert.doesNotMatch(html, /landing-shell|landing-search|setup-panel/);
+  } finally {
+    globalThis.window = oldWindow;
+  }
+});
+
+test("internal navigation accepts every report kind through the shared app route", () => {
+  const current = "http://localhost:3000/?system=J211908";
+  assert.equal(internalAppDestination("/?corporation=98807291", current),
+    "http://localhost:3000/?corporation=98807291");
+  assert.equal(internalAppDestination("/?character=12345678", current),
+    "http://localhost:3000/?character=12345678");
+  assert.equal(internalAppDestination("/", current), "http://localhost:3000/");
+  assert.equal(internalAppDestination("https://zkillboard.com/kill/1/", current), null);
+  assert.equal(internalAppDestination("/api/v1/setup-status", current), null);
 });
 
 test("system reports omit the extended system reference section", () => {
