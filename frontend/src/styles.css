@@ -37,8 +37,7 @@ body { min-width: 320px; min-height: 100vh; margin: 0; background-color: var(--h
 button, input { font: inherit; } button { cursor: pointer; } button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid var(--hud-accent); outline-offset: 3px; }
 
 .app-shell { width: min(1440px, calc(100% - 48px)); margin: 0 auto; padding: 16px 0 48px; }
-.site-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 9px/1.35 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }.footer-about { margin-left: auto; border: 0; border-bottom: 1px dotted var(--hud-accent); background: transparent; color: var(--hud-accent); padding: 0; font: inherit; }.footer-about:hover:not(:disabled) { background: transparent; color: var(--hud-ink); }.about-modal { width: min(680px, 100%); }.about-modal h3 { margin: 24px 0 8px; color: var(--hud-accent); font: 500 11px/1.2 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }.about-intro { margin: 18px 0 0; color: var(--hud-ink); font-size: 16px; line-height: 1.5; }.about-steps, .about-sources { margin: 16px 0 0; padding-left: 22px; color: var(--hud-ink-dim); font-size: 14px; line-height: 1.55; }.about-steps li + li, .about-sources li + li { margin-top: 6px; }.about-note { margin: 18px 0 0; border-left: 2px solid var(--hud-accent); padding-left: 12px; color: var(--hud-steel); font-size: 13px; line-height: 1.5; }.about-sources a { color: var(--hud-accent); }.about-sources a:hover { color: var(--hud-ink); }
-.site-footer { flex-wrap: wrap; }
+.site-footer { display: flex; align-items: center; justify-content: center; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 9px/1.35 var(--font-display); letter-spacing: .1em; text-align: center; text-transform: uppercase; }
 .tranquility-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .tranquility-dot { width: 7px; height: 7px; flex: 0 0 7px; background: var(--hud-steel-dim); }
 .tranquility-status.is-online .tranquility-dot { background: #70bb89; }
@@ -202,7 +201,6 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .live-kill span { color: var(--hud-steel); font: 400 11px/1.3 var(--font-mono); }
 .live-kill:hover h3 { color: var(--hud-accent); }
 
-@media (max-width: 760px) { .site-footer { align-items: flex-start; flex-direction: column; gap: 8px; }.footer-about { margin-left: 0; } }
 
 .search-result-section { margin-top: 20px; }
 .unified-search-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--result-gap); }
