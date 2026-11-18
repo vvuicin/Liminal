@@ -47,36 +47,31 @@ The full Character Search experience, mobility/operating-profile UI, EVE SSO, an
 | backend/tests/, frontend/tests/, worker/tests/ | Unit, integration, and UI checks; database tests require real PostgreSQL. |
 | scripts/probe_sources.py and tests/fixtures/source_contracts/ | Read-only source probes and sanitized response-shape fixtures, never production combat evidence. |
 
-The current running data and request paths are:
+The current running data and request paths are shown below in plain language. The service table above gives the corresponding code and container names.
 
 ~~~mermaid
-flowchart LR
-  player["Browser user"] --> ui["React UI"]
-  ui --> search["Search and setup"]
-  ui --> systemReport["System report"]
-  ui --> corpReport["Corporation report and Friends"]
-  ui --> api["FastAPI"]
-  api --> db[("PostgreSQL: references, combat, daily facts, history")]
-  ccp["CCP static data"] --> bootstrap["Bootstrap and reference refresh"]
-  anoik["Anoik static data"] --> bootstrap
-  eveRef["EVE Ref archives"] --> foundation["Foundation import"]
-  zkillDaily["zKillboard daily history"] --> foundation
-  eveRef --> worker["Daily worker and maintenance"]
-  zkillDaily --> worker
-  r2z2["zKillboard R2Z2"] --> live["Live ingestion"]
-  esi["CCP ESI"] --> names["Name resolver"]
-  esi --> api
-  zkillStats["zKillboard combat stats"] --> api
-  bootstrap --> db
-  foundation --> db
-  worker --> db
-  live --> db
-  names --> db
-  db --> history["Versioned residency replay"]
-  history --> db
+flowchart TB
+  reference["Game system and wormhole facts from CCP and Anoik"] --> referenceJob["Load and refresh system details"]
+  pastKills["Public past kills from EVE Ref and zKillboard"] --> archiveJob["Build 365 days of history and update completed days"]
+  newKills["New public kills from zKillboard"] --> liveJob["Collect new kills as they appear"]
+  publicNames["Public names and server status from CCP"] --> namesJob["Fill in character and corporation names"]
+  publicNames --> api["Answer searches and build reports"]
+  combatStats["Corporation combat stats from zKillboard"] --> api
+  referenceJob --> db[("Stored systems, kills, activity, and conclusions")]
+  archiveJob --> db
+  liveJob --> db
+  namesJob --> db
+  db --> residencyJob["Calculate likely residents and past homes"]
+  residencyJob --> db
+  db --> api
+  api --> website["Liminal website"]
+  website --> search["Search for systems and corporations"]
+  website --> systemPage["System page: residents, history, losses, recent kills"]
+  website --> corpPage["Corporation page: homes, activity, shared kills"]
+  website --> extras["Server status and About"]
 ~~~
 
-The UI also displays Tranquility status from the API and an About dialog. Character residency history is available by ID through the API; Character Search and the private Follow schema are not active UI features.
+Character residency history is available by ID through the API; Character Search and the private Follow schema are not active UI features.
 
 Docker Compose services are db (PostgreSQL 16), backend (FastAPI on 8000), frontend (Vite on 3000), bootstrap (one-shot migration and reference setup), foundation (one-shot 365-day build), names (continuous ESI resolution), live (continuous R2Z2 polling), history (ruleset watcher), and worker (daily scheduler). The browser and API start while setup is in progress. bootstrap must complete before foundation, names, and live. The live service ingests R2Z2 events during the historical build independently of long-running daily jobs. The history watcher and daily worker start after foundation completes successfully. Docker uses a persistent named PostgreSQL volume. A volume is not a backup.
 
