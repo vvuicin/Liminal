@@ -15,6 +15,9 @@ CORP = 2100001
 OTHER = 2100002
 START = date(2026, 1, 1)
 ELIGIBILITY = SystemEligibility(SYSTEM, True, True, False)
+# Pin the side/chronology fixtures to their original tunable threshold.
+# test_resident_days_threshold.py verifies the shipped ten-day configuration.
+BEHAVIOR_CONFIG = replace(DEFAULT_EPISODE_CONFIG, resident_days=6)
 
 
 def activities(offsets, corp=CORP, pilots=(1,)):
@@ -22,7 +25,7 @@ def activities(offsets, corp=CORP, pilots=(1,)):
             kills=1, encounters=1, active_pilot_ids=pilots) for d in offsets]
 
 
-def assess(rows, day, losses=(), combats=(), covered=None, eligibility=ELIGIBILITY, config=DEFAULT_EPISODE_CONFIG, affiliations=()):
+def assess(rows, day, losses=(), combats=(), covered=None, eligibility=ELIGIBILITY, config=BEHAVIOR_CONFIG, affiliations=()):
     return evaluate_system(activities=rows, losses=losses, combats=combats,
         covered_dates=covered if covered is not None else {START + timedelta(days=d) for d in range(day + 1)},
         eligibility=eligibility, as_of=START + timedelta(days=day), config=config,
@@ -43,14 +46,14 @@ def test_first_episode_is_boundary_limited_when_public_activity_begins_at_archiv
     result = evaluate_system(
         activities=activities([0, 7, 14, 21, 28, 35]), losses=(), combats=(),
         covered_dates={START + timedelta(days=d) for d in range(131)},
-        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START,
+        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START, config=BEHAVIOR_CONFIG,
     )[CORP]
     assert result.episodes[0].window_limited is True
 
     later = evaluate_system(
         activities=activities([30, 37, 44, 51, 58, 65]), losses=(), combats=(),
         covered_dates={START + timedelta(days=d) for d in range(131)},
-        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START,
+        eligibility=ELIGIBILITY, as_of=START + timedelta(days=130), history_start=START, config=BEHAVIOR_CONFIG,
     )[CORP]
     assert later.episodes[0].window_limited is False
 

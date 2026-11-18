@@ -76,3 +76,23 @@ def test_public_corporation_get_respects_configured_esi_host() -> None:
     client = EsiClient(base_url="https://test.example/esi/latest", get_transport=get_transport)
     client.get_public_corporation(98648714)
     assert requests == ["https://test.example/esi/corporations/98648714/"]
+
+
+def test_tranquility_status_uses_public_esi_status_route() -> None:
+    requests = []
+
+    def get_transport(url, headers, timeout):
+        requests.append((url, headers, timeout))
+        return TransportResponse(200, {}, {
+            "players": 12345,
+            "server_version": "1234567",
+            "start_time": "2026-11-18T11:00:00Z",
+        })
+
+    client = EsiClient(get_transport=get_transport, timeout=5)
+    assert client.get_tranquility_status()["players"] == 12345
+    assert requests == [(
+        "https://esi.evetech.net/status/",
+        {"X-Compatibility-Date": "2026-07-21"},
+        5,
+    )]

@@ -7,7 +7,7 @@ import pytest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18", "corp-residency-v19"])
 @pytest.mark.parametrize("reason",["destroyed_by_established_residents","destroyed_by_resident_alliance","unconfirmed_owner_opposed_local_alliance"])
 def test_report_keeps_stale_potential_and_holding_resident_without_three_recent_days(monkeypatch, reason, algorithm):
     from app.api.routes import systems

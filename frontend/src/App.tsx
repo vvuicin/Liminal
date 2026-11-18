@@ -110,13 +110,57 @@ function AboutModal({ onClose }: { onClose: () => void }) {
       <p className="about-note">Public killmails are incomplete. Liminal shows evidence and confidence, not certainty; a structure loss alone does not establish residency.</p>
       <h3>Data sources</h3>
       <ul className="about-sources"><li><a href="https://developers.eveonline.com/" target="_blank" rel="noreferrer">CCP</a> — system, celestial, and type reference data.</li><li><a href="https://data.everef.net/" target="_blank" rel="noreferrer">EVE Ref</a> — historical daily killmail archives.</li><li><a href="https://anoik.is/" target="_blank" rel="noreferrer">Anoik.is</a> — wormhole classes, effects, and connection reference data.</li><li><a href="https://zkillboard.com/" target="_blank" rel="noreferrer">zKillboard</a> — current public combat updates and killmail links.</li></ul>
+      <p className="about-legal">The EVE Online logo belongs to CCP Games. This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied.</p>
     </section>
   </div>;
 }
 
+type TranquilityStatus = { status: "online" | "vip" | "unavailable"; players: number | null };
+
+async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<TranquilityStatus> {
+  try {
+    const response = await fetcher("/api/v1/tranquility-status", { cache: "no-store" });
+    if (!response.ok) throw new Error("Tranquility status is unavailable");
+    const payload = await response.json() as TranquilityStatus;
+    if (payload.status === "unavailable") return { status: "unavailable", players: null };
+    if ((payload.status === "online" || payload.status === "vip") && Number.isInteger(payload.players) && payload.players !== null && payload.players >= 0) {
+      return payload;
+    }
+  } catch {
+    // A failed ESI request does not establish that Tranquility is offline.
+  }
+  return { status: "unavailable", players: null };
+}
+
+function TranquilityStatusBadge({ status }: { status: TranquilityStatus | null }) {
+  const label = status?.status === "online" ? `Online - ${status.players!.toLocaleString("en-US")} players`
+    : status?.status === "vip" ? `VIP mode - ${status.players!.toLocaleString("en-US")} players`
+    : status?.status === "unavailable" ? "Status unavailable"
+    : "Checking status";
+  return <span className={`tranquility-status is-${status?.status ?? "checking"}`}><span>Tranquility</span><span className="tranquility-dot" aria-hidden="true" /><span>{label}</span></span>;
+}
+
 function SiteFooter() {
   const [aboutOpen, setAboutOpen] = useState(false);
-  return <footer className="site-footer"><span>Liminal · Public wormhole intelligence</span><span>CCP · EVE Ref · Anoik.is · zKillboard</span><button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About Liminal</button>{aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}</footer>;
+  const [tranquility, setTranquility] = useState<TranquilityStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      const status = await fetchTranquilityStatus();
+      if (active) setTranquility(status);
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  return <footer className="site-footer">
+    <span className="footer-status"><TranquilityStatusBadge status={tranquility} /></span>
+    <span className="footer-tagline">Wormhole Intel for <span className="footer-eve-mark"><img src="/eve-online-logo.svg" alt="EVE Online" width="64" height="25" /></span></span>
+    <button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About</button>
+    {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+  </footer>;
 }
 
 type Alliance = { alliance_id: number; alliance_name: string | null };
@@ -1063,10 +1107,10 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
   return <div className="report-main corporation-report-sections">
     <p className="corporation-report-note">Residency uses the published System Search assessment. Observed J-space combat may be absent, especially for quiet holding corporations.</p>
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{occupancy.length} OBSERVED</span></div>
-      {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides">{occupancy.map(({ entry, kind }) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}</section>
+      {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides" className="residency-results">{occupancy.map(({ entry, kind }) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}</section>
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{report.past_resident_systems.length} RECORDED</span></div>
-      {report.past_resident_systems.length ? <ResultGrid count={report.past_resident_systems.length} label="Previously resided">{report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
-    {report.possible_past_resident_systems.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_resident_systems.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_resident_systems.length} label="Possible past residents">{report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid></section>}
+      {report.past_resident_systems.length ? <ResultGrid count={report.past_resident_systems.length} label="Previously resided" className="residency-results">{report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
+    {report.possible_past_resident_systems.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_resident_systems.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_resident_systems.length} label="Possible past residents" className="residency-results">{report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid></section>}
     <div className="corporation-top-activity"><CorporationTopPilotsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
   </div>;
@@ -1074,8 +1118,9 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
 
 function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const pilots = (profile?.top_pilots ?? []).slice(0, 10);
+  const scrollable = pilots.length > 2;
   return <section className="section-block corporation-top-pilots"><div className="section-heading"><div><h2>Top pilots</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{pilots.length} PILOT{pilots.length === 1 ? "" : "S"}</span></div>
-    {pilots.length ? <ol className="top-activity-list">{pilots.map((pilot, index) => <li key={pilot.character_id}>
+    {pilots.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top pilots" : undefined}>{pilots.map((pilot, index) => <li key={pilot.character_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
       <div className="top-activity-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
@@ -1086,8 +1131,9 @@ function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["
 
 function CorporationTopShipsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
   const ships = (profile?.top_ships ?? []).slice(0, 10);
+  const scrollable = ships.length > 2;
   return <section className="section-block corporation-top-ships"><div className="section-heading"><div><h2>Top ships</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{ships.length} SHIP{ships.length === 1 ? "" : "S"}</span></div>
-    {ships.length ? <ol className="top-activity-list">{ships.map((ship, index) => <li key={ship.ship_type_id}>
+    {ships.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top ships" : undefined}>{ships.map((ship, index) => <li key={ship.ship_type_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/types/${ship.ship_type_id}/render?size=64`} alt="" loading="lazy" decoding="async" />
       <div className="top-activity-identity"><a href={`https://zkillboard.com/ship/${ship.ship_type_id}/`} target="_blank" rel="noreferrer">{ship.name}</a><span>Last observed {formatDate(ship.last_active_at, true)} UTC</span></div>
@@ -1328,9 +1374,9 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
       <div className="report-layout">
         <div className="report-main">
-          <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
-          <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
-          {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
+          <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy" className="residency-results">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
+          <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents" className="residency-results">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
+          {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents" className="residency-results">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
           <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
         </div>
         <aside className="report-sidebar" aria-label="Activity feeds">
@@ -1345,7 +1391,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
 
 export {
   PredictiveSearchForm, SearchSuggestionList,
-  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
+  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,

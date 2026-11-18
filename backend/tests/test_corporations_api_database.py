@@ -118,7 +118,7 @@ def test_npc_corporation_profile_is_rejected() -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v16", "corp-residency-v17", "corp-residency-v18", "corp-residency-v19"])
 def test_reverse_report_matches_system_conclusions_for_multiple_homes_and_history(monkeypatch, algorithm) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
     if not url:

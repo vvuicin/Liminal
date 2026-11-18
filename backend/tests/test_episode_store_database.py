@@ -17,7 +17,7 @@ def test_episode_projection_is_idempotent_isolated_and_uses_real_evidence_dates(
           source_name,source_version,source_url) VALUES
           (31009777,'J997777',11000001,true,true,false,'test','test','test')""")
         start = date(2026, 1, 1)
-        for n in [0, 7, 14, 21, 28, 35]:
+        for n in [0, 2, 7, 9, 14, 16, 21, 23, 28, 35]:
             day = start + timedelta(days=n)
             q.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
             q.execute("""INSERT INTO corp_system_daily(corporation_id,solar_system_id,day,kills,
@@ -53,7 +53,7 @@ def test_holding_losses_support_all_residents_without_eviction_events():
           source_name,source_version,source_url) VALUES
           (%s,'J997774',11000001,true,true,false,'test','test','test')""", (sid,))
         start = date(2026, 1, 1)
-        for n in [0, 7, 14, 21, 28, 35]:
+        for n in [0, 2, 7, 9, 14, 16, 21, 23, 28, 35]:
             day = start + timedelta(days=n)
             q.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
             for cid in [21009772, 21009773]:
@@ -133,7 +133,7 @@ def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback(tier, a
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
 def test_old_active_episode_version_is_not_rewritten_by_new_engine(algorithm):
     import json
     from app.residency.episode_store import refresh_episode_projection
@@ -152,7 +152,7 @@ def test_old_active_episode_version_is_not_rewritten_by_new_engine(algorithm):
           VALUES(21009769,31009769,%s,80,.8,0,%s::jsonb,now(),%s)""",
           (algorithm,json.dumps({"disposition":"resident_candidate","as_of":"2026-11-15",
                        "evidence":{"algorithm":algorithm}}),active))
-        for n in [0,7,14,21,28,35]:
+        for n in [0,2,7,9,14,16,21,23,28,35]:
             day = date(2026,10,1) + timedelta(days=n)
             q.execute("SELECT ensure_liminal_monthly_partitions(%s)", (day.replace(day=1),))
             q.execute("""INSERT INTO corp_system_daily(corporation_id,solar_system_id,day,

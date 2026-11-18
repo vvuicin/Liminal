@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 const require = createRequire(import.meta.url);
 const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+const styles = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
@@ -61,7 +62,7 @@ test("corporation residency labels current and former systems", () => {
   assert.ok(html.indexOf('class="candidate-card resident') < html.indexOf('class="candidate-card potential'));
   assert.ok(html.indexOf('<h2>Currently resides</h2>') < html.indexOf('<h2>Previously resided</h2>'));
   assert.match(html, /class="report-main corporation-report-sections"/);
-  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?<div class="result-grid">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?<div class="result-grid residency-results">[\s\S]*?class="candidate-card resident[\s\S]*?class="candidate-card potential/);
   assert.match(html, /Resident/);
   assert.doesNotMatch(html, /Evicted|Eviction/);
   assert.match(html, /Potential Resident/);
@@ -93,9 +94,9 @@ test("current and potential homes share an overflow window while past homes use 
     potential_resident_systems: [{ ...candidate, solar_system_id: 31009803, j_name: "J998003", system_url: "/?system=J998003" }],
     past_resident_systems: [past(1), past(2), past(3)], possible_past_resident_systems: [],
   } }));
-  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Currently resides"/);
-  assert.match(html, /<h2>Previously resided<\/h2>[\s\S]*?class="result-grid is-scrollable" role="region" aria-label="Previously resided"/);
-  assert.equal((html.match(/class="result-grid is-scrollable"/g) ?? []).length, 2);
+  assert.match(html, /<h2>Currently resides<\/h2>[\s\S]*?class="result-grid residency-results is-scrollable" role="region" aria-label="Currently resides"/);
+  assert.match(html, /<h2>Previously resided<\/h2>[\s\S]*?class="result-grid residency-results is-scrollable" role="region" aria-label="Previously resided"/);
+  assert.equal((html.match(/class="result-grid residency-results is-scrollable"/g) ?? []).length, 2);
 });
 
 test("unobserved identity shows profile fields and clear empty residency", () => {
@@ -170,6 +171,7 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.match(header, /Timezone, typical activity, and last active use all retained public J-space observations/);
   assert.match(html, /<h2>Top pilots<\/h2>/);
   assert.match(html, /class="corporation-top-activity"[\s\S]*?<h2>Top pilots<\/h2>[\s\S]*?<h2>Top ships<\/h2>/);
+  assert.equal((html.match(/class="top-activity-list is-scrollable"/g) ?? []).length, 2);
   assert.match(html, /Last 90 days · Public J-space/);
   assert.ok(html.indexOf("Pilot 1") < html.indexOf("Pilot 2"));
   assert.ok(html.indexOf("Ship 1") < html.indexOf("Ship 2"));
@@ -178,6 +180,9 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.match(html, /\?character=30000000|zkillboard\.com\/character\/30000000/);
   assert.match(html, /zkillboard\.com\/ship\/10000/);
   assert.doesNotMatch(html, /Pilot 11|Pilot 12|Ship 11|Ship 12/);
+  assert.match(styles, /--top-activity-card-height:\s*74px/);
+  assert.match(styles, /\.top-activity-list\.is-scrollable\s*\{[^}]*max-height:\s*var\(--top-activity-window-height\)[^}]*overflow-y:\s*auto/s);
+  assert.match(styles, /\.top-activity-list li\s*\{[^}]*height:\s*var\(--top-activity-card-height\)/s);
 });
 
 test("corporation profile stays in the header and owned public losses use system feed cards", () => {

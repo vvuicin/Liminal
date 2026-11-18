@@ -21,6 +21,7 @@ const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
+  TranquilityStatusBadge, fetchTranquilityStatus,
 } = componentModule.exports;
 
 const AU_METERS = 149_597_870_700;
@@ -89,19 +90,56 @@ test("first installation hides search while database setup runs", () => {
   assert.doesNotMatch(html, /entity-search/);
 });
 
-test("footer opens an about dialog with sources and a plain-language method", () => {
+test("footer shows status, EVE identity, and About in that order", async () => {
   const footerHtml = renderToStaticMarkup(React.createElement(SiteFooter));
-  const modalHtml = renderToStaticMarkup(React.createElement(AboutModal, { onClose() {} }));
+  assert.match(footerHtml, /Tranquility/);
+  assert.match(footerHtml, /Checking status/);
+  assert.match(footerHtml, /Wormhole Intel for/);
+  assert.match(footerHtml, /src="\/eve-online-logo\.svg" alt="EVE Online"/);
+  assert.match(footerHtml, />About<\/button>/);
+  assert.ok(footerHtml.indexOf("Tranquility") < footerHtml.indexOf("Wormhole Intel for"));
+  assert.ok(footerHtml.indexOf("Wormhole Intel for") < footerHtml.indexOf(">About</button>"));
 
-  assert.match(footerHtml, /About Liminal/);
-  assert.match(footerHtml, /CCP · EVE Ref · Anoik\.is · zKillboard/);
-  assert.match(modalHtml, /role="dialog"/);
-  assert.match(modalHtml, /How Liminal works/);
-  assert.match(modalHtml, /public killmails/);
-  assert.match(modalHtml, /CCP/);
-  assert.match(modalHtml, /EVE Ref/);
-  assert.match(modalHtml, /Anoik\.is/);
-  assert.match(modalHtml, /zKillboard/);
+  const logo = await readFile(new URL("../public/eve-online-logo.svg", import.meta.url), "utf8");
+  assert.match(logo, /<svg /);
+});
+
+test("About opens the existing explanation and source links", () => {
+  const html = renderToStaticMarkup(React.createElement(AboutModal, { onClose() {} }));
+  assert.match(html, /role="dialog"/);
+  assert.match(html, /How Liminal works/);
+  assert.match(html, /EVE Ref/);
+  assert.match(html, /Anoik\.is/);
+  assert.match(html, /No official affiliation or endorsement/);
+});
+
+test("footer status distinguishes online, VIP, and unavailable results", () => {
+  const online = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "online", players: 12345 },
+  }));
+  const vip = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "vip", players: 4 },
+  }));
+  const unavailable = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "unavailable", players: null },
+  }));
+
+  assert.match(online, /Online - 12,345 players/);
+  assert.ok(online.indexOf("Tranquility") < online.indexOf("tranquility-dot"));
+  assert.ok(online.indexOf("tranquility-dot") < online.indexOf("Online -"));
+  assert.match(vip, /VIP mode - 4 players/);
+  assert.match(unavailable, /Status unavailable/);
+  assert.doesNotMatch(unavailable, /Offline/);
+});
+
+test("footer status loading treats a failed request as unavailable", async () => {
+  const available = await fetchTranquilityStatus(async () => ({
+    ok: true,
+    json: async () => ({ status: "online", players: 12345 }),
+  }));
+  const unavailable = await fetchTranquilityStatus(async () => { throw new Error("ESI unreachable"); });
+  assert.deepEqual(available, { status: "online", players: 12345 });
+  assert.deepEqual(unavailable, { status: "unavailable", players: null });
 });
 
 test("browser tab uses the PNG supplied in the design folder", async () => {
@@ -534,7 +572,7 @@ test("result card places corporation picture in the right-side media rail", () =
   assert.match(html, /Last active in system/);
   assert.doesNotMatch(html, /class="status-square"|class="confidence"/);
   assert.match(styles, /\.candidate-card \.result-card-media\s*\{[^}]*border-left:\s*0[^}]*padding-left:\s*0/s);
-  assert.match(styles, /\.report-main \.result-grid\s*\{[^}]*grid-auto-rows:\s*min-content/s);
+  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*var\(--residency-card-height\)/s);
   assert.doesNotMatch(styles, /\.report-sidebar \.section-heading h2\s*\{/);
 });
 
@@ -562,10 +600,17 @@ test("dense result cards retain every evidence field with compact focus-safe sty
   assert.match(styles, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.evidence-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 });
 
-test("two-pane result layout limits collections to two themed scroll rows", () => {
+test("residency result windows expose two and a half cards before scrolling", () => {
   assert.match(styles, /--result-card-height:\s*184px/);
+  assert.match(styles, /--residency-card-height:\s*128px/);
+  assert.match(styles, /--residency-window-height:\s*calc\(var\(--residency-card-height\)\s*\*\s*2\.5\s*\+\s*var\(--result-gap\)\s*\*\s*2\)/);
   assert.match(styles, /\.result-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
-  assert.match(styles, /\.result-grid\.is-scrollable\s*\{[^}]*max-height:\s*calc\(var\(--result-card-height\)\s*\*\s*2\s*\+\s*var\(--result-gap\)\)[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-color:\s*var\(--hud-accent\)\s*var\(--hud-bg-deep\)/s);
+  assert.match(styles, /\.result-grid\.is-scrollable\s*\{[^}]*max-height:\s*var\(--residency-window-height\)[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto[^}]*scrollbar-color:\s*var\(--hud-accent\)\s*var\(--hud-bg-deep\)/s);
+  assert.match(styles, /\.report-main \.residency-results\s*\{[^}]*grid-auto-rows:\s*var\(--residency-card-height\)/);
+  assert.match(styles, /\.report-main \.residency-results\.is-scrollable\s*\{\s*max-height:\s*var\(--residency-window-height\);\s*\}/);
+  for (const label of ["Occupancy", "Past residents", "Possible past residents"]) {
+    assert.match(source, new RegExp(`label="${label}" className="residency-results"`));
+  }
   assert.match(styles, /\.result-card\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
   assert.match(styles, /\.result-card-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+84px/s);
   assert.match(styles, /\.result-card-media\s*\{[^}]*display:\s*flex/s);
