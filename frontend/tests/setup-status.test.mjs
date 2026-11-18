@@ -20,7 +20,7 @@ new Function("require", "module", "exports", compiled.code)(
 const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
-  SiteFooter, startRecentFeedPolling, relativeTime,
+  AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
   TranquilityStatusBadge, fetchTranquilityStatus,
 } = componentModule.exports;
 
@@ -90,11 +90,27 @@ test("first installation hides search while database setup runs", () => {
   assert.doesNotMatch(html, /entity-search/);
 });
 
-test("footer shows only the Tranquility status", () => {
+test("footer shows status, EVE identity, and About in that order", async () => {
   const footerHtml = renderToStaticMarkup(React.createElement(SiteFooter));
   assert.match(footerHtml, /Tranquility/);
   assert.match(footerHtml, /Checking status/);
-  assert.doesNotMatch(footerHtml, /Public wormhole intelligence|EVE Ref|Anoik\.is|zKillboard|About Liminal/);
+  assert.match(footerHtml, /Wormhole Intel for/);
+  assert.match(footerHtml, /src="\/eve-online-logo\.svg" alt="EVE Online"/);
+  assert.match(footerHtml, />About<\/button>/);
+  assert.ok(footerHtml.indexOf("Tranquility") < footerHtml.indexOf("Wormhole Intel for"));
+  assert.ok(footerHtml.indexOf("Wormhole Intel for") < footerHtml.indexOf(">About</button>"));
+
+  const logo = await readFile(new URL("../public/eve-online-logo.svg", import.meta.url), "utf8");
+  assert.match(logo, /<svg /);
+});
+
+test("About opens the existing explanation and source links", () => {
+  const html = renderToStaticMarkup(React.createElement(AboutModal, { onClose() {} }));
+  assert.match(html, /role="dialog"/);
+  assert.match(html, /How Liminal works/);
+  assert.match(html, /EVE Ref/);
+  assert.match(html, /Anoik\.is/);
+  assert.match(html, /No official affiliation or endorsement/);
 });
 
 test("footer status distinguishes online, VIP, and unavailable results", () => {

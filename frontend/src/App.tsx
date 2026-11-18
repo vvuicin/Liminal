@@ -93,6 +93,28 @@ function HistoryUpdateScreen({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
+function AboutModal({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
+
+  return <div className="killmail-modal-backdrop about-modal-backdrop" role="presentation" onMouseDown={onClose}>
+    <section className="killmail-modal about-modal" role="dialog" aria-modal="true" aria-labelledby="about-modal-title" onMouseDown={(event) => event.stopPropagation()}>
+      <header><div><p className="eyebrow">About Liminal</p><h2 id="about-modal-title">How Liminal works</h2></div><button className="killmail-close" type="button" onClick={onClose} aria-label="Close about Liminal">×</button></header>
+      <p className="about-intro">Liminal turns public killmails from wormhole space into a simple, evidence-based view of who may live in a system.</p>
+      <ol className="about-steps"><li>It collects public J-space combat and structure-loss records.</li><li>It groups repeated activity by corporation across days and weeks.</li><li>It labels evidence as Resident, Potential Resident, Past Resident, when the public record supports it.</li></ol>
+      <p className="about-note">Public killmails are incomplete. Liminal shows evidence and confidence, not certainty; a structure loss alone does not establish residency.</p>
+      <h3>Data sources</h3>
+      <ul className="about-sources"><li><a href="https://developers.eveonline.com/" target="_blank" rel="noreferrer">CCP</a> — system, celestial, and type reference data.</li><li><a href="https://data.everef.net/" target="_blank" rel="noreferrer">EVE Ref</a> — historical daily killmail archives.</li><li><a href="https://anoik.is/" target="_blank" rel="noreferrer">Anoik.is</a> — wormhole classes, effects, and connection reference data.</li><li><a href="https://zkillboard.com/" target="_blank" rel="noreferrer">zKillboard</a> — current public combat updates and killmail links.</li></ul>
+      <p className="about-legal">The EVE Online logo belongs to CCP Games. This material is used with limited permission of CCP Games. No official affiliation or endorsement by CCP Games is stated or implied.</p>
+    </section>
+  </div>;
+}
+
 type TranquilityStatus = { status: "online" | "vip" | "unavailable"; players: number | null };
 
 async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<TranquilityStatus> {
@@ -119,6 +141,7 @@ function TranquilityStatusBadge({ status }: { status: TranquilityStatus | null }
 }
 
 function SiteFooter() {
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [tranquility, setTranquility] = useState<TranquilityStatus | null>(null);
 
   useEffect(() => {
@@ -132,7 +155,12 @@ function SiteFooter() {
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
-  return <footer className="site-footer"><TranquilityStatusBadge status={tranquility} /></footer>;
+  return <footer className="site-footer">
+    <span className="footer-status"><TranquilityStatusBadge status={tranquility} /></span>
+    <span className="footer-tagline">Wormhole Intel for <span className="footer-eve-mark"><img src="/eve-online-logo.svg" alt="EVE Online" width="64" height="25" /></span></span>
+    <button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About</button>
+    {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
+  </footer>;
 }
 
 type Alliance = { alliance_id: number; alliance_name: string | null };
@@ -1362,7 +1390,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
 
 export {
   PredictiveSearchForm, SearchSuggestionList,
-  App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
+  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
