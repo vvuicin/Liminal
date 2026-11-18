@@ -168,6 +168,26 @@ test("ready search view uses a centered landing search", () => {
   assert.doesNotMatch(setupHtml, /J-SPACE · PUBLIC COMBAT INTELLIGENCE|BUILDING DATABASE/);
 });
 
+test("a direct system link starts with the report masthead while its data loads", () => {
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { search: "?system=Thera" } };
+  try {
+    const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+      setup: {
+        phase: "ready", message: "Database ready", completed_days: 365,
+        required_days: 365, active_ruleset: "history-current",
+        candidate_ruleset: null, history_phase: "ready",
+        completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
+      },
+    }));
+    assert.match(html, /class="masthead"/);
+    assert.match(html, /id="entity-search"[^>]*value="Thera"/);
+    assert.doesNotMatch(html, /landing-shell|landing-search/);
+  } finally {
+    globalThis.window = oldWindow;
+  }
+});
+
 test("system reports omit the extended system reference section", () => {
   assert.doesNotMatch(source, /<ReferenceSection reference=\{report\.reference\} \/>/);
 });

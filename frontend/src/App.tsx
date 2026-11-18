@@ -1317,8 +1317,9 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
   const pastResidents = report?.past_residents ?? [];
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
-  return <main className={`app-shell${report ? "" : " landing-shell"}`}>
-    {report ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
+  const showReportHeader = Boolean(report || initialSystem);
+  return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
+    {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
