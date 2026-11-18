@@ -185,6 +185,39 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.match(styles, /\.top-activity-list li\s*\{[^}]*height:\s*var\(--top-activity-card-height\)/s);
 });
 
+test("Friends ranks up to ten shared-killmail corporations after the existing top lists", () => {
+  const friends = Array.from({ length: 12 }, (_, index) => ({
+    corporation_id: 29997002 + index, name: `Friend ${index + 1}`,
+    shared_killmail_count: 24 - index, last_shared_at: "2026-11-17T12:00:00Z",
+  }));
+  const html = renderToStaticMarkup(React.createElement(CorporationReportSections, { report: {
+    corporation_id: 29997001, current_resident_systems: [], potential_resident_systems: [],
+    past_resident_systems: [], possible_past_resident_systems: [],
+    activity_profile: { lookback_days: 90, top_pilots: [], top_ships: [], friends },
+    activity_timeline: { start_day: "2026-11-10", end_day: "2026-11-18", systems: [] },
+  } }));
+  assert.ok(html.indexOf("<h2>Top ships</h2>") < html.indexOf("<h2>Friends</h2>"));
+  assert.ok(html.indexOf("<h2>Friends</h2>") < html.indexOf("<h2>Activity timeline</h2>"));
+  const section = html.slice(html.indexOf("<h2>Friends</h2>"), html.indexOf("<h2>Activity timeline</h2>"));
+  assert.match(section, /Last 90 days · Public J-space/);
+  assert.match(section, /class="top-activity-list is-scrollable"/);
+  assert.match(section, /href="\/\?corporation=29997002"/);
+  assert.match(section, /images\.evetech\.net\/corporations\/29997002\/logo/);
+  assert.match(section, /24 shared killmails/);
+  assert.match(section, /Last shared Nov 17, 2026, 12:00 PM UTC/);
+  assert.ok(section.indexOf("Friend 1") < section.indexOf("Friend 2"));
+  assert.doesNotMatch(section, /Friend 11|Friend 12/);
+});
+
+test("Friends shows an empty state without shared attacker killmails", () => {
+  const html = renderToStaticMarkup(React.createElement(CorporationReportSections, { report: {
+    corporation_id: 29997001, current_resident_systems: [], potential_resident_systems: [],
+    past_resident_systems: [], possible_past_resident_systems: [],
+  } }));
+  assert.match(html, /<h2>Friends<\/h2>/);
+  assert.match(html, /No shared killmails recorded in the last 90 days/);
+});
+
 test("corporation profile stays in the header and owned public losses use system feed cards", () => {
   const report = {
     corporation_id: 29992001, corporation_name: "Quiet Holders",
