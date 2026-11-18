@@ -226,6 +226,27 @@ test("a direct system link starts with the report masthead while its data loads"
   }
 });
 
+test("client-side navigation selects the new system route before its report loads", () => {
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { search: "?corporation=98807291" } };
+  try {
+    const html = renderToStaticMarkup(React.createElement(IntelligenceApp, {
+      setup: {
+        phase: "ready", message: "Database ready", completed_days: 365,
+        required_days: 365, active_ruleset: "history-current",
+        candidate_ruleset: null, history_phase: "ready",
+        completed_checkpoints: 53, total_checkpoints: 53, history_error: null,
+      },
+      routeSearch: "?system=J211908",
+    }));
+    assert.match(html, /class="masthead"/);
+    assert.match(html, /id="entity-search"[^>]*value="J211908"/);
+    assert.doesNotMatch(html, /landing-shell|landing-search|Corporation · public profile/);
+  } finally {
+    globalThis.window = oldWindow;
+  }
+});
+
 test("system reports omit the extended system reference section", () => {
   assert.doesNotMatch(source, /<ReferenceSection reference=\{report\.reference\} \/>/);
 });

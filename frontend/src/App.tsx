@@ -15,6 +15,7 @@ type SetupStatus = {
 
 function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
+  const [routeSearch, setRouteSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
 
   useEffect(() => {
     let active = true;
@@ -33,9 +34,29 @@ function App() {
     return () => { active = false; window.clearInterval(timer); };
   }, []);
 
+  useEffect(() => {
+    const syncRoute = () => setRouteSearch(window.location.search);
+    const openSystemLink = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const link = event.target.closest<HTMLAnchorElement>('a[href^="/?system="]');
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      event.preventDefault();
+      window.history.pushState(null, "", link.href);
+      syncRoute();
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("popstate", syncRoute);
+    document.addEventListener("click", openSystemLink);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      document.removeEventListener("click", openSystemLink);
+    };
+  }, []);
+
   if (setup?.phase === "ready") {
     if (setup.candidate_ruleset) return <HistoryUpdateScreen setup={setup} />;
-    return <IntelligenceApp setup={setup} />;
+    return <IntelligenceApp setup={setup} routeSearch={routeSearch} />;
   }
 
   const completed = setup?.completed_days ?? 0;
@@ -1284,15 +1305,18 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
-function IntelligenceApp({ setup }: { setup: SetupStatus }) {
-  const parameters = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
+  const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
   if (parameters?.has("corporation")) return <CorporationSearchView setup={setup} />;
   if (parameters?.has("q")) return <SearchResultsView setup={setup} />;
-  return <SystemSearchView setup={setup} />;
+  const system = parameters.get("system");
+  return <SystemSearchView key={system ?? "landing"} setup={setup} initialSystem={system} />;
 }
 
-function SystemSearchView({ setup }: { setup: SetupStatus }) {
-  const initialSystem = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("system") : null;
+function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: SetupStatus; initialSystem?: string | null }) {
+  const initialSystem = routedSystem === undefined
+    ? (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("system") : null)
+    : routedSystem;
   const [query, setQuery] = useState(initialSystem ?? "");
   const [report, setReport] = useState<SystemReport | null>(null);
   const [error, setError] = useState<string | null>(null);
