@@ -38,6 +38,11 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 
 .app-shell { width: min(1440px, calc(100% - 48px)); margin: 0 auto; padding: 16px 0 48px; }
 .site-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 9px/1.35 var(--font-display); letter-spacing: .1em; text-transform: uppercase; }.footer-about { margin-left: auto; border: 0; border-bottom: 1px dotted var(--hud-accent); background: transparent; color: var(--hud-accent); padding: 0; font: inherit; }.footer-about:hover:not(:disabled) { background: transparent; color: var(--hud-ink); }.about-modal { width: min(680px, 100%); }.about-modal h3 { margin: 24px 0 8px; color: var(--hud-accent); font: 500 11px/1.2 var(--font-display); letter-spacing: .14em; text-transform: uppercase; }.about-intro { margin: 18px 0 0; color: var(--hud-ink); font-size: 16px; line-height: 1.5; }.about-steps, .about-sources { margin: 16px 0 0; padding-left: 22px; color: var(--hud-ink-dim); font-size: 14px; line-height: 1.55; }.about-steps li + li, .about-sources li + li { margin-top: 6px; }.about-note { margin: 18px 0 0; border-left: 2px solid var(--hud-accent); padding-left: 12px; color: var(--hud-steel); font-size: 13px; line-height: 1.5; }.about-sources a { color: var(--hud-accent); }.about-sources a:hover { color: var(--hud-ink); }
+.site-footer { flex-wrap: wrap; }
+.tranquility-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.tranquility-dot { width: 7px; height: 7px; flex: 0 0 7px; background: var(--hud-steel-dim); }
+.tranquility-status.is-online .tranquility-dot { background: #70bb89; }
+.tranquility-status.is-vip .tranquility-dot { background: var(--hud-accent); }
 .setup-shell { min-height: 100vh; }
 .setup-panel { width: min(760px, 100%); margin: clamp(56px, 12vh, 150px) auto 0; padding: clamp(24px, 5vw, 48px); border: 1px solid var(--hud-hairline); border-top: 2px solid var(--hud-accent); background: rgba(10, 10, 10, .82); }
 .setup-panel h1 { margin: 10px 0 16px; font: 500 clamp(30px, 4.8vw, 54px)/1.1 var(--font-display); letter-spacing: -.04em; text-transform: uppercase; }

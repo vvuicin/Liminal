@@ -114,9 +114,47 @@ function AboutModal({ onClose }: { onClose: () => void }) {
   </div>;
 }
 
+type TranquilityStatus = { status: "online" | "vip" | "unavailable"; players: number | null };
+
+async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<TranquilityStatus> {
+  try {
+    const response = await fetcher("/api/v1/tranquility-status", { cache: "no-store" });
+    if (!response.ok) throw new Error("Tranquility status is unavailable");
+    const payload = await response.json() as TranquilityStatus;
+    if (payload.status === "unavailable") return { status: "unavailable", players: null };
+    if ((payload.status === "online" || payload.status === "vip") && Number.isInteger(payload.players) && payload.players !== null && payload.players >= 0) {
+      return payload;
+    }
+  } catch {
+    // A failed ESI request does not establish that Tranquility is offline.
+  }
+  return { status: "unavailable", players: null };
+}
+
+function TranquilityStatusBadge({ status }: { status: TranquilityStatus | null }) {
+  const label = status?.status === "online" ? `Online · ${status.players!.toLocaleString("en-US")} pilots`
+    : status?.status === "vip" ? `VIP mode · ${status.players!.toLocaleString("en-US")} pilots`
+    : status?.status === "unavailable" ? "Status unavailable"
+    : "Checking";
+  return <span className={`tranquility-status is-${status?.status ?? "checking"}`}><span className="tranquility-dot" aria-hidden="true" />Tranquility · {label}</span>;
+}
+
 function SiteFooter() {
   const [aboutOpen, setAboutOpen] = useState(false);
-  return <footer className="site-footer"><span>Liminal · Public wormhole intelligence</span><span>CCP · EVE Ref · Anoik.is · zKillboard</span><button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About Liminal</button>{aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}</footer>;
+  const [tranquility, setTranquility] = useState<TranquilityStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      const status = await fetchTranquilityStatus();
+      if (active) setTranquility(status);
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  return <footer className="site-footer"><span>Liminal · Public wormhole intelligence</span><TranquilityStatusBadge status={tranquility} /><span>CCP · EVE Ref · Anoik.is · zKillboard</span><button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About Liminal</button>{aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}</footer>;
 }
 
 type Alliance = { alliance_id: number; alliance_name: string | null };
@@ -1346,7 +1384,7 @@ function SystemSearchView({ setup }: { setup: SetupStatus }) {
 
 export {
   PredictiveSearchForm, SearchSuggestionList,
-  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter,
+  AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,

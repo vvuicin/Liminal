@@ -193,3 +193,15 @@ class EsiClient:
         if response.status != 304 and not 200 <= response.status < 300:
             raise EsiResponseError(response.status, response.payload)
         return response
+
+    def get_tranquility_status(self) -> Any:
+        self.error_budget.check()
+        response = self.get_transport(
+            f"{self.base_url.removesuffix('/latest')}/status/",
+            {"X-Compatibility-Date": "2026-07-21"},
+            self.timeout,
+        )
+        self.error_budget.observe(response.headers)
+        if not 200 <= response.status < 300:
+            raise EsiResponseError(response.status, response.payload)
+        return response.payload

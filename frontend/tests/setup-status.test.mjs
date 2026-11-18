@@ -21,6 +21,7 @@ const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
   HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
+  TranquilityStatusBadge, fetchTranquilityStatus,
 } = componentModule.exports;
 
 const AU_METERS = 149_597_870_700;
@@ -95,6 +96,7 @@ test("footer opens an about dialog with sources and a plain-language method", ()
 
   assert.match(footerHtml, /About Liminal/);
   assert.match(footerHtml, /CCP · EVE Ref · Anoik\.is · zKillboard/);
+  assert.match(footerHtml, /Tranquility · Checking/);
   assert.match(modalHtml, /role="dialog"/);
   assert.match(modalHtml, /How Liminal works/);
   assert.match(modalHtml, /public killmails/);
@@ -102,6 +104,33 @@ test("footer opens an about dialog with sources and a plain-language method", ()
   assert.match(modalHtml, /EVE Ref/);
   assert.match(modalHtml, /Anoik\.is/);
   assert.match(modalHtml, /zKillboard/);
+});
+
+test("footer status distinguishes online, VIP, and unavailable results", () => {
+  const online = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "online", players: 12345 },
+  }));
+  const vip = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "vip", players: 4 },
+  }));
+  const unavailable = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "unavailable", players: null },
+  }));
+
+  assert.match(online, /Tranquility · Online · 12,345 pilots/);
+  assert.match(vip, /Tranquility · VIP mode · 4 pilots/);
+  assert.match(unavailable, /Tranquility · Status unavailable/);
+  assert.doesNotMatch(unavailable, /Offline/);
+});
+
+test("footer status loading treats a failed request as unavailable", async () => {
+  const available = await fetchTranquilityStatus(async () => ({
+    ok: true,
+    json: async () => ({ status: "online", players: 12345 }),
+  }));
+  const unavailable = await fetchTranquilityStatus(async () => { throw new Error("ESI unreachable"); });
+  assert.deepEqual(available, { status: "online", players: 12345 });
+  assert.deepEqual(unavailable, { status: "unavailable", players: null });
 });
 
 test("browser tab uses the PNG supplied in the design folder", async () => {
