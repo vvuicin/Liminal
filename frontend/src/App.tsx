@@ -1100,7 +1100,8 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
         aria-expanded={showSuggestions} aria-controls={showSuggestions ? listId : undefined}
         aria-activedescendant={showSuggestions && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
         value={query} onChange={(event) => { onQueryChange(event.target.value); setSuggestions([]); setActiveIndex(-1); setIsOpen(true); }}
-        onFocus={() => setIsOpen(true)} onKeyDown={handleKeyDown} placeholder="SYSTEM, CORP NAME, TICKER OR ID"
+        onFocus={() => { onQueryChange(""); setSuggestions([]); setActiveIndex(-1); setIsOpen(true); }}
+        onKeyDown={handleKeyDown} placeholder="SYSTEM, CORP NAME, TICKER OR ID"
         autoComplete="off" spellCheck={false} maxLength={80} />
       {showSuggestions && <SearchSuggestionList id={listId} label="Search suggestions"
         suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} onSelect={selectSuggestion} />}
