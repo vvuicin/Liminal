@@ -6,7 +6,7 @@ Help someone viewing a corporation report see which other corporations it most o
 
 ## Proposed experience
 
-Add a separate **Fought alongside** section below Top pilots and Top ships and before the corporation activity timeline. It uses the same ranked, scrollable list style, with at most ten rows. Each row shows rank, corporation logo and name linked to its Liminal report, the last shared killmail date, and a **shared killmails** count. The heading states **Last 90 days · Public J-space**. Show a clear empty state when there are no qualifying pairs. Corporations in the viewed corporation's alliance remain eligible.
+Add a separate **Friends** section below Top pilots and Top ships and before the corporation activity timeline. It uses the same ranked, scrollable list style, with at most ten rows. Each row shows rank, corporation logo and name linked to its Liminal report, the last shared killmail date, and a **shared killmails** count. The heading states **Last 90 days · Public J-space**. Show a clear empty state when there are no qualifying pairs. Corporations in the viewed corporation's alliance remain eligible.
 
 ## Counting rule
 
