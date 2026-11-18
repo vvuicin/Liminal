@@ -111,11 +111,11 @@ async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<Tr
 }
 
 function TranquilityStatusBadge({ status }: { status: TranquilityStatus | null }) {
-  const label = status?.status === "online" ? `Online · ${status.players!.toLocaleString("en-US")} pilots`
-    : status?.status === "vip" ? `VIP mode · ${status.players!.toLocaleString("en-US")} pilots`
+  const label = status?.status === "online" ? `Online - ${status.players!.toLocaleString("en-US")} players`
+    : status?.status === "vip" ? `VIP mode - ${status.players!.toLocaleString("en-US")} players`
     : status?.status === "unavailable" ? "Status unavailable"
-    : "Checking";
-  return <span className={`tranquility-status is-${status?.status ?? "checking"}`}><span className="tranquility-dot" aria-hidden="true" />Tranquility · {label}</span>;
+    : "Checking status";
+  return <span className={`tranquility-status is-${status?.status ?? "checking"}`}><span>Tranquility</span><span className="tranquility-dot" aria-hidden="true" /><span>{label}</span></span>;
 }
 
 function SiteFooter() {

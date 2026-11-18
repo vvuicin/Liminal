@@ -92,7 +92,8 @@ test("first installation hides search while database setup runs", () => {
 
 test("footer shows only the Tranquility status", () => {
   const footerHtml = renderToStaticMarkup(React.createElement(SiteFooter));
-  assert.match(footerHtml, /Tranquility · Checking/);
+  assert.match(footerHtml, /Tranquility/);
+  assert.match(footerHtml, /Checking status/);
   assert.doesNotMatch(footerHtml, /Public wormhole intelligence|EVE Ref|Anoik\.is|zKillboard|About Liminal/);
 });
 
@@ -107,9 +108,11 @@ test("footer status distinguishes online, VIP, and unavailable results", () => {
     status: { status: "unavailable", players: null },
   }));
 
-  assert.match(online, /Tranquility · Online · 12,345 pilots/);
-  assert.match(vip, /Tranquility · VIP mode · 4 pilots/);
-  assert.match(unavailable, /Tranquility · Status unavailable/);
+  assert.match(online, /Online - 12,345 players/);
+  assert.ok(online.indexOf("Tranquility") < online.indexOf("tranquility-dot"));
+  assert.ok(online.indexOf("tranquility-dot") < online.indexOf("Online -"));
+  assert.match(vip, /VIP mode - 4 players/);
+  assert.match(unavailable, /Status unavailable/);
   assert.doesNotMatch(unavailable, /Offline/);
 });
 

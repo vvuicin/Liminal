@@ -37,7 +37,7 @@ body { min-width: 320px; min-height: 100vh; margin: 0; background-color: var(--h
 button, input { font: inherit; } button { cursor: pointer; } button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid var(--hud-accent); outline-offset: 3px; }
 
 .app-shell { width: min(1440px, calc(100% - 48px)); margin: 0 auto; padding: 16px 0 48px; }
-.site-footer { display: flex; align-items: center; justify-content: center; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 9px/1.35 var(--font-display); letter-spacing: .1em; text-align: center; text-transform: uppercase; }
+.site-footer { display: flex; align-items: center; justify-content: center; margin-top: 28px; border-top: 1px solid var(--hud-hairline); padding: 14px 0 0; color: var(--hud-steel); font: 500 11px/1.35 var(--font-display); letter-spacing: .06em; text-align: center; }
 .tranquility-status { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .tranquility-dot { width: 7px; height: 7px; flex: 0 0 7px; background: var(--hud-steel-dim); }
 .tranquility-status.is-online .tranquility-dot { background: #70bb89; }
