@@ -309,10 +309,12 @@ type KillmailPreview = {
   system_name?: string;
   victim_name: string | null;
   victim_corporation_name: string | null;
+  victim_corporation_id?: number | null;
   ship_name: string | null;
   ship_type_id: number | null;
   final_blow_name: string | null;
   final_blow_corporation_name: string | null;
+  final_blow_corporation_id?: number | null;
   final_blow_ship_name: string | null;
   total_value: number | null;
   is_loss?: boolean;
@@ -399,10 +401,12 @@ type StructureLoss = {
   supported_corporation_ids: number[];
   victim_name: string | null;
   victim_corporation_name: string | null;
+  victim_corporation_id?: number | null;
   ship_name: string | null;
   ship_type_id: number | null;
   final_blow_name: string | null;
   final_blow_corporation_name: string | null;
+  final_blow_corporation_id?: number | null;
   final_blow_ship_name: string | null;
   total_value: number | null;
 };
@@ -860,6 +864,10 @@ function ResultGrid({ count, label, className, children }: { count: number; labe
   >{children}</div>;
 }
 
+const NPC_CORPORATION_CUTOFF = 2_000_000;
+const isNpcCorporation = (corporationId: number | null | undefined) =>
+  corporationId != null && corporationId > 0 && corporationId < NPC_CORPORATION_CUTOFF;
+
 function CorporationIdentity({ corporationId, name, alliance, showMarker = true }: { corporationId: number; name: string | null; alliance: Alliance | null; showMarker?: boolean }) {
   const displayName = name ?? "Corporation name pending";
   return <div className="corporation-identity">{showMarker && <span className="status-square" aria-hidden="true" />}<div><h3><a href={`/?corporation=${corporationId}`}>{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
@@ -917,10 +925,12 @@ function StructureLossesSection({ report, context = "system" }: {
       system_name: loss.system_name,
       victim_name: loss.victim_name ?? loss.owner_corporation_name,
       victim_corporation_name: loss.victim_corporation_name ?? loss.owner_corporation_name,
+      victim_corporation_id: loss.victim_corporation_id ?? loss.owner_corporation_id,
       ship_name: loss.ship_name ?? loss.structure_name,
       ship_type_id: loss.ship_type_id ?? loss.structure_type_id,
       final_blow_name: loss.final_blow_name,
       final_blow_corporation_name: loss.final_blow_corporation_name,
+      final_blow_corporation_id: loss.final_blow_corporation_id,
       final_blow_ship_name: loss.final_blow_ship_name,
       total_value: loss.total_value,
     }} clock={clock} systemName={context === "corporation" ? loss.system_name : undefined} />)}</ResultGrid> : <p className="section-empty">{context === "corporation" ? "No structure losses recorded for this corporation." : "No structure loses records in this system."}</p>}
@@ -935,10 +945,14 @@ function LiveKillCard({
   regionName?: string | null;
   clock: number;
 }) {
+  const victimCorporation = isNpcCorporation(killmail.victim_corporation_id)
+    ? null : killmail.victim_corporation_name ?? "Unknown corporation";
+  const finalBlowCorporation = isNpcCorporation(killmail.final_blow_corporation_id)
+    ? null : killmail.final_blow_corporation_name;
   return <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer">
     <div className="killmail-preview-copy result-card-content">
-      <h3>{killmail.is_loss === undefined ? "" : killmail.is_loss ? "Loss · " : "Kill · "}{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
-      <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
+      <h3>{killmail.is_loss === undefined ? "" : killmail.is_loss ? "Loss · " : "Kill · "}{killmail.victim_name ?? "Unknown pilot"}{victimCorporation ? ` (${victimCorporation})` : ""} | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
+      <p>{killmail.victim_name ?? "An unknown pilot"}{victimCorporation ? ` (${victimCorporation})` : ""} lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${finalBlowCorporation ? ` (${finalBlowCorporation})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
       <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
     </div>
     <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" loading="lazy" decoding="async" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
@@ -1367,11 +1381,12 @@ function CharacterCombatSummary({ characterId, combat }: { characterId: number; 
 function CharacterReportSections({ report, employment }: { report: CharacterReport; employment: EmploymentHistory | null }) {
   const current = report.current_resident_systems ?? [];
   const past = report.past_resident_systems ?? [];
+  const employmentEntries = (employment?.entries ?? []).filter((entry) => !isNpcCorporation(entry.corporation_id));
   return <div className="report-main corporation-report-sections">
     <p className="corporation-report-note">Character residency uses the older direct-observation character rule. It is separate from the corporation assessment; a corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
-    <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employment?.entries.length ?? 0} RECORDED</span></div>
-      {employment?.entries.length ? <ResultGrid count={employment.entries.length} label="Employment history" className="residency-results employment-results">{employment.entries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
-        : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
+    <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employmentEntries.length} RECORDED</span></div>
+      {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">{employmentEntries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
+        : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
       {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
     </section>
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
@@ -1429,7 +1444,7 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
-    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
+    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} employment={employment} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /></aside></div></div>}
     <SiteFooter />

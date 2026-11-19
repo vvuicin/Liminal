@@ -158,6 +158,7 @@ def test_character_rankings_and_recent_feed_use_distinct_direct_killmails(charac
     assert len(report["activity_profile"]["friends"]) == 1
     assert report["recent_activity_total"] == 11
     assert sum(1 for killmail in report["recent_activity"] if killmail["is_loss"]) == 1
+    assert next(killmail for killmail in report["recent_activity"] if killmail["is_loss"])["victim_corporation_id"] == 29999991
 
 
 @pytest.mark.integration

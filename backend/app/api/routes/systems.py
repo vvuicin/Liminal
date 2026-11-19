@@ -534,7 +534,9 @@ def _load_structure_losses(
                   COALESCE(killmail.total_value_isk,
                     NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric,
                     NULLIF(killmail.raw_json->>'totalValue', '')::numeric),
-                  loss.solar_system_id,system.j_name
+                  loss.solar_system_id,system.j_name,
+                  COALESCE(victim.event_corporation_id,victim.corporation_id),
+                  COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
              FROM structure_loss_events AS loss
              JOIN wormhole_systems AS system ON system.solar_system_id=loss.solar_system_id
              LEFT JOIN killmails AS killmail
@@ -584,8 +586,10 @@ def _load_structure_losses(
             "supported_corporation_ids": (row[12] or {}).get("affected_corporation_ids", []),
             "correlation_rationale": row[12],
             "victim_name": row[13], "victim_corporation_name": row[14],
+            "victim_corporation_id": row[23],
             "ship_name": row[15], "ship_type_id": row[16],
             "final_blow_name": row[17], "final_blow_corporation_name": row[18],
+            "final_blow_corporation_id": row[24],
             "final_blow_ship_name": row[19], "total_value": row[20],
             "solar_system_id": row[21], "system_name": row[22],
         }
@@ -802,10 +806,12 @@ def _load_recent_interactions(
                         'occurred_at', recent_events.occurred_at,
                         'victim_name', victim_character.name,
                         'victim_corporation_name', victim_corporation.name,
+                        'victim_corporation_id', COALESCE(victim.event_corporation_id,victim.corporation_id),
                         'ship_name', victim_ship.type_name,
                         'ship_type_id', victim.ship_type_id,
                         'final_blow_name', final_blow_character.name,
                         'final_blow_corporation_name', final_blow_corporation.name,
+                        'final_blow_corporation_id', COALESCE(final_blow.event_corporation_id,final_blow.corporation_id),
                         'final_blow_ship_name', final_blow_ship.type_name,
                         'total_value', COALESCE(killmail.total_value_isk, NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric, NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
                       ) ORDER BY recent_events.occurred_at DESC)

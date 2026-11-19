@@ -11,6 +11,12 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+def test_npc_corporation_id_is_absent_from_search_results() -> None:
+    response = TestClient(app).get("/api/v1/corporations/search", params={"q": "1000175"})
+    assert response.status_code == 200
+    assert response.json()["matches"] == []
+
+
 @pytest.mark.integration
 def test_local_search_disambiguates_similar_names_and_cached_ticker(monkeypatch) -> None:
     url = os.environ.get("TEST_DATABASE_URL")
@@ -378,8 +384,11 @@ def test_corporation_feeds_include_all_recent_participation_and_only_owned_home_
         assert [(item["killmail_id"], item["system_name"]) for item in report["recent_activity"]] == [
             (9988802, "J988802"), (9988801, "J988801"),
         ]
+        assert report["recent_activity"][0]["victim_corporation_id"] == other_id
+        assert report["recent_activity"][0]["final_blow_corporation_id"] == corporation_id
         assert [item["killmail_id"] for item in report["observed_facts"]["structure_losses"]] == [9988801]
         assert report["observed_facts"]["structure_losses"][0]["system_name"] == "J988801"
+        assert report["observed_facts"]["structure_losses"][0]["victim_corporation_id"] == corporation_id
         feed = client.get(f"/api/v1/corporations/{corporation_id}/recent-activity")
         assert feed.status_code == 200
         assert feed.headers["cache-control"] == "no-store"

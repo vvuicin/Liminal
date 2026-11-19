@@ -325,6 +325,8 @@ def test_system_api_uses_materialized_scores_and_honors_eligibility(
     assert interaction["killmails"][0]["ship_type_id"] == 587
     assert interaction["killmails"][0]["victim_corporation_name"] is None
     assert interaction["killmails"][0]["final_blow_corporation_name"] is None
+    assert interaction["killmails"][0]["victim_corporation_id"] == resident_corporation_id
+    assert interaction["killmails"][0]["final_blow_corporation_id"] == multi_day_opponent_id
     feed_response = client.get("/api/v1/systems/J123456/recent-interactions")
     assert feed_response.status_code == 200
     feed = feed_response.json()

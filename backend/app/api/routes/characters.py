@@ -127,6 +127,8 @@ def clip_employment_history(records: Any, cutoff: date) -> list[dict[str, Any]]:
             continue
         if started > datetime.now(UTC):
             continue
+        if corporation_id < 2_000_000:
+            continue
         output.append({"corporation_id": corporation_id,
                        "valid_from": max(started, boundary).isoformat().replace("+00:00", "Z"),
                        "valid_to": ended.isoformat().replace("+00:00", "Z") if ended else None,
@@ -314,7 +316,9 @@ def _load_character_recent_activity(
                   COALESCE(killmail.total_value_isk,
                     NULLIF(killmail.raw_json->'zkb'->>'totalValue','')::numeric,
                     NULLIF(killmail.raw_json->>'totalValue','')::numeric),
-                  victim.character_id=%s
+                  victim.character_id=%s,
+                  COALESCE(victim.event_corporation_id,victim.corporation_id),
+                  COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
            FROM recent JOIN killmails AS killmail
              ON (killmail.killmail_id,killmail.occurred_at)=(recent.killmail_id,recent.occurred_at)
            JOIN wormhole_systems AS system ON system.solar_system_id=recent.solar_system_id
@@ -340,8 +344,10 @@ def _load_character_recent_activity(
     rows = cursor.fetchall()
     return ([{"killmail_id": row[0], "occurred_at": row[1], "system_name": row[2],
               "victim_name": row[4], "victim_corporation_name": row[5],
+              "victim_corporation_id": row[13],
               "ship_name": row[6], "ship_type_id": row[7],
               "final_blow_name": row[8], "final_blow_corporation_name": row[9],
+              "final_blow_corporation_id": row[14],
               "final_blow_ship_name": row[10], "total_value": row[11],
               "is_loss": row[12]} for row in rows], rows[0][3] if rows else 0)
 

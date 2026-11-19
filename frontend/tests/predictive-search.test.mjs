@@ -12,7 +12,7 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchView, CharacterReportSections, CharacterSearchView, IntelligenceApp, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch, internalAppDestination } = module.exports;
+const { CorporationSearchView, CharacterReportSections, CharacterSearchView, IntelligenceApp, PredictiveSearchForm, RecentInteractionsSection, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch, internalAppDestination } = module.exports;
 
 test("submitting an exact system or corporation name opens its report", async () => {
   const matches = [
@@ -174,4 +174,45 @@ test("character Friends shows pilots beside Top ships with matching report cards
   assert.match(paired, /11 shared killmails/);
   assert.match(paired, /1 PILOT/);
   assert.doesNotMatch(paired, /1 CORPORATION/);
+});
+
+test("NPC corporations are omitted from character employment and killmail display", () => {
+  const profile = { character_id: 90009991, name: "Academy Pilot", birthday: null,
+    corporation_id: 1000175, corporation_name: "Federal Navy Academy", alliance_id: null,
+    alliance_name: null, is_ceo: false, status: "fresh", source: "CCP ESI" };
+  const hero = renderToStaticMarkup(React.createElement(CharacterSearchView,
+    { setup: { candidate_ruleset: null }, initialCharacterId: 90009991, initialProfile: profile }));
+  assert.match(hero, /Current corporation<\/dt><dd>NPC Corporation<\/dd>/);
+  assert.doesNotMatch(hero, /Federal Navy Academy/);
+  const report = { current_resident_systems: [], past_resident_systems: [],
+    activity_profile: { lookback_days: 90, top_ships: [], friends: [] } };
+  const employment = { status: "fresh", entries: [
+    { corporation_id: 1000175, corporation_name: "Federal Navy Academy",
+      valid_from: "2026-01-01T00:00:00Z", valid_to: "2026-06-01T00:00:00Z",
+      source: "CCP ESI corporation history", window_limited: false, is_deleted: false },
+    { corporation_id: 29999991, corporation_name: "Player Corp",
+      valid_from: "2026-06-01T00:00:00Z", valid_to: null,
+      source: "CCP ESI corporation history", window_limited: false, is_deleted: false },
+  ] };
+  const history = renderToStaticMarkup(React.createElement(CharacterReportSections, { report, employment }));
+  assert.match(history, /Player Corp/);
+  assert.match(history, /1 RECORDED/);
+  assert.doesNotMatch(history, /Federal Navy Academy/);
+  assert.doesNotMatch(history, /\?corporation=1000175/);
+  const feed = renderToStaticMarkup(React.createElement(RecentInteractionsSection, {
+    interactions: [{ killmails: [{ killmail_id: 1, occurred_at: "2026-11-19T10:00:00Z",
+      victim_name: "Academy Pilot", victim_corporation_name: "Federal Navy Academy", victim_corporation_id: 1000175,
+      ship_name: "Shuttle", ship_type_id: null, final_blow_name: "Other Pilot",
+      final_blow_corporation_name: "Player Corp", final_blow_corporation_id: 29999991,
+      final_blow_ship_name: "Ship", total_value: null },
+      { killmail_id: 2, occurred_at: "2026-11-19T11:00:00Z",
+        victim_name: "Player Pilot", victim_corporation_name: "Player Corp", victim_corporation_id: 29999991,
+        ship_name: "Shuttle", ship_type_id: null, final_blow_name: "Academy Pilot",
+        final_blow_corporation_name: "Federal Navy Academy", final_blow_corporation_id: 1000175,
+        final_blow_ship_name: "Ship", total_value: null }] }], asOf: "2026-11-19T12:00:00Z",
+  }));
+  assert.match(feed, /Killmail 1/);
+  assert.match(feed, /Killmail 2/);
+  assert.match(feed, /Player Corp/);
+  assert.doesNotMatch(feed, /Federal Navy Academy|NPC Corp/);
 });

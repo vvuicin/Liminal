@@ -72,7 +72,7 @@ def search_corporations(q: str = Query(min_length=2, max_length=80)) -> dict[str
     if query.isdecimal():
         corporation_id = int(query)
         if corporation_id < 2_000_000:
-            raise HTTPException(status_code=422, detail="NPC corporations are outside Corporation Search")
+            return {"matches": [], "lookup_status": "not_found"}
         with connect_database() as connection, connection.cursor() as cursor:
             cursor.execute(
                 """SELECT corporation.name,profile.ticker
@@ -170,7 +170,9 @@ def _load_corporation_recent_activity(
                   final_blow_corporation.name,final_blow_ship.type_name,
                   COALESCE(killmail.total_value_isk,
                     NULLIF(killmail.raw_json->'zkb'->>'totalValue', '')::numeric,
-                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric)
+                    NULLIF(killmail.raw_json->>'totalValue', '')::numeric),
+                  COALESCE(victim.event_corporation_id,victim.corporation_id),
+                  COALESCE(final_blow.event_corporation_id,final_blow.corporation_id)
            FROM recent
            JOIN killmails AS killmail ON (killmail.killmail_id,killmail.occurred_at)=
              (recent.killmail_id,recent.occurred_at)
@@ -207,8 +209,10 @@ def _load_corporation_recent_activity(
     return ([{
         "killmail_id": row[0], "occurred_at": row[1], "system_name": row[2],
         "victim_name": row[4], "victim_corporation_name": row[5],
+        "victim_corporation_id": row[12],
         "ship_name": row[6], "ship_type_id": row[7],
         "final_blow_name": row[8], "final_blow_corporation_name": row[9],
+        "final_blow_corporation_id": row[13],
         "final_blow_ship_name": row[10], "total_value": row[11],
     } for row in rows], rows[0][3] if rows else 0)
 
