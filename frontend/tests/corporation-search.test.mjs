@@ -177,7 +177,8 @@ test("corporation header and paired top pilots and ships show observed J-space a
   assert.ok(html.indexOf("Ship 1") < html.indexOf("Ship 2"));
   assert.match(html, /24 killmails/);
   assert.match(html, /30 killmails/);
-  assert.match(html, /\?character=30000000|zkillboard\.com\/character\/30000000/);
+  assert.match(html, /<a href="\/\?character=30000000">Pilot 1<\/a>/);
+  assert.doesNotMatch(html, /zkillboard\.com\/character\/30000000/);
   assert.match(html, /zkillboard\.com\/ship\/10000/);
   assert.doesNotMatch(html, /Pilot 11|Pilot 12|Ship 11|Ship 12/);
   assert.match(styles, /--top-activity-card-height:\s*74px/);

@@ -1216,7 +1216,7 @@ function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["
     {pilots.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top pilots" : undefined}>{pilots.map((pilot, index) => <li key={pilot.character_id}>
       <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
       <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-activity-identity"><a href={`https://zkillboard.com/character/${pilot.character_id}/`} target="_blank" rel="noreferrer">{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
+      <div className="top-activity-identity"><a href={`/?character=${pilot.character_id}`}>{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
       <div className="top-activity-count"><strong>{pilot.killmail_count.toLocaleString()} killmails</strong><span>{pilot.active_days} active day{pilot.active_days === 1 ? "" : "s"}</span></div>
     </li>)}</ol> : <p className="section-empty">No pilot activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
   </section>;
