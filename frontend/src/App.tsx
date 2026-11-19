@@ -152,14 +152,15 @@ function AboutModal({ onClose }: { onClose: () => void }) {
   </div>;
 }
 
-type TranquilityStatus = { status: "online" | "vip" | "unavailable"; players: number | null };
+type TranquilityStatus = { status: "online" | "vip" | "offline" | "unavailable"; players: number | null };
 
 async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<TranquilityStatus> {
   try {
     const response = await fetcher("/api/v1/tranquility-status", { cache: "no-store" });
     if (!response.ok) throw new Error("Tranquility status is unavailable");
     const payload = await response.json() as TranquilityStatus;
-    if (payload.status === "unavailable") return { status: "unavailable", players: null };
+    if (payload.status === "offline" || payload.status === "unavailable") return { status: payload.status, players: null };
+    if (payload.status === "online" && payload.players === null) return { status: "online", players: null };
     if ((payload.status === "online" || payload.status === "vip") && Number.isInteger(payload.players) && payload.players !== null && payload.players >= 0) {
       return payload;
     }
@@ -170,8 +171,9 @@ async function fetchTranquilityStatus(fetcher: typeof fetch = fetch): Promise<Tr
 }
 
 function TranquilityStatusBadge({ status }: { status: TranquilityStatus | null }) {
-  const label = status?.status === "online" ? `Online - ${status.players!.toLocaleString("en-US")} players`
+  const label = status?.status === "online" ? (status.players === null ? "Online" : `Online - ${status.players.toLocaleString("en-US")} players`)
     : status?.status === "vip" ? `VIP mode - ${status.players!.toLocaleString("en-US")} players`
+    : status?.status === "offline" ? "Offline"
     : status?.status === "unavailable" ? "Status unavailable"
     : "Checking status";
   return <span className={`tranquility-status is-${status?.status ?? "checking"}`}><span>Tranquility</span><span className="tranquility-dot" aria-hidden="true" /><span>{label}</span></span>;

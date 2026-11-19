@@ -113,21 +113,31 @@ test("About opens the existing explanation and source links", () => {
   assert.match(html, /No official affiliation or endorsement/);
 });
 
-test("footer status distinguishes online, VIP, and unavailable results", () => {
+test("footer status distinguishes online, VIP, offline, and unavailable results", () => {
   const online = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
     status: { status: "online", players: 12345 },
   }));
+  const onlineWithoutCount = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "online", players: null },
+  }));
   const vip = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
     status: { status: "vip", players: 4 },
+  }));
+  const offline = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
+    status: { status: "offline", players: null },
   }));
   const unavailable = renderToStaticMarkup(React.createElement(TranquilityStatusBadge, {
     status: { status: "unavailable", players: null },
   }));
 
   assert.match(online, /Online - 12,345 players/);
+  assert.match(onlineWithoutCount, />Online</);
+  assert.doesNotMatch(onlineWithoutCount, /0 players/);
   assert.ok(online.indexOf("Tranquility") < online.indexOf("tranquility-dot"));
   assert.ok(online.indexOf("tranquility-dot") < online.indexOf("Online -"));
   assert.match(vip, /VIP mode - 4 players/);
+  assert.match(offline, /Offline/);
+  assert.match(offline, /is-offline/);
   assert.match(unavailable, /Status unavailable/);
   assert.doesNotMatch(unavailable, /Offline/);
 });
@@ -138,7 +148,17 @@ test("footer status loading treats a failed request as unavailable", async () =>
     json: async () => ({ status: "online", players: 12345 }),
   }));
   const unavailable = await fetchTranquilityStatus(async () => { throw new Error("ESI unreachable"); });
+  const offline = await fetchTranquilityStatus(async () => ({
+    ok: true,
+    json: async () => ({ status: "offline", players: null }),
+  }));
+  const onlineWithoutCount = await fetchTranquilityStatus(async () => ({
+    ok: true,
+    json: async () => ({ status: "online", players: null }),
+  }));
   assert.deepEqual(available, { status: "online", players: 12345 });
+  assert.deepEqual(onlineWithoutCount, { status: "online", players: null });
+  assert.deepEqual(offline, { status: "offline", players: null });
   assert.deepEqual(unavailable, { status: "unavailable", players: null });
 });
 

@@ -1,5 +1,7 @@
+import json
 import time
 from threading import Lock
+from urllib.request import urlopen
 
 from fastapi import APIRouter, Response, status
 
@@ -11,6 +13,7 @@ tranquility_client = EsiClient(timeout=5)
 _clock = time.monotonic
 _tranquility_lock = Lock()
 _tranquility_cache: tuple[float, dict[str, str | int | None]] | None = None
+_STATUS_PAGE_COMPONENTS_URL = "https://status.eveonline.com/api/v2/components.json"
 
 
 @router.get("/healthz")
@@ -28,6 +31,35 @@ def readyz(response: Response) -> dict[str, str]:
     return {"status": "not_ready"}
 
 
+def _official_game_server_status() -> str | None:
+    try:
+        with urlopen(_STATUS_PAGE_COMPONENTS_URL, timeout=5) as response:
+            payload = json.load(response)
+        components = payload.get("components") if isinstance(payload, dict) else None
+        if not isinstance(components, list):
+            return None
+        tranquility_groups = {
+            component.get("id") for component in components
+            if isinstance(component, dict) and component.get("name") == "Tranquility" and component.get("group") is True
+        }
+        for component in components:
+            if (isinstance(component, dict) and component.get("name") == "Game Server"
+                    and component.get("group_id") in tranquility_groups):
+                return component.get("status") if isinstance(component.get("status"), str) else None
+    except (OSError, TimeoutError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _status_without_player_count() -> dict[str, str | int | None]:
+    game_status = _official_game_server_status()
+    if game_status in {"under_maintenance", "major_outage"}:
+        return {"status": "offline", "players": None}
+    if game_status == "operational":
+        return {"status": "online", "players": None}
+    return {"status": "unavailable", "players": None}
+
+
 def _read_tranquility_status() -> dict[str, str | int | None]:
     try:
         payload = tranquility_client.get_tranquility_status()
@@ -36,9 +68,11 @@ def _read_tranquility_status() -> dict[str, str | int | None]:
         players = payload.get("players")
         if type(players) is not int or players < 0:
             raise ValueError("ESI status player count is invalid")
+        if players == 0:
+            return _status_without_player_count()
         return {"status": "vip" if payload.get("vip") is True else "online", "players": players}
     except (EsiCircuitOpen, EsiResponseError, OSError, TimeoutError, TypeError, ValueError):
-        return {"status": "unavailable", "players": None}
+        return _status_without_player_count()
 
 
 @router.get("/tranquility-status")

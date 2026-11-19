@@ -57,6 +57,7 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .tranquility-dot { width: 7px; height: 7px; flex: 0 0 7px; background: var(--hud-steel-dim); }
 .tranquility-status.is-online .tranquility-dot { background: #70bb89; }
 .tranquility-status.is-vip .tranquility-dot { background: var(--hud-accent); }
+.tranquility-status.is-offline .tranquility-dot { background: #d66b63; }
 @media (max-width: 760px) { .site-footer { grid-template-columns: 1fr; }.footer-status { justify-self: start; }.footer-tagline { justify-self: center; }.footer-about { justify-self: end; } }
 .setup-shell { min-height: 100vh; }
 .setup-panel { width: min(760px, 100%); margin: clamp(56px, 12vh, 150px) auto 0; padding: clamp(24px, 5vw, 48px); border: 1px solid var(--hud-hairline); border-top: 2px solid var(--hud-accent); background: rgba(10, 10, 10, .82); }

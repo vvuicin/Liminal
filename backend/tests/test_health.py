@@ -1,3 +1,6 @@
+import json
+from io import BytesIO
+
 from fastapi.testclient import TestClient
 
 from app.api.routes import health
@@ -55,9 +58,43 @@ def test_tranquility_status_distinguishes_vip_mode(monkeypatch) -> None:
     assert client.get("/api/v1/tranquility-status").json() == {"status": "vip", "players": 4}
 
 
-def test_tranquility_status_does_not_call_esi_failure_an_outage(monkeypatch) -> None:
+def test_tranquility_status_uses_official_online_state_when_esi_reports_zero_players(monkeypatch) -> None:
+    monkeypatch.setattr(health, "tranquility_client", EsiClient(get_transport=lambda *_: TransportResponse(
+        200, {}, {"players": 0, "server_version": "1234567", "start_time": "2026-11-18T11:00:00Z"},
+    )), raising=False)
+    monkeypatch.setattr(health, "urlopen", lambda *_args, **_kwargs: BytesIO(json.dumps({"components": [
+        {"id": "w9kgtqtzs94x", "name": "Tranquility", "group": True},
+        {"name": "Game Server", "group_id": "w9kgtqtzs94x", "status": "operational"},
+    ]}).encode()), raising=False)
+    monkeypatch.setattr(health, "_tranquility_cache", None, raising=False)
+    assert client.get("/api/v1/tranquility-status").json() == {"status": "online", "players": None}
+
+
+def test_tranquility_status_reports_official_game_server_maintenance(monkeypatch) -> None:
     monkeypatch.setattr(health, "tranquility_client", EsiClient(get_transport=lambda *_: TransportResponse(503, {}, None)), raising=False)
+    monkeypatch.setattr(health, "urlopen", lambda *_args, **_kwargs: BytesIO(json.dumps({"components": [
+        {"id": "w9kgtqtzs94x", "name": "Tranquility", "group": True},
+        {"name": "Game Server", "group_id": "w9kgtqtzs94x", "status": "under_maintenance"},
+        {"name": "EVE Swagger Interface (ESI)", "status": "operational"},
+    ]}).encode()), raising=False)
+    monkeypatch.setattr(health, "_tranquility_cache", None, raising=False)
+    assert client.get("/api/v1/tranquility-status").json() == {"status": "offline", "players": None}
+
+
+def test_tranquility_status_uses_official_online_state_when_esi_fails(monkeypatch) -> None:
+    monkeypatch.setattr(health, "tranquility_client", EsiClient(get_transport=lambda *_: TransportResponse(503, {}, None)), raising=False)
+    monkeypatch.setattr(health, "urlopen", lambda *_args, **_kwargs: BytesIO(json.dumps({"components": [
+        {"id": "w9kgtqtzs94x", "name": "Tranquility", "group": True},
+        {"name": "Game Server", "group_id": "w9kgtqtzs94x", "status": "operational"},
+    ]}).encode()), raising=False)
     monkeypatch.setattr(health, "_tranquility_cache", None, raising=False)
     response = client.get("/api/v1/tranquility-status")
     assert response.status_code == 200
-    assert response.json() == {"status": "unavailable", "players": None}
+    assert response.json() == {"status": "online", "players": None}
+
+
+def test_tranquility_status_is_unavailable_when_both_sources_fail(monkeypatch) -> None:
+    monkeypatch.setattr(health, "tranquility_client", EsiClient(get_transport=lambda *_: TransportResponse(503, {}, None)), raising=False)
+    monkeypatch.setattr(health, "urlopen", lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("status page unreachable")), raising=False)
+    monkeypatch.setattr(health, "_tranquility_cache", None, raising=False)
+    assert client.get("/api/v1/tranquility-status").json() == {"status": "unavailable", "players": None}
