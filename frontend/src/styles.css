@@ -232,7 +232,6 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .corporation-hero > img { width: 128px; height: 128px; object-fit: contain; }
 .character-hero > img { object-fit: cover; border: 1px solid var(--hud-hairline); }
 .character-title { display: inline-block; vertical-align: middle; margin-left: 14px; border: 1px solid var(--hud-accent); padding: 5px 7px; color: var(--hud-accent); font: 600 11px/1 var(--font-mono); letter-spacing: .08em; }
-.character-report .corporation-top-activity { grid-template-columns: minmax(0, 1fr); }
 .character-report .employment-results { grid-auto-rows: 164px; }
 .character-report .employment-results.is-scrollable { max-height: 416px; }
 .corporation-ticker { color: var(--hud-cool); font: 500 12px/1.4 var(--font-mono); letter-spacing: .08em; }

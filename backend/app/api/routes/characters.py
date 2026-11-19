@@ -226,31 +226,29 @@ def _load_character_friends(cursor: Any, character_id: int, observed_at: datetim
     start = observed_at - timedelta(days=ACTIVITY_PROFILE_DAYS)
     cursor.execute(
         """WITH own AS (
-             SELECT DISTINCT killmail_id,occurred_at,
-                    COALESCE(event_corporation_id,corporation_id) AS own_corporation_id
+             SELECT DISTINCT killmail_id,occurred_at
              FROM killmail_participants
              WHERE character_id=%s AND role IN ('attacker','final_blow')
                AND occurred_at BETWEEN %s AND %s
            ), shared AS (
              SELECT DISTINCT other.killmail_id,other.occurred_at,
-                    COALESCE(other.event_corporation_id,other.corporation_id) AS friend_id
+                    other.character_id AS friend_id
              FROM own JOIN killmail_participants AS other
                ON (own.killmail_id,own.occurred_at)=(other.killmail_id,other.occurred_at)
              WHERE other.role IN ('attacker','final_blow')
                AND other.occurred_at BETWEEN %s AND %s
-               AND COALESCE(other.event_corporation_id,other.corporation_id)>=2000000
-               AND COALESCE(other.event_corporation_id,other.corporation_id)
-                   IS DISTINCT FROM own.own_corporation_id
+               AND other.character_id IS NOT NULL AND other.character_id<>%s
            )
-           SELECT shared.friend_id,corporation.name,count(*) AS shared_killmail_count,
+           SELECT shared.friend_id,character.name,count(*) AS shared_killmail_count,
                   max(shared.occurred_at) AS last_shared_at
-           FROM shared LEFT JOIN corporations AS corporation
-             ON corporation.corporation_id=shared.friend_id
-           GROUP BY shared.friend_id,corporation.name HAVING count(*) >= %s
+           FROM shared LEFT JOIN characters AS character
+             ON character.character_id=shared.friend_id
+           GROUP BY shared.friend_id,character.name HAVING count(*) >= %s
            ORDER BY shared_killmail_count DESC,last_shared_at DESC,shared.friend_id LIMIT 10""",
-        (character_id, start, observed_at, start, observed_at, MIN_SHARED_FRIEND_KILLMAILS),
+        (character_id, start, observed_at, start, observed_at, character_id,
+         MIN_SHARED_FRIEND_KILLMAILS),
     )
-    return [{"corporation_id": row[0], "name": row[1], "shared_killmail_count": row[2],
+    return [{"character_id": row[0], "name": row[1], "shared_killmail_count": row[2],
              "last_shared_at": row[3]} for row in cursor.fetchall()]
 
 

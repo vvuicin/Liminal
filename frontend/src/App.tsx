@@ -284,7 +284,7 @@ type CharacterEpisode = { solar_system_id: number; j_name: string; system_url: s
 type CharacterActivityProfile = { lookback_days: number; last_active_at: string | null;
   last_active_day: string | null; activity_window: Candidate["activity_window"];
   top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"];
-  friends: NonNullable<CorporationReport["activity_profile"]>["friends"] };
+  friends: { character_id: number; name: string | null; shared_killmail_count: number; last_shared_at: string }[] };
 type CharacterReport = { character_id: number; character_name: string | null; history_cutoff: string;
   residency_rule: string; current_resident_systems: CharacterEpisode[];
   past_resident_systems: CharacterEpisode[]; history: CharacterEpisode[];
@@ -1232,6 +1232,19 @@ function CorporationFriendsSection({ profile }: { profile: { lookback_days: numb
   </section>;
 }
 
+function CharacterFriendsSection({ profile }: { profile: CharacterActivityProfile | undefined }) {
+  const friends = (profile?.friends ?? []).slice(0, 10);
+  const scrollable = friends.length > 2;
+  return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side · At least 10 shared killmails</p></div><span>{friends.length} PILOT{friends.length === 1 ? "" : "S"}</span></div>
+    {friends.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Friends" : undefined}>{friends.map((friend, index) => <li key={friend.character_id}>
+      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
+      <img src={`https://images.evetech.net/characters/${friend.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
+      <div className="top-activity-identity"><a href={`/?character=${friend.character_id}`}>{friend.name ?? `Pilot ${friend.character_id}`}</a><span>Last shared {formatDate(friend.last_shared_at, true)} UTC</span></div>
+      <div className="top-activity-count"><strong>{friend.shared_killmail_count.toLocaleString()} shared killmail{friend.shared_killmail_count === 1 ? "" : "s"}</strong></div>
+    </li>)}</ol> : <p className="section-empty">No pilots with at least 10 shared killmails in the last {profile?.lookback_days ?? 90} days.</p>}
+  </section>;
+}
+
 function CorporationCombatSummary({ corporationId, combat }: { corporationId: number; combat: CorporationCombatProfile | null }) {
   const available = combat?.status === "available" && typeof combat.danger_ratio === "number";
   const danger = available ? Math.max(0, Math.min(100, combat.danger_ratio!)) : 0;
@@ -1367,8 +1380,7 @@ function CharacterReportSections({ report, employment }: { report: CharacterRepo
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{past.length} RECORDED</span></div>
       {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Past Resident · character rule</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
     </section>
-    <div className="corporation-top-activity"><CorporationTopShipsSection profile={report.activity_profile} /></div>
-    <CorporationFriendsSection profile={report.activity_profile} />
+    <div className="corporation-top-activity"><CharacterFriendsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
   </div>;
 }

@@ -115,6 +115,8 @@ def test_character_rankings_and_recent_feed_use_distinct_direct_killmails(charac
            source_name,source_version,source_url)
           VALUES (31009994,'J900004',11000001,true,true,'test','test','test')""")
         cursor.execute("INSERT INTO characters(character_id,name) VALUES (90009994,'Combat Pilot')")
+        cursor.execute("""INSERT INTO characters(character_id,name)
+          VALUES (90009997,'Shared Pilot'),(90009998,'Occasional Pilot')""")
         cursor.execute("""INSERT INTO corporations(corporation_id,name,is_npc)
           VALUES (29999991,'Own Corp',false),(29999992,'Shared Corp',false)""")
         cursor.execute("""INSERT INTO eve_type_classifications
@@ -137,16 +139,23 @@ def test_character_rankings_and_recent_feed_use_distinct_direct_killmails(charac
               VALUES (%s,%s,0,%s,90009994,29999991,%s)""", (killmail_id, occurred, role, ship))
             if index < 10:
                 cursor.execute("""INSERT INTO killmail_participants
-                  (killmail_id,occurred_at,participant_index,role,corporation_id,ship_type_id)
-                  VALUES (%s,%s,1,'attacker',29999992,9003),
-                         (%s,%s,2,'attacker',29999992,9003)""",
+                  (killmail_id,occurred_at,participant_index,role,character_id,corporation_id,ship_type_id)
+                  VALUES (%s,%s,1,'attacker',90009997,29999992,9003),
+                         (%s,%s,2,'attacker',90009997,29999992,9003)""",
                                (killmail_id, occurred, killmail_id, occurred))
+                if index == 0:
+                    cursor.execute("""INSERT INTO killmail_participants
+                      (killmail_id,occurred_at,participant_index,role,character_id,corporation_id,ship_type_id)
+                      VALUES (%s,%s,3,'attacker',90009998,29999992,9003)""",
+                                   (killmail_id, occurred))
     monkeypatch.setattr(characters, "connect_database", lambda: psycopg2.connect(url))
     report = TestClient(app).get("/api/v1/characters/90009994").json()
     ships = report["activity_profile"]["top_ships"]
     assert [(ship["ship_type_id"], ship["killmail_count"]) for ship in ships] == [(9001, 10), (9002, 1)]
     assert report["activity_profile"]["friends"][0]["shared_killmail_count"] == 10
-    assert report["activity_profile"]["friends"][0]["corporation_id"] == 29999992
+    assert report["activity_profile"]["friends"][0]["character_id"] == 90009997
+    assert report["activity_profile"]["friends"][0]["name"] == "Shared Pilot"
+    assert len(report["activity_profile"]["friends"]) == 1
     assert report["recent_activity_total"] == 11
     assert sum(1 for killmail in report["recent_activity"] if killmail["is_loss"]) == 1
 

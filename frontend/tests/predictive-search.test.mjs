@@ -12,7 +12,7 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchView, CharacterSearchView, IntelligenceApp, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch, internalAppDestination } = module.exports;
+const { CorporationSearchView, CharacterReportSections, CharacterSearchView, IntelligenceApp, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch, internalAppDestination } = module.exports;
 
 test("submitting an exact system or corporation name opens its report", async () => {
   const matches = [
@@ -154,4 +154,24 @@ test("character routes stay inside the mounted app and Back can restore the prio
     { setup: { candidate_ruleset: null }, routeSearch: "?character=90009991" }));
   assert.match(html, /Character · public profile/);
   assert.match(html, /id="entity-search"/);
+});
+
+test("character Friends shows pilots beside Top ships with matching report cards", () => {
+  const report = {
+    current_resident_systems: [], past_resident_systems: [],
+    activity_profile: { lookback_days: 90,
+      top_ships: [{ ship_type_id: 9001, name: "Test Ship", killmail_count: 12,
+        active_days: 4, last_active_at: "2026-11-19T10:00:00Z" }],
+      friends: [{ character_id: 90009997, name: "Shared Pilot", shared_killmail_count: 11,
+        last_shared_at: "2026-11-19T10:00:00Z" }],
+    },
+  };
+  const html = renderToStaticMarkup(React.createElement(CharacterReportSections, { report, employment: null }));
+  const paired = html.slice(html.indexOf('class="corporation-top-activity"'));
+  assert.match(paired, /<h2>Friends<\/h2>[\s\S]*?<h2>Top ships<\/h2>/);
+  assert.match(paired, /href="\/\?character=90009997"/);
+  assert.match(paired, /images\.evetech\.net\/characters\/90009997\/portrait/);
+  assert.match(paired, /11 shared killmails/);
+  assert.match(paired, /1 PILOT/);
+  assert.doesNotMatch(paired, /1 CORPORATION/);
 });
