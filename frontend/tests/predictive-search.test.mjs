@@ -12,7 +12,7 @@ const source = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8"
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { CorporationSearchView, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch } = module.exports;
+const { CorporationSearchView, CharacterSearchView, IntelligenceApp, PredictiveSearchForm, SearchSuggestionList, SearchResultsView, SystemSearchView, UnifiedSearchResults, resolveSubmittedSearch, internalAppDestination } = module.exports;
 
 test("submitting an exact system or corporation name opens its report", async () => {
   const matches = [
@@ -22,6 +22,18 @@ test("submitting an exact system or corporation name opens its report", async ()
   const search = async () => ({ ok: true, json: async () => ({ matches, has_more: false }) });
   assert.equal(await resolveSubmittedSearch(" tHeRa ", search), "/?system=Thera");
   assert.equal(await resolveSubmittedSearch("k162 agency", search), "/?corporation=98780037");
+});
+
+test("submitting an exact character name or ID opens its report", async () => {
+  const match = { kind: "character", id: 90001234, label: "Quiet Pilot", detail: "ID 90001234", href: "/?character=90001234" };
+  const search = async () => ({ ok: true, json: async () => ({ matches: [match], has_more: false }) });
+  assert.equal(await resolveSubmittedSearch("quiet pilot", search), match.href);
+  assert.equal(await resolveSubmittedSearch("90001234", search), match.href);
+  const sameName = async () => ({ ok: true, json: async () => ({
+    matches: [{ kind: "corporation", id: 98780037, label: "Quiet Pilot", href: "/?corporation=98780037" }, match],
+    has_more: false,
+  }) });
+  assert.equal(await resolveSubmittedSearch("Quiet Pilot", sameName), match.href);
 });
 
 test("submitting a unique partial match opens its report and ambiguous input keeps results", async () => {
@@ -71,10 +83,10 @@ test("clicking a suggestion keeps it mounted through blur and selects it", () =>
 });
 
 test("one keyboard-accessible field appears on both report types without tabs", () => {
-  for (const view of [CorporationSearchView, SearchResultsView, SystemSearchView]) {
+  for (const view of [CorporationSearchView, CharacterSearchView, SearchResultsView, SystemSearchView]) {
     const html = renderToStaticMarkup(React.createElement(view, { setup: { candidate_ruleset: null } }));
     assert.match(html, /id="entity-search"/);
-    assert.match(html, /aria-label="Search systems and corporations"/);
+    assert.match(html, /aria-label="Search systems, corporations, and characters"/);
     assert.match(html, /aria-autocomplete="list"/);
     assert.doesNotMatch(html, /search-mode-link/);
   }
@@ -102,4 +114,44 @@ test("a selected corporation name fills its search field", () => {
     initialProfile: { name: "K162 Agency", ticker: "K162", status: "fresh" },
   }));
   assert.match(html, /id="entity-search"[^>]*value="K162 Agency"/);
+});
+
+test("character report shows public identity, employment provenance, direct residency and losses", () => {
+  const episode = { solar_system_id: 31009991, j_name: "J900001", system_url: "/?system=J900001",
+    status: "current_resident", valid_from: "2026-01-01T00:00:00Z", valid_to: null,
+    last_observed_at: "2026-11-18T20:00:00Z", confidence: 0.8, config_version: "character-history-v1", evidence: {} };
+  const report = { character_id: 90009991, character_name: "Quiet Pilot", history_cutoff: "2025-11-19",
+    residency_rule: "character-history-v1", current_resident_systems: [episode], past_resident_systems: [], history: [episode],
+    activity_profile: { lookback_days: 90, last_active_at: "2026-11-18T20:00:00Z", last_active_day: "2026-11-18",
+      activity_window: { timezone: "EUTZ", start_hour_utc: 17, end_hour_utc: 23, observed_events: 22 },
+      top_ships: [], friends: [] },
+    activity_timeline: { start_day: "2025-11-19", end_day: "2026-11-19", systems: [
+      { solar_system_id: 31009991, j_name: "J900001", system_url: "/?system=J900001", status: "current_resident", active_days: ["2026-11-18"], structure_loss_days: [] }] },
+    recent_activity: [{ killmail_id: 1234, occurred_at: "2026-11-19T10:00:00Z", system_name: "J900001",
+      victim_name: "Quiet Pilot", victim_corporation_name: "Current Corp", ship_name: "Ship", ship_type_id: 9001,
+      final_blow_name: "Other Pilot", final_blow_corporation_name: "Enemy", final_blow_ship_name: "Ship", total_value: null, is_loss: true }],
+    recent_activity_total: 1, recent_activity_as_of: "2026-11-19T12:00:00Z" };
+  const profile = { character_id: 90009991, name: "Quiet Pilot", birthday: "2020-01-01T00:00:00Z",
+    corporation_id: 29999991, corporation_name: "Current Corp", alliance_id: null, alliance_name: null,
+    is_ceo: true, status: "fresh", source: "CCP ESI" };
+  const employment = { character_id: 90009991, status: "fresh", history_cutoff: "2025-11-19",
+    source: "CCP ESI corporation history", entries: [{ corporation_id: 29999991, corporation_name: "Current Corp",
+      valid_from: "2026-06-01T00:00:00Z", valid_to: null, source: "CCP ESI corporation history", window_limited: false, is_deleted: false }] };
+  const html = renderToStaticMarkup(React.createElement(CharacterSearchView, { setup: { candidate_ruleset: null },
+    initialCharacterId: 90009991, initialReport: report, initialProfile: profile, initialEmployment: employment }));
+  assert.match(html, /Quiet Pilot/);
+  assert.match(html, /CEO/);
+  assert.match(html, /CCP ESI corporation history/);
+  assert.match(html, /J900001/);
+  assert.match(html, /Loss ·/);
+  assert.doesNotMatch(html, /structure loss observed: owned by this corporation/);
+});
+
+test("character routes stay inside the mounted app and Back can restore the prior search", () => {
+  assert.equal(internalAppDestination("/?character=90009991", "http://localhost:3000/?q=quiet"),
+    "http://localhost:3000/?character=90009991");
+  const html = renderToStaticMarkup(React.createElement(IntelligenceApp,
+    { setup: { candidate_ruleset: null }, routeSearch: "?character=90009991" }));
+  assert.match(html, /Character · public profile/);
+  assert.match(html, /id="entity-search"/);
 });

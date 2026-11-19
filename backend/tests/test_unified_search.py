@@ -1,9 +1,16 @@
 """One public search surface for systems and corporations."""
 
 from fastapi.testclient import TestClient
+import pytest
 
 from app.api.routes import search as search_routes
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def empty_characters(monkeypatch):
+    monkeypatch.setattr(search_routes, "suggest_characters", lambda q: {"matches": [], "has_more": False})
+    monkeypatch.setattr(search_routes, "search_characters", lambda q: {"matches": [], "lookup_status": "local"})
 
 
 def test_suggestions_mix_typed_results_without_full_public_lookup(monkeypatch):
@@ -87,3 +94,17 @@ def test_bare_six_digit_system_search_skips_corporation_id_lookup(monkeypatch):
     assert suggestion.status_code == submitted.status_code == 200
     assert suggestion.json()["matches"] == [expected]
     assert submitted.json()["matches"] == [expected]
+
+
+def test_character_suggestions_and_exact_submission_join_shared_results(monkeypatch):
+    character = {"character_id": 90001234, "name": "Quiet Pilot"}
+    monkeypatch.setattr(search_routes, "suggest_systems", lambda q: {"matches": [], "has_more": False})
+    monkeypatch.setattr(search_routes, "suggest_corporations", lambda q: {"matches": [], "has_more": False})
+    monkeypatch.setattr(search_routes, "search_corporations", lambda q: {"matches": [], "lookup_status": "local"})
+    monkeypatch.setattr(search_routes, "suggest_characters", lambda q: {"matches": [character], "has_more": False})
+    monkeypatch.setattr(search_routes, "search_characters", lambda q: {"matches": [character], "lookup_status": "local"})
+    client = TestClient(app)
+    expected = {"kind": "character", "id": 90001234, "label": "Quiet Pilot",
+                "detail": "ID 90001234", "href": "/?character=90001234"}
+    assert client.get("/api/v1/search/suggest", params={"q": "qu"}).json()["matches"] == [expected]
+    assert client.get("/api/v1/search", params={"q": "Quiet Pilot"}).json()["matches"] == [expected]

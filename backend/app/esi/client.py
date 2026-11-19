@@ -194,6 +194,20 @@ class EsiClient:
             raise EsiResponseError(response.status, response.payload)
         return response
 
+    def get_public_character(self, character_id: int, *, history: bool = False) -> TransportResponse:
+        if character_id <= 0:
+            raise ValueError("Character ID must be positive")
+        self.error_budget.check()
+        suffix = "corporationhistory/" if history else ""
+        response = self.get_transport(
+            f"{self.base_url.removesuffix('/latest')}/characters/{character_id}/{suffix}",
+            {"X-Compatibility-Date": "2026-07-21"}, self.timeout,
+        )
+        self.error_budget.observe(response.headers)
+        if not 200 <= response.status < 300:
+            raise EsiResponseError(response.status, response.payload)
+        return response
+
     def get_tranquility_status(self) -> Any:
         self.error_budget.check()
         response = self.get_transport(

@@ -268,6 +268,30 @@ type CorporationReport = {
   };
 };
 
+type CharacterProfile = {
+  character_id: number; name: string | null; birthday: string | null;
+  corporation_id: number | null; corporation_name: string | null;
+  alliance_id: number | null; alliance_name: string | null;
+  is_ceo: boolean; status: "fresh" | "stale" | "unavailable"; source: "CCP ESI";
+};
+type EmploymentEntry = { corporation_id: number; corporation_name: string | null;
+  valid_from: string; valid_to: string | null; source: string; window_limited: boolean; is_deleted: boolean };
+type EmploymentHistory = { character_id: number; status: "fresh" | "stale" | "unavailable";
+  history_cutoff: string; source: string; entries: EmploymentEntry[] };
+type CharacterEpisode = { solar_system_id: number; j_name: string; system_url: string;
+  valid_from: string; valid_to: string | null; last_observed_at: string | null;
+  status: string; confidence: number; config_version: string; evidence: Record<string, unknown> };
+type CharacterActivityProfile = { lookback_days: number; last_active_at: string | null;
+  last_active_day: string | null; activity_window: Candidate["activity_window"];
+  top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"];
+  friends: NonNullable<CorporationReport["activity_profile"]>["friends"] };
+type CharacterReport = { character_id: number; character_name: string | null; history_cutoff: string;
+  residency_rule: string; current_resident_systems: CharacterEpisode[];
+  past_resident_systems: CharacterEpisode[]; history: CharacterEpisode[];
+  activity_profile: CharacterActivityProfile;
+  activity_timeline: NonNullable<CorporationReport["activity_timeline"]>;
+  recent_activity: KillmailPreview[]; recent_activity_total: number; recent_activity_as_of: string };
+
 type RecentInteraction = {
   corporation_id: number;
   corporation_name: string | null;
@@ -291,6 +315,7 @@ type KillmailPreview = {
   final_blow_corporation_name: string | null;
   final_blow_ship_name: string | null;
   total_value: number | null;
+  is_loss?: boolean;
 };
 
 type CelestialBody = {
@@ -710,8 +735,8 @@ function useDesktopTimelineVirtualization() {
 
 type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[] };
 
-function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage }: {
-  startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string;
+function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage, showStructureLosses = true }: {
+  startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string; showStructureLosses?: boolean;
 }) {
   const weekCount = Math.ceil((Date.parse(`${endDay.slice(0, 10)}T00:00:00Z`) - Date.parse(`${startDay.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
   const today = endDay.slice(0, 10);
@@ -744,7 +769,7 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     </div>;
   };
   return <section className="activity-timeline" aria-label="Activity timeline">
-    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span><span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span></div></div>
+    <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span>{showStructureLosses && <span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span>}</div></div>
     <div className="activity-timeline-table" role="table" aria-label={tableLabel}>
       <div className="activity-timeline-columns" role="row"><span role="columnheader">{columnLabel}</span><span className="activity-archive-column" role="columnheader"><time dateTime={startDay.slice(0, 10)}>{timelineDateLabel(startDay)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {virtualizeRows
@@ -778,6 +803,16 @@ function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<Corpo
       active_days: entry.active_days, structure_loss_days: entry.structure_loss_days }))}
     columnLabel="System" tableLabel="Corporation activity by system and week"
     emptyMessage="No resident or potential resident systems are inferred from the published evidence." />;
+}
+
+function CharacterActivityTimeline({ timeline }: { timeline: CharacterReport["activity_timeline"] }) {
+  return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
+    rows={timeline.systems.map((entry) => ({ id: entry.solar_system_id, label: entry.j_name,
+      url: entry.system_url, statusLabel: residencyLabel(entry.status),
+      active_days: entry.active_days, structure_loss_days: [] }))}
+    columnLabel="System" tableLabel="Character activity by system and week"
+    showStructureLosses={false}
+    emptyMessage="No systems currently have a character residency label from direct public activity." />;
 }
 
 function percent(value: number) { return `${Math.round(value * 100)}%`; }
@@ -902,7 +937,7 @@ function LiveKillCard({
 }) {
   return <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer">
     <div className="killmail-preview-copy result-card-content">
-      <h3>{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
+      <h3>{killmail.is_loss === undefined ? "" : killmail.is_loss ? "Loss · " : "Kill · "}{killmail.victim_name ?? "Unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
       <p>{killmail.victim_name ?? "An unknown pilot"} ({killmail.victim_corporation_name ?? "Unknown corporation"}) lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${killmail.final_blow_corporation_name ? ` (${killmail.final_blow_corporation_name})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
       <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
     </div>
@@ -910,9 +945,9 @@ function LiveKillCard({
   </a>;
 }
 
-function RecentKillListSection({ kills, total, asOf, systemName, regionName }: {
+function RecentKillListSection({ kills, total, asOf, systemName, regionName, characterFeed = false }: {
   kills: KillmailPreview[]; total: number; asOf: string;
-  systemName?: string; regionName?: string | null;
+  systemName?: string; regionName?: string | null; characterFeed?: boolean;
 }) {
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
@@ -924,8 +959,8 @@ function RecentKillListSection({ kills, total, asOf, systemName, regionName }: {
   );
   const displayedKills = orderedKills.slice(0, LIVE_FEED_LIMIT);
   return <section className="section-block visitors">
-    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} KILL${total === 1 ? "" : "S"}`}</span></div>
-    {asOf && <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills appear automatically.</p>}
+    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} ${characterFeed ? `EVENT${total === 1 ? "" : "S"}` : `KILL${total === 1 ? "" : "S"}`}`}</span></div>
+    {asOf && <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills{characterFeed ? " and losses" : ""} appear automatically.</p>}
     {total ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map((killmail) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
     )}</ResultGrid> : <p className="section-empty">No recent activity recorded in the last 24h.</p>}
@@ -996,6 +1031,8 @@ async function resolveSubmittedSearch(query: string, search: typeof fetch = fetc
       match.label.localeCompare(term, undefined, { sensitivity: "accent" }) === 0 || String(match.id) === term ||
       (match.kind === "system" && /^\d{6}$/.test(term) && match.label.toUpperCase() === `J${term}`),
     );
+    const exactCharacter = exactMatches.find((match) => match.kind === "character");
+    if (exactCharacter) return exactCharacter.href;
     if (exactMatches.length === 1) return exactMatches[0].href;
     if (!result.has_more && result.matches.length === 1) return result.matches[0].href;
   } catch {
@@ -1008,8 +1045,8 @@ const searchKindLabel = (kind: SearchSuggestion["kind"]) => kind === "system" ? 
 function UnifiedSearchResults({ matches, hasMore, lookupStatus }: { matches: SearchSuggestion[]; hasMore: boolean; lookupStatus: string }) {
   if (!matches.length) {
     const message = lookupStatus === "unavailable"
-      ? "No local system or corporation match was found. Public exact-name lookup is unavailable."
-      : "No matching system or corporation was found. Partial public corporation name discovery is not exhaustive.";
+      ? "No local system, corporation, or character match was found. Public exact-name lookup is unavailable."
+      : "No matching system, corporation, or character was found. Partial public name discovery is not exhaustive.";
     return <p className="section-empty">{message}</p>;
   }
   return <div className="unified-search-results" aria-label="Search results">
@@ -1097,12 +1134,12 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
     <div className="search-controls"><div className="search-input-wrap" onBlur={(event) => {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsOpen(false);
     }}>
-      <input id={inputId} role="combobox" aria-label="Search systems and corporations" aria-autocomplete="list"
+      <input id={inputId} role="combobox" aria-label="Search systems, corporations, and characters" aria-autocomplete="list"
         aria-expanded={showSuggestions} aria-controls={showSuggestions ? listId : undefined}
         aria-activedescendant={showSuggestions && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
         value={query} onChange={(event) => { onQueryChange(event.target.value); setSuggestions([]); setActiveIndex(-1); setIsOpen(true); }}
         onFocus={() => { onQueryChange(""); setSuggestions([]); setActiveIndex(-1); setIsOpen(true); }}
-        onKeyDown={handleKeyDown} placeholder="SYSTEM, CORP NAME, TICKER OR ID"
+        onKeyDown={handleKeyDown} placeholder="SYSTEM, CORP, CHARACTER OR ID"
         autoComplete="off" spellCheck={false} maxLength={80} />
       {showSuggestions && <SearchSuggestionList id={listId} label="Search suggestions"
         suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} onSelect={selectSuggestion} />}
@@ -1169,7 +1206,7 @@ function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["
   </section>;
 }
 
-function CorporationTopShipsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
+function CorporationTopShipsSection({ profile }: { profile: { lookback_days: number; top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"] } | undefined }) {
   const ships = (profile?.top_ships ?? []).slice(0, 10);
   const scrollable = ships.length > 2;
   return <section className="section-block corporation-top-ships"><div className="section-heading"><div><h2>Top ships</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{ships.length} SHIP{ships.length === 1 ? "" : "S"}</span></div>
@@ -1182,7 +1219,7 @@ function CorporationTopShipsSection({ profile }: { profile: CorporationReport["a
   </section>;
 }
 
-function CorporationFriendsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
+function CorporationFriendsSection({ profile }: { profile: { lookback_days: number; friends?: NonNullable<CorporationReport["activity_profile"]>["friends"] } | undefined }) {
   const friends = (profile?.friends ?? []).slice(0, 10);
   const scrollable = friends.length > 2;
   return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side · At least 10 shared killmails</p></div><span>{friends.length} CORPORATION{friends.length === 1 ? "" : "S"}</span></div>
@@ -1301,6 +1338,92 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   </main>;
 }
 
+function CharacterCombatSummary({ characterId, combat }: { characterId: number; combat: CorporationCombatProfile | null }) {
+  const danger = combat?.status === "available" && typeof combat.danger_ratio === "number"
+    ? Math.max(0, Math.min(100, combat.danger_ratio)) : null;
+  return <div className="corporation-combat-profile">
+    <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/character/${characterId}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
+    {danger === null ? <p className="result-card-note">{combat ? "Combat profile unavailable from zKillboard." : "Loading combat profile…"}</p> : <>
+      <div className="corporation-danger-labels"><span>Dangerous {Math.round(danger)}%</span><span>Snuggly {Math.round(100 - danger)}%</span></div>
+      <div className="corporation-danger-bar" role="img" aria-label={`${Math.round(danger)}% dangerous, ${Math.round(100 - danger)}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
+      <p className="result-card-note">zKillboard combat statistics are separate from Liminal residency evidence.</p>
+    </>}
+  </div>;
+}
+
+function CharacterReportSections({ report, employment }: { report: CharacterReport; employment: EmploymentHistory | null }) {
+  const current = report.current_resident_systems ?? [];
+  const past = report.past_resident_systems ?? [];
+  return <div className="report-main corporation-report-sections">
+    <p className="corporation-report-note">Character residency uses the older direct-observation character rule. It is separate from the corporation assessment; a corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
+    <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employment?.entries.length ?? 0} RECORDED</span></div>
+      {employment?.entries.length ? <ResultGrid count={employment.entries.length} label="Employment history" className="residency-results employment-results">{employment.entries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
+        : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
+      {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
+    </section>
+    <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
+      {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) => <article className="candidate-card resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Resident · character rule</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>First labeled</dt><dd>{timelineDateLabel(entry.valid_from)}</dd></div><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
+    </section>
+    <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{past.length} RECORDED</span></div>
+      {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Past Resident · character rule</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
+    </section>
+    <div className="corporation-top-activity"><CorporationTopShipsSection profile={report.activity_profile} /></div>
+    <CorporationFriendsSection profile={report.activity_profile} />
+    {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
+  </div>;
+}
+
+function CharacterSearchView({ setup, initialCharacterId, initialReport = null, initialProfile = null, initialEmployment = null }: {
+  setup: SetupStatus; initialCharacterId?: number | null; initialReport?: CharacterReport | null;
+  initialProfile?: CharacterProfile | null; initialEmployment?: EmploymentHistory | null;
+}) {
+  const selectedId = initialCharacterId ?? (typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("character")) || null : null);
+  const [query, setQuery] = useState(initialProfile?.name ?? initialReport?.character_name ?? "");
+  const [report, setReport] = useState<CharacterReport | null>(initialReport);
+  const [profile, setProfile] = useState<CharacterProfile | null>(initialProfile);
+  const [employment, setEmployment] = useState<EmploymentHistory | null>(initialEmployment);
+  const [combat, setCombat] = useState<CorporationCombatProfile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!selectedId) { setError("Enter a valid character ID."); return; }
+    let active = true;
+    let notFound = false;
+    const load = async <T,>(path: string, setter: (value: T) => void, onError?: (status?: number) => void) => {
+      try { const response = await fetch(path, { cache: "no-store" });
+        if (!response.ok) { if (active) onError?.(response.status); return; }
+        if (active) setter(await response.json() as T);
+      } catch { if (active) onError?.(); }
+    };
+    void load<CharacterReport>(`/api/v1/characters/${selectedId}`, (value) => { if (!notFound) setReport(value); },
+      () => setError("Local character report is temporarily unavailable."));
+    void load<CharacterProfile>(`/api/v1/characters/${selectedId}/profile`, (value) => { setProfile(value); if (value.name) setQuery(value.name); },
+      (status) => { if (status === 404) { notFound = true; setReport(null); } setError(status === 404 ? "Character ID was not found in public ESI." : "Public character profile is unavailable."); });
+    void load<EmploymentHistory>(`/api/v1/characters/${selectedId}/employment-history`, setEmployment,
+      () => setEmployment({ character_id: selectedId, status: "unavailable", history_cutoff: "", source: "CCP ESI corporation history", entries: [] }));
+    void load<CorporationCombatProfile>(`/api/v1/characters/${selectedId}/combat-profile`, setCombat,
+      () => setCombat({ corporation_id: selectedId, status: "unavailable", source: "zKillboard" }));
+    return () => { active = false; };
+  }, [selectedId]);
+  useEffect(() => {
+    if (!selectedId || !report) return;
+    return startLiveFeedPolling(`/api/v1/characters/${selectedId}/recent-activity`,
+      (update: Pick<CharacterReport, "recent_activity" | "recent_activity_total" | "recent_activity_as_of">) =>
+        setReport((current) => current && current.character_id === selectedId &&
+          Date.parse(update.recent_activity_as_of) >= Date.parse(current.recent_activity_as_of)
+          ? { ...current, ...update } : current));
+  }, [selectedId, report?.character_id]);
+  const activityWindow = report?.activity_profile?.activity_window;
+  const lastActive = report?.activity_profile?.last_active_at;
+  return <main className="app-shell">
+    <SearchHeader query={query} onQueryChange={setQuery} />
+    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
+    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
+    {error && <p className="notice error" role="alert">{error}</p>}
+    {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} employment={employment} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /></aside></div></div>}
+    <SiteFooter />
+  </main>;
+}
+
 function SearchResultsView({ setup }: { setup: SetupStatus }) {
   const initialQuery = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("q") ?? "" : "";
   const [query, setQuery] = useState(initialQuery);
@@ -1339,6 +1462,10 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
 
 function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
   const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
+  if (parameters.has("character")) {
+    const characterId = Number(parameters.get("character")) || null;
+    return <CharacterSearchView key={characterId ?? "character"} setup={setup} initialCharacterId={characterId} />;
+  }
   if (parameters.has("corporation")) {
     const corporationId = Number(parameters.get("corporation")) || null;
     return <CorporationSearchView key={corporationId ?? "corporation"} setup={setup} initialCorporationId={corporationId} />;
@@ -1451,7 +1578,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
 export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
-  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, SearchResultsView, SystemSearchView,
+  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,

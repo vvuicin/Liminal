@@ -194,7 +194,7 @@ test("ready search view uses a centered landing search", () => {
   }));
 
   assert.match(html, /alt="Liminal"/);
-  assert.match(html, /aria-label="Search systems and corporations"/);
+  assert.match(html, /aria-label="Search systems, corporations, and characters"/);
   assert.match(html, /▸ SEARCH/);
   assert.match(html, /class="landing-search"/);
   assert.match(html, /class="brand landing-brand"/);

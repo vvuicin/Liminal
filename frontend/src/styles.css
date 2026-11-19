@@ -230,6 +230,11 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 .corporation-hero { display: grid; grid-template-columns: minmax(0, 1fr) 128px; align-items: start; gap: 24px; margin-top: 12px; border: 1px solid var(--hud-hairline); border-top: 2px solid var(--hud-accent); background: linear-gradient(90deg, rgba(18, 18, 20, .95), rgba(10, 10, 10, .6)); padding: 24px; }
 .corporation-hero h1 { margin: 0 0 8px; font: 500 clamp(28px, 4vw, 48px)/1.1 var(--font-display); letter-spacing: -.04em; overflow-wrap: anywhere; }
 .corporation-hero > img { width: 128px; height: 128px; object-fit: contain; }
+.character-hero > img { object-fit: cover; border: 1px solid var(--hud-hairline); }
+.character-title { display: inline-block; vertical-align: middle; margin-left: 14px; border: 1px solid var(--hud-accent); padding: 5px 7px; color: var(--hud-accent); font: 600 11px/1 var(--font-mono); letter-spacing: .08em; }
+.character-report .corporation-top-activity { grid-template-columns: minmax(0, 1fr); }
+.character-report .employment-results { grid-auto-rows: 164px; }
+.character-report .employment-results.is-scrollable { max-height: 416px; }
 .corporation-ticker { color: var(--hud-cool); font: 500 12px/1.4 var(--font-mono); letter-spacing: .08em; }
 .corporation-profile-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 24px 0 16px; }
 .corporation-profile-grid div { border-left: 1px solid var(--hud-hairline); padding-left: 12px; min-width: 0; }
