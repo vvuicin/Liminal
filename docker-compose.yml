@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-liminal}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-liminal}
@@ -17,6 +18,7 @@ services:
 
   backend:
     build: ./backend
+    restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
       APP_ENV: ${APP_ENV:-development}
@@ -99,6 +101,7 @@ services:
     build:
       context: .
       dockerfile: worker/Dockerfile
+    restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://liminal:liminal@db:5432/liminal}
       APP_ENV: ${APP_ENV:-development}
@@ -118,6 +121,7 @@ services:
 
   frontend:
     build: ./frontend
+    restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
 
