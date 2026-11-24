@@ -606,7 +606,7 @@ function staticDisplayRank(destinationClass: string) {
   return 50;
 }
 
-function SystemIdentity({ system }: { system: SystemReport["system"] }) {
+function SystemIdentity({ system, reference }: { system: SystemReport["system"]; reference?: SystemReference | null }) {
   const hasMap = projectCelestialLayout(system.celestial_layout) !== null;
   const sortedStatics = [...system.statics].sort((left, right) => {
     const rank = staticDisplayRank(left.destination_class) - staticDisplayRank(right.destination_class);
@@ -621,9 +621,11 @@ function SystemIdentity({ system }: { system: SystemReport["system"] }) {
   ].join(" · ");
   return <div className={`system-inline${hasMap ? " has-map" : ""}`}>
     <div className="system-primary"><div className="system-inline-copy">
-      <h1>{system.j_name}</h1>
-    </div>{hasMap && <SolarSystemMap bodies={system.celestial_layout} />}</div>
+      <h1>{system.j_name}</h1>{system.effect && <img className="system-effect-image" src={`/effects/${system.effect.toLowerCase().replace(" variable", "").replaceAll(" ", "-")}.png`} alt={system.effect} />}
+    </div></div>
     <p className="system-inline-details">{systemDetails}</p>
+    {reference && <div className="system-reference-facts"><dl><div><dt>Statics</dt><dd>{sortedStatics.map(entry => `${entry.wormhole_code} · ${staticLabel(entry.destination_class)}`).join(" / ") || "Unavailable"}</dd></div><div><dt>Region</dt><dd>{reference.region_name}</dd></div><div><dt>Constellation</dt><dd>{reference.constellation_name}</dd></div></dl><dl>{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}</dt><dd>{value}</dd></div>)}</dl></div>}
+    {hasMap && <details className="system-map-details"><summary>Solar system &amp; D-scan</summary><SolarSystemMap bodies={system.celestial_layout} /></details>}
   </div>;
 }
 
@@ -1159,7 +1161,7 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
         autoComplete="off" spellCheck={false} maxLength={80} />
       {showSuggestions && <SearchSuggestionList id={listId} label="Search suggestions"
         suggestions={suggestions} activeIndex={activeIndex} hasMore={hasMore} onActivate={setActiveIndex} onSelect={selectSuggestion} />}
-    </div><button type="submit" disabled={query.trim().length < 2}>▸ SEARCH</button></div>
+    </div><button type="submit" disabled={query.trim().length < 2}><img src="/liminal-crosshair.svg" alt="" />SEARCH</button></div>
   </form>;
 }
 
@@ -1582,17 +1584,16 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
     {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
-    {report && <section className="system-hero"><SystemIdentity system={report.system} /></section>}
+    {report && <div className="system-overview"><section className="system-hero" aria-label="System"><SystemIdentity system={report.system} reference={report.reference} /></section><ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} /></div>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> Residency inference is disabled for this system.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
-      <div className="report-layout">
+      <div className="report-layout system-results-layout">
         <div className="report-main">
           <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy" className="residency-results">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
           <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents" className="residency-results">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
           {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents" className="residency-results">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
-          <ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />
         </div>
         <aside className="report-sidebar" aria-label="Activity feeds">
           <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />

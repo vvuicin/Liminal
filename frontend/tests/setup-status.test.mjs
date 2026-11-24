@@ -215,7 +215,7 @@ test("ready search view uses a centered landing search", () => {
 
   assert.match(html, /alt="Liminal"/);
   assert.match(html, /aria-label="Search systems, corporations, and characters"/);
-  assert.match(html, /▸ SEARCH/);
+  assert.match(html, /liminal-crosshair\.svg[^>]*\/>SEARCH/);
   assert.match(html, /class="landing-search"/);
   assert.match(html, /class="brand landing-brand"/);
   assert.match(html, /class="landing-search-form"/);
@@ -342,9 +342,10 @@ test("occupancy combines resident confidence levels before past residents", () =
   assert.doesNotMatch(source, /RESIDENT_LIMIT|VISITOR_LIMIT|current_likely_residents\.slice|potential_residents\.slice/);
 });
 
-test("report places every residency category before the bottom activity timeline", () => {
-  assert.match(source, /<div className="report-layout">/);
-  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<h2>Possible past residents<\/h2>[\s\S]*?<ResidencyActivityTimeline[\s\S]*?<\/div>/);
+test("system design places the timeline beside the system overview and keeps all residency categories", () => {
+  assert.match(source, /className="system-overview"[\s\S]*?<SystemIdentity[\s\S]*?<ResidencyActivityTimeline/);
+  assert.match(source, /<div className="report-layout system-results-layout">/);
+  assert.match(source, /<div className="report-main">[\s\S]*?<h2>Occupancy<\/h2>[\s\S]*?<h2>Past residents<\/h2>[\s\S]*?<h2>Possible past residents<\/h2>/);
   assert.match(source, /<h2>Previously resided<\/h2>[\s\S]*?possible_past_resident_systems[\s\S]*?<CorporationTopPilotsSection[\s\S]*?<CorporationActivityTimeline/s);
   assert.match(source, /<aside className="report-sidebar" aria-label="Activity feeds">[\s\S]*?<RecentInteractionsSection[\s\S]*?<StructureLossesSection[\s\S]*?<\/aside>/);
   assert.match(styles, /\.report-layout \{[^}]*grid-template-columns: minmax\(0, 2fr\) minmax\(280px, 1fr\)/);
@@ -807,7 +808,7 @@ test("solar system map gives repeated body types unique visible focus labels", (
   assert.match(html, /class="system-scale"[^>]*>[\s\S]*font-size=/);
 });
 
-test("system identity places the real system map beside the J-code when data exists", () => {
+test("system identity keeps the real map available after compact system details", () => {
   const html = renderToStaticMarkup(React.createElement(SystemIdentity, {
     system: {
       solar_system_id: 31002317, j_name: "J231710", wormhole_class: 4,
@@ -830,7 +831,8 @@ test("system identity places the real system map beside the J-code when data exi
   const mapIndex = html.indexOf('aria-label="Solar system layout"');
   const detailsIndex = html.indexOf("C4 · Magnetar · C1 / C3 / C5 / HS Statics");
 
-  assert.ok(systemIndex < mapIndex && mapIndex < detailsIndex);
+  assert.ok(systemIndex < detailsIndex && detailsIndex < mapIndex);
+  assert.match(html, /Solar system &amp; D-scan/);
   assert.match(html, /C4 · Magnetar · C1 \/ C3 \/ C5 \/ HS Statics/);
   assert.doesNotMatch(html, /C5 \/ C1/);
   assert.doesNotMatch(html, /SYSTEM·LOCK/);

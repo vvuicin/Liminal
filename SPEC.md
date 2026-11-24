@@ -197,6 +197,8 @@ Do not add foreign keys from long-lived structure or history tables to partition
 
 ## 9. Public API and browser behavior
 
+**Interface revision, 25 November 2026:** The local `design/Liminal.fig` Design System export is the visual authority for the current theme; see `DESIGN.md`. Shared rounded panel/card surfaces, JetBrains Mono typography, colored residency badges and pill search controls apply across system, corporation, character, setup and modal views. Systems now place the weekly timeline beside the system overview above the residency results, superseding the earlier bottom-timeline placement for that view. Corporation and character timelines retain their existing order. Original embedded effect thumbnails are local assets; reference facts use actual report data. No scoring or public API behavior changes are required.
+
 All active routes have the /api/v1 prefix:
 
 | Route | Meaning |
