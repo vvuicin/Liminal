@@ -619,13 +619,13 @@ function SystemIdentity({ system, reference }: { system: SystemReport["system"];
       ? `${sortedStatics.map((entry) => staticLabel(entry.destination_class)).join(" / ")} Statics`
       : "NO STATIC DATA",
   ].join(" · ");
-  return <div className={`system-inline${hasMap ? " has-map" : ""}`}>
-    <div className="system-primary"><div className="system-inline-copy">
-      <h1>{system.j_name}</h1>{system.effect && <img className="system-effect-image" src={`/effects/${system.effect.toLowerCase().replace(" variable", "").replaceAll(" ", "-")}.png`} alt={system.effect} />}
-    </div></div>
-    <p className="system-inline-details">{systemDetails}</p>
-    {reference && <div className="system-reference-facts"><dl><div><dt>Statics</dt><dd>{sortedStatics.map(entry => `${entry.wormhole_code} · ${staticLabel(entry.destination_class)}`).join(" / ") || "Unavailable"}</dd></div><div><dt>Region</dt><dd>{reference.region_name}</dd></div><div><dt>Constellation</dt><dd>{reference.constellation_name}</dd></div></dl><dl>{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}</dt><dd>{value}</dd></div>)}</dl></div>}
-    {hasMap && <details className="system-map-details"><summary>Solar system &amp; D-scan</summary><SolarSystemMap bodies={system.celestial_layout} /></details>}
+  const effectKey = (system.effect ?? "vanilla").toLowerCase().replace(" variable", "").replaceAll(" ", "-");
+  const connection = (code: string, destination: string) => <span className="connection-label" key={code}><b>{code}</b><span>{staticLabel(destination)}</span></span>;
+  return <div className={`system-inline${hasMap ? " has-map" : ""}`} data-effect={effectKey}>
+    <div className="system-profile-identity"><div className="system-primary"><div className="system-inline-copy"><h1>{system.j_name}</h1></div>
+      <p className="system-inline-details" aria-label={systemDetails}><span>{system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN"}</span><span className="profile-effect">{system.effect ?? "VANILLA"}</span><span>{sortedStatics.length ? `${sortedStatics.map(entry => staticLabel(entry.destination_class)).join("|")} Statics` : "NO STATIC DATA"}</span></p>
+    </div>{system.effect && <img className="system-effect-image" src={`/effects/${effectKey}.png`} alt={system.effect} />}</div>
+    {reference && <div className="system-reference-facts"><dl className="system-connections"><div><dt>Statics</dt><dd>{sortedStatics.map(entry => connection(entry.wormhole_code, entry.destination_class))}</dd></div><div><dt>Wandering</dt><dd>{reference.possible_wanderers.length ? reference.possible_wanderers.map(entry => connection(entry.code, entry.destination_class)) : <span className="reference-unavailable">None listed</span>}</dd></div><div><dt>Region</dt><dd><span className="reference-label">{reference.region_name}</span></dd></div><div><dt>Constellation</dt><dd><span className="reference-label">{reference.constellation_name}</span></dd></div></dl><dl className="system-effects">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}: </dt><dd>{value}</dd></div>)}</dl></div>}
   </div>;
 }
 
@@ -1584,7 +1584,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
     {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
-    {report && <div className="system-overview"><section className="system-hero" aria-label="System"><SystemIdentity system={report.system} reference={report.reference} /></section><ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} /></div>}
+    {report && <div className="system-overview"><section className="system-profile-section" aria-label="System"><h2 className="system-profile-heading">System</h2><div className="system-hero"><SystemIdentity system={report.system} reference={report.reference} /></div></section><ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} /></div>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> Residency inference is disabled for this system.</section>}
@@ -1601,6 +1601,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
         </aside>
       </div>
     </div>}
+    {report && projectCelestialLayout(report.system.celestial_layout) !== null && <details className="system-map-details"><summary>Solar system &amp; D-scan</summary><SolarSystemMap bodies={report.system.celestial_layout} /></details>}
     <SiteFooter />
   </main>;
 }

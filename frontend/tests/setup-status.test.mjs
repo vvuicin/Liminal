@@ -808,7 +808,7 @@ test("solar system map gives repeated body types unique visible focus labels", (
   assert.match(html, /class="system-scale"[^>]*>[\s\S]*font-size=/);
 });
 
-test("system identity keeps the real map available after compact system details", () => {
+test("system profile groups identity and sorted class information without embedding the map", () => {
   const html = renderToStaticMarkup(React.createElement(SystemIdentity, {
     system: {
       solar_system_id: 31002317, j_name: "J231710", wormhole_class: 4,
@@ -828,15 +828,15 @@ test("system identity keeps the real map available after compact system details"
   }));
 
   const systemIndex = html.indexOf("<h1>J231710</h1>");
-  const mapIndex = html.indexOf('aria-label="Solar system layout"');
   const detailsIndex = html.indexOf("C4 · Magnetar · C1 / C3 / C5 / HS Statics");
 
-  assert.ok(systemIndex < detailsIndex && detailsIndex < mapIndex);
-  assert.match(html, /Solar system &amp; D-scan/);
+  assert.ok(systemIndex < detailsIndex);
+  assert.match(html, /system-profile-identity/);
+  assert.match(source, /<details className="system-map-details"><summary>Solar system &amp; D-scan<\/summary><SolarSystemMap/);
   assert.match(html, /C4 · Magnetar · C1 \/ C3 \/ C5 \/ HS Statics/);
   assert.doesNotMatch(html, /C5 \/ C1/);
   assert.doesNotMatch(html, /SYSTEM·LOCK/);
-  assert.match(html, /aria-label="Solar system layout"/);
+  assert.doesNotMatch(html, /aria-label="Solar system layout"/);
   assert.match(styles, /\.system-inline\.has-map\s*\{[^}]*min-width:\s*398px/);
 });
 
