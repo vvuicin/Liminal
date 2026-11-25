@@ -47,13 +47,17 @@ def test_live_activity_uses_one_hour_event_time_and_distinct_killmails(monkeypat
                 (killmail_id, occurred_at, system_id),
             )
         newest = now - timedelta(minutes=2)
-        for index, role in enumerate(("victim", "final_blow", "attacker")):
+        for index, role in enumerate(("victim", "final_blow", "attacker", "victim")):
             cursor.execute(
                 """INSERT INTO killmail_participants
                    (killmail_id,occurred_at,participant_index,role)
                    VALUES (99181009,%s,%s,%s)""",
                 (newest, index, role),
             )
+        cursor.execute(
+            "UPDATE killmails SET total_value_isk=1234567.89 WHERE killmail_id=99181009 AND occurred_at=%s",
+            (newest,),
+        )
     monkeypatch.setattr(routes, "connect_database", lambda: psycopg2.connect(url))
     monkeypatch.setattr(routes, "_utc_now", lambda: now)
     try:
@@ -73,6 +77,8 @@ def test_live_activity_uses_one_hour_event_time_and_distinct_killmails(monkeypat
         ]
         assert body["systems"][0]["latest_kill_at"] == "2026-11-25T11:58:00Z"
         assert body["systems"][0]["killmails"][0]["victim_name"] is None
+        assert body["systems"][0]["killmails"][0]["total_value"] == 1234567.89
+        assert isinstance(body["systems"][0]["killmails"][0]["total_value"], (int, float))
 
         # A later publication enters the page if its event time is still recent.
         with psycopg2.connect(url) as connection, connection.cursor() as cursor:

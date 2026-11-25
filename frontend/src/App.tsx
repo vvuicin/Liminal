@@ -28,6 +28,10 @@ function navigateToAppRoute(href: string) {
   window.scrollTo(0, 0);
 }
 
+function setupAfterPoll(previous: SetupStatus | null, next: SetupStatus | null): SetupStatus | null {
+  return next ?? previous;
+}
+
 function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [routeSearch, setRouteSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
@@ -35,14 +39,13 @@ function App() {
   useEffect(() => {
     let active = true;
     async function refresh() {
+      let next: SetupStatus | null = null;
       try {
         const response = await fetch("/api/v1/setup-status", { cache: "no-store" });
         if (!response.ok) throw new Error("Setup status is temporarily unavailable");
-        const status = await response.json() as SetupStatus;
-        if (active) setSetup(status);
-      } catch {
-        if (active) setSetup(null);
-      }
+        next = await response.json() as SetupStatus;
+      } catch { /* Keep the last successful setup state during a transport failure. */ }
+      if (active) setSetup((current) => setupAfterPoll(current, next));
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -1688,4 +1691,5 @@ export {
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,
   LiveActivityContent, LiveActivityView, startLiveActivityPolling,
+  setupAfterPoll,
 };

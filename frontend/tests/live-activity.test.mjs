@@ -13,7 +13,7 @@ const styles = await readFile(new URL("../src/styles.css", import.meta.url), "ut
 const compiled = await esbuild.transform(source, { loader: "tsx", format: "cjs", jsx: "automatic" });
 const module = { exports: {} };
 new Function("require", "module", "exports", compiled.code)(require, module, module.exports);
-const { IntelligenceApp, LiveActivityContent, startLiveActivityPolling } = module.exports;
+const { IntelligenceApp, LiveActivityContent, startLiveActivityPolling, setupAfterPoll } = module.exports;
 
 const setup = {
   phase: "ready", message: "Ready", completed_days: 365, required_days: 365,
@@ -32,6 +32,13 @@ test("Live route is reachable from the ready header", () => {
   assert.match(html, /Recent combat across J-space/);
   assert.match(html, /href="\/\?live=1"[^>]*>Live<\/a>/);
   assert.doesNotMatch(html, /Search results/);
+});
+
+test("a failed setup poll retains the last ready page but a real setup transition replaces it", () => {
+  assert.equal(setupAfterPoll(setup, null), setup);
+  const rebuilding = { ...setup, phase: "building_history" };
+  assert.equal(setupAfterPoll(setup, rebuilding), rebuilding);
+  assert.equal(setupAfterPoll(null, null), null);
 });
 
 test("Live page shows system counts and all killmail cards in the first expanded system", () => {

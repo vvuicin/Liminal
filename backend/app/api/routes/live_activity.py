@@ -69,9 +69,13 @@ def live_activity(response: Response) -> dict[str, Any]:
                JOIN wormhole_systems AS system USING(solar_system_id)
                JOIN recent USING(solar_system_id)
                JOIN killmails AS killmail USING(killmail_id,occurred_at)
-               LEFT JOIN killmail_participants AS victim
-                 ON (victim.killmail_id,victim.occurred_at)=(recent.killmail_id,recent.occurred_at)
-                 AND victim.role='victim'
+               LEFT JOIN LATERAL (
+                 SELECT participant.* FROM killmail_participants AS participant
+                 WHERE (participant.killmail_id,participant.occurred_at)=
+                       (recent.killmail_id,recent.occurred_at)
+                   AND participant.role='victim'
+                 ORDER BY participant.participant_index LIMIT 1
+               ) AS victim ON TRUE
                LEFT JOIN characters AS victim_character
                  ON victim_character.character_id=victim.character_id
                LEFT JOIN corporations AS victim_corporation
@@ -120,7 +124,7 @@ def live_activity(response: Response) -> dict[str, Any]:
             "final_blow_corporation_id": row["final_blow_corporation_id"],
             "final_blow_corporation_name": row["final_blow_corporation_name"],
             "final_blow_ship_name": row["final_blow_ship_name"],
-            "total_value": row["total_value"],
+            "total_value": float(row["total_value"]) if row["total_value"] is not None else None,
         })
     response.headers["Cache-Control"] = "no-store"
     return {
