@@ -17,7 +17,7 @@ HISTORY_REPLAY_LOCK_ID = 673_913_107
 DERIVED_TABLES = (
     "eviction_assessments", "eviction_event_structure_losses", "eviction_events",
     "structure_loss_correlations", "residency_observations", "residency_history",
-    "corp_residency_scores", "character_home_scores",
+    "corp_residency_scores", "character_home_scores", "residency_boundary_state",
 )
 
 

@@ -446,6 +446,20 @@ def test_later_local_confirmation_only_withholds_ambiguous_ownership():
     assert later[CORP].episodes[0].first_supported > loss.day
 
 
+def test_boundary_home_certificate_does_not_override_new_side_exclusion():
+    rows = activities([0,12,35,42,49,56,63,70]) + activities([1,2,8,9,15],OTHER)
+    affiliations = [(CORP,START+timedelta(days=d),9900001) for d in [0,12,35,42,49,56,63,70]]
+    loss = HomeLoss(1,START+timedelta(days=20),OTHER,"high_residency",(2100003,),(9900001,),9900002)
+    early = assess(rows,20,[loss],affiliations=affiliations)
+    assert early[OTHER].episodes
+    later = evaluate_system(activities=rows,losses=[loss],combats=[],
+        covered_dates=[START+timedelta(days=n) for n in range(71)],
+        eligibility=ELIGIBILITY,as_of=START+timedelta(days=70),config=BEHAVIOR_CONFIG,
+        affiliations=affiliations,established_support={OTHER:early[OTHER].accepted_support})
+    assert later[OTHER].evidence["excluded_home_losses"][1] == "unconfirmed_owner_opposed_local_alliance"
+    assert not later[OTHER].episodes
+
+
 def test_alliance_changes_do_not_rewrite_the_side_at_loss():
     rows = activities(range(0,85,7))
     affiliations = [(CORP,START+timedelta(days=d),9900001 if d<42 else 9900002)

@@ -133,7 +133,7 @@ def test_unclassified_enemy_owner_persists_exclusion_for_report_fallback(tier, a
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18"])
+@pytest.mark.parametrize("algorithm", ["corp-residency-v12", "corp-residency-v16", "corp-residency-v17", "corp-residency-v18", "corp-residency-v19"])
 def test_old_active_episode_version_is_not_rewritten_by_new_engine(algorithm):
     import json
     from app.residency.episode_store import refresh_episode_projection

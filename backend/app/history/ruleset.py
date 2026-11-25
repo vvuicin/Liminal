@@ -11,7 +11,7 @@ from app.history.character_scoring import (
 from app.residency.episodes import DEFAULT_EPISODE_CONFIG, EpisodeConfig
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConfig
 
-ALGORITHM_VERSION = "history-projection-v5-shattered-residency"
+ALGORITHM_VERSION = "history-projection-v6-residency-boundary"
 
 
 def current_ruleset_id(

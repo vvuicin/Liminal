@@ -56,7 +56,9 @@ def main():
                         "passed": matched}, default=str))
                 else:
                     print(json.dumps({"system": system, "as_of": str(day), "config": asdict(config),
-                        "corporations": [asdict(r) for r in results.values()]}, default=str))
+                        "corporations": [{k:v for k,v in asdict(r).items()
+                            if k not in {"accepted_support","boundary_provenance"}}
+                            for r in results.values()]}, default=str))
     if failed:
         raise SystemExit(f"{failed} calibration assertions failed")
 

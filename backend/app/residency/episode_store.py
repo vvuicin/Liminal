@@ -23,12 +23,19 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 def lock_projection(connection, ruleset_id: str) -> None:
     """Serialize snapshot replacements, including manual/worker catch-up races."""
     with connection.cursor() as cursor:
+        # Same order as aggregation/ingestion. Certificates must not record a
+        # revision written after their input snapshot was read.
+        from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute("SELECT pg_advisory_xact_lock(673913109,hashtext(%s))",(ruleset_id,))
 
 def load_assessments(connection, *, as_of: date, system_id: int | None = None,
-                     config: EpisodeConfig = DEFAULT_EPISODE_CONFIG):
+                     config: EpisodeConfig = DEFAULT_EPISODE_CONFIG,
+                     ruleset_id: str | None = None):
     """SELECT-only evaluator, also usable inside a read-only transaction."""
     first = as_of - timedelta(days=config.history_days - 1)
+    from app.residency.boundary import context_days, load_boundary
+    ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     end = datetime.combine(as_of + timedelta(days=1), time.min, UTC)
     start = datetime.combine(first, time.min, UTC)
     with connection.cursor() as q:
@@ -37,7 +44,12 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
         selected = [r[0] for r in q.fetchall()]
         if selected:
             first = min(first, min(selected))
-            start = datetime.combine(first, time.min, UTC)
+        public_first = first
+        first -= timedelta(days=context_days(config))
+        start = datetime.combine(first, time.min, UTC)
+        seeds, provenance, invalidated = load_boundary(connection,
+            ruleset_id=ruleset_id, config=config, as_of=as_of,
+            first=public_first, system_id=system_id)
         q.execute("""SELECT solar_system_id,residency_inference_allowed,
           can_anchor_structures,has_npc_stations FROM wormhole_systems
           WHERE (%s::integer IS NULL OR solar_system_id=%s)""", (system_id, system_id))
@@ -45,6 +57,13 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
         q.execute("""SELECT day FROM archive_import_runs WHERE status='completed'
           AND day BETWEEN %s AND %s""", (first, as_of))
         covered = [r[0] for r in q.fetchall()]
+        # Prior successful replays retain their exact reconciled date selection
+        # after old archive bookkeeping is pruned. This supplies coverage only,
+        # never source events or residency from another ruleset.
+        q.execute("""SELECT DISTINCT day FROM historical_replay_runs,
+          unnest(selected_days) day WHERE status='promoted' AND day BETWEEN %s AND %s""",
+          (first, as_of))
+        covered = sorted(set(covered) | {r[0] for r in q.fetchall()})
         q.execute("""SELECT corporation_id,solar_system_id,day,kills,losses,
           utility_losses,pod_losses,ratting_losses,structure_losses,encounters,active_pilot_ids
           FROM corp_system_daily WHERE day BETWEEN %s AND %s
@@ -99,17 +118,68 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
         for sid, kid, day, victim, attackers, alliance, alliances, structure in q:
             combats[sid].append(Combat(kid, day, victim, tuple(attackers or ()),
                                        alliance, tuple(alliances or ()), structure))
-    return {sid: evaluate_system(activities=activities[sid], losses=losses[sid],
+    assessments = {sid: evaluate_system(activities=activities[sid], losses=losses[sid],
                 combats=combats[sid], covered_dates=covered, eligibility=eligibility[sid],
-                as_of=as_of, config=config, history_start=first, affiliations=affiliations[sid])
-            for sid in sorted(set(activities) | set(losses)) if sid in eligibility}
+                as_of=as_of, config=config, history_start=first, affiliations=affiliations[sid],
+                established_support=seeds.get(sid))
+            for sid in sorted(set(activities) | set(losses) | set(seeds)) if sid in eligibility}
+    dependency_starts = {sid: first for sid in assessments}
+    for (sid, cid, day), proof in provenance.items():
+        dependency_starts[sid] = min(dependency_starts.get(sid,first),date.fromisoformat(proof[0]))
+    for sid, results in assessments.items():
+        public_losses = {h.killmail_id for h in losses[sid] if h.day >= public_first}
+        by_corp = defaultdict(list)
+        for row in activities[sid]:
+            if row.day >= public_first:
+                by_corp[row.corporation_id].append(row)
+        for cid, result in results.items():
+            result.boundary_provenance = {d: provenance[sid,cid,d]
+                for d in seeds.get(sid, {}).get(cid, {}) if (sid,cid,d) in provenance}
+            result.episodes = [e for e in result.episodes if e.last_supported >= public_first
+                               or e.status == "resident"]
+            for episode in result.episodes:
+                if episode.first_supported < public_first:
+                    episode.first_supported = public_first
+                    episode.window_limited = True
+            if result.last_supported and result.last_supported < public_first and not result.episodes:
+                result.status = "unclassified"
+                result.last_supported = None
+                result.evidence["last_supporting_evidence"] = None
+            visible = by_corp[cid]
+            active = {r.day for r in visible if r.active_pilot_ids and r.kills+r.losses > 0}
+            ordered_active = sorted(active)
+            result.last_activity = max(active, default=None)
+            for name in ("opposition_excluded_activity_days","operation_excluded_activity_days"):
+                result.evidence[name] = [d for d in result.evidence.get(name,()) if d >= str(public_first)]
+            for name in ("excluded_home_losses","excluded_home_associations","excluded_home_context"):
+                result.evidence[name] = {kid:v for kid,v in result.evidence.get(name,{}).items()
+                                         if int(kid) in public_losses}
+            result.evidence["attacker_staging_loss_ids"] = [kid for kid in result.evidence.get("attacker_staging_loss_ids",())
+                                                            if kid in public_losses]
+            result.evidence["attacker_operations"] = [op | {
+                "start":max(str(public_first),op["start"]),
+                "home_loss_ids":[kid for kid in op["home_loss_ids"] if kid in public_losses]}
+                for op in result.evidence.get("attacker_operations",()) if op["end"] >= str(public_first)]
+            result.home_loss_support = {kid:v for kid,v in result.home_loss_support.items() if kid in public_losses}
+            result.evidence.update({
+                "year_active_days": len(active),
+                "year_active_weeks": len({(d.isocalendar().year,d.isocalendar().week) for d in active}),
+                "unique_pilots": len({p for r in visible for p in r.active_pilot_ids}),
+                "max_inactive_gap_days": max(((b-a).days-1 for a,b in zip(ordered_active,ordered_active[1:])),default=0),
+                "last_direct_activity": str(result.last_activity) if result.last_activity else None,
+                "boundary_support_used": bool(seeds.get(sid, {}).get(cid)),
+                "boundary_dependency_start": str(dependency_starts[sid]),
+                "boundary_source_invalidated": sid in invalidated,
+                "public_history_start": str(public_first),
+            })
+    return assessments
 
 
 def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -141,7 +211,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     if previous and all(row[0] != config.version for row in previous):
@@ -149,7 +219,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             connection.commit()
         return MaterializationResult(previous[0][2] or as_of, previous[0][0],
                                      sum(row[1] for row in previous))
-    assessments = load_assessments(connection, as_of=as_of, config=config)
+    assessments = load_assessments(connection, as_of=as_of, config=config, ruleset_id=ruleset_id)
     now = datetime.now(UTC)
     first = as_of - timedelta(days=config.history_days - 1)
     scores, histories, observations, correlations = [], [], [], {}
@@ -159,6 +229,12 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
         q.execute("""SELECT count(*) FROM archive_import_runs WHERE status='completed'
           AND day BETWEEN %s AND %s""", (as_of - timedelta(days=config.activity_window_days - 1), as_of))
         covered = q.fetchone()[0]
+        q.execute("""SELECT min(day) FROM (SELECT day FROM archive_import_runs
+          WHERE status='completed' AND day<=%s ORDER BY day DESC LIMIT %s) selected""",
+          (as_of,config.history_days))
+        selected_first = q.fetchone()[0]
+        if selected_first:
+            first = min(first,selected_first)
     ratio = min(1., covered / config.activity_window_days)
     for sid, corporations in assessments.items():
         for cid, result in corporations.items():
@@ -245,6 +321,11 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                     (kid, None, "not_assessable", False,
                      json.dumps({"reason": excluded_homes[kid]} | excluded_context.get(kid, {})), now, ruleset_id)
                     for kid in sorted(set(excluded_homes) - set(correlations))])
+    from app.residency.boundary import save_boundary
+    save_boundary(connection, ruleset_id=ruleset_id, config=config, as_of=as_of,
+        first=first, assessments=assessments,
+        dependency_start={sid: date.fromisoformat(next(iter(results.values())).evidence["boundary_dependency_start"])
+                          for sid,results in assessments.items() if results})
     if commit:
         connection.commit()
     return MaterializationResult(as_of, config.version, len(scores))

@@ -21,7 +21,7 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    version: str = "corp-residency-v19"
+    version: str = "corp-residency-v20"
     history_days: int = 365
     activity_window_days: int = 90
     potential_days: int = 5
@@ -116,6 +116,8 @@ class CorporationAssessment:
     episodes: list[Episode] = field(default_factory=list)
     home_loss_support: dict[int, str] = field(default_factory=dict)
     evidence: dict = field(default_factory=dict)
+    accepted_support: dict[date, str] = field(default_factory=dict)
+    boundary_provenance: dict[date, tuple] = field(default_factory=dict)
 
 
 
@@ -134,6 +136,7 @@ def evaluate_system(
     config: EpisodeConfig = DEFAULT_EPISODE_CONFIG,
     history_start: date | None = None,
     affiliations: Iterable[AllianceObservation] = (),
+    established_support: dict[int, dict[date, str]] | None = None,
 ) -> dict[int, CorporationAssessment]:
     """Infer one system using facts known by as_of, including per-entity returns.
 
@@ -161,7 +164,9 @@ def evaluate_system(
         for cid in set(event.attacker_corporation_ids) | {event.victim_corporation_id}:
             if cid is not None:
                 fights_by_corp[cid].append(event)
-    ids = set(rows) | {h.owner_corporation_id for h in homes}
+    seeds = {i: {d: kind for d, kind in points.items() if first <= d <= as_of}
+             for i, points in (established_support or {}).items()}
+    ids = set(rows) | {h.owner_corporation_id for h in homes} | set(seeds)
     results = {i: CorporationAssessment(i) for i in sorted(ids)}
     if not eligibility.residency_inference_allowed:
         return results
@@ -200,14 +205,16 @@ def evaluate_system(
                 len(recent) >= config.continuation_days and
                 (recent[-1] - recent[0]).days >= config.continuation_span_days)
 
-    def activity_support(ds: list[date]) -> dict[date, str]:
-        supported = {}
+    def activity_support(i: int, ds: list[date]) -> dict[date, str]:
+        # Independent-establishment callers pass subsets excluding hostile
+        # dates. A seed cannot smuggle an excluded day back into that subset.
+        supported = {d: "activity" for d in ds if seeds.get(i, {}).get(d) == "activity"}
         prior = None
         for day in ds:
             window = ds[bisect_left(ds, day - timedelta(days=config.activity_window_days - 1)):bisect_right(ds, day)]
             # Prior establishment permits a shorter return pattern. Episode
             # separation is still decided by covered departure evidence below.
-            continuing = prior is not None
+            continuing = prior is not None or day in supported
             if ((_pattern(window, config.resident_days, config.resident_weeks, config.resident_span_days) or continuing)
                     and continuing_at(ds, day)):
                 supported[day] = "activity"
@@ -217,7 +224,9 @@ def evaluate_system(
     # Provisional patterns identify chronological local anchors. Repeated hostile
     # activity is removed below before these patterns can establish residency.
     for i in ids:
-        supporting[i] = activity_support(days[i])
+        supporting[i] = activity_support(i, days[i])
+        supporting[i].update({d: kind for d, kind in seeds.get(i, {}).items()
+                              if kind != "activity"})
 
     def last_support(i: int, day: date) -> date | None:
         return max((d for d in supporting[i] if d <= day), default=None)
@@ -236,7 +245,7 @@ def evaluate_system(
         return i in event.attacker_corporation_ids and (
             event.victim_corporation_id in corps or event.victim_alliance_id is not None and event.victim_alliance_id in alliances)
 
-    activity_anchors = {i: tuple(sorted(supporting[i])) for i in ids}
+    activity_anchors = {i: tuple(sorted(d for d,k in supporting[i].items() if k == "activity")) for i in ids}
 
     @cache
     def anchors_at(day: date) -> frozenset[int]:
@@ -257,7 +266,7 @@ def evaluate_system(
                 and a in home.attacker_alliance_ids and a != home.owner_alliance_id}
 
     def activity_locals_today() -> set[int]:
-        return {i for i in ids if (last := max(activity_support(residential_days[i]), default=None)) is not None
+        return {i for i in ids if (last := max(activity_support(i, residential_days[i]), default=None)) is not None
                 and (as_of - last).days < config.departure_days}
 
     def ambiguous_local_opposition(home: HomeLoss, current_locals: set[int]) -> set[int]:
@@ -288,6 +297,10 @@ def evaluate_system(
     # allowing homes to contribute an anchor; later losses cannot backdate it.
     def seed_home_anchors(excluded: dict[int, set[date]]) -> dict[int, set[date]]:
         accepted: dict[int, set[date]] = defaultdict(set)
+        for i in ids:
+            accepted[i].update(d for d, kind in seeds.get(i, {}).items()
+                               if kind != "activity" and d not in excluded.get(i, set())
+                               and not any(h.day == d for h in homes))
         current_locals = activity_locals_today()
         for home in homes:
             owner = home.owner_corporation_id
@@ -301,7 +314,7 @@ def evaluate_system(
                 and opposed(owner, e, attackers, set(home.attacker_alliance_ids))])
             opposing_dates = {e.day for e in fights_by_corp[owner] if not e.victim_is_structure
                 and opposed(owner, e, set(anchors_at(e.day)) - {owner}, set())}
-            independent = activity_support([d for d in residential_days[owner]
+            independent = activity_support(owner, [d for d in residential_days[owner]
                                             if d < conflict_start and d not in opposing_dates])
             prior = bool(independent) or any(d < conflict_start for d in accepted[owner])
             if not prior and (locals_at_loss & attackers
@@ -362,7 +375,7 @@ def evaluate_system(
                 continue
             conflict = min(hostile_days)
             # Reject earlier qualifying hunting, not every isolated clash.
-            independent = activity_support([d for d in days[i] if d < conflict and d not in rejected])
+            independent = activity_support(i, [d for d in days[i] if d < conflict and d not in rejected])
             prior = max(set(independent) | {d for d in home_anchors[i] if d < conflict}, default=None)
             if prior is not None and (conflict-prior).days < config.departure_days:
                 continue
@@ -408,7 +421,7 @@ def evaluate_system(
                 conflict_start = candidate
                 break
         opposing_dates = set(opposition_days)
-        independent = activity_support([d for d in days[i]
+        independent = activity_support(i, [d for d in days[i]
                                         if d < conflict_start and d not in opposing_dates])
         prior = max(set(independent) | {d for d in home_anchors[i] if d < conflict_start}, default=None)
         incumbent = prior is not None and (conflict_start - prior).days < config.departure_days
@@ -471,8 +484,10 @@ def evaluate_system(
             blocked.update(operation_blocked_days[i])
             blocked_days[i] = blocked
             residential_days[i] = [d for d in days[i] if d not in blocked]
-            supporting[i] = activity_support(residential_days[i])
-        activity_anchors = {i: tuple(sorted(supporting[i])) for i in ids}
+            supporting[i] = activity_support(i, residential_days[i])
+            supporting[i].update({d: kind for d, kind in seeds.get(i, {}).items()
+                                  if kind != "activity" and d not in ambiguous_homes[i]})
+        activity_anchors = {i: tuple(sorted(d for d,k in supporting[i].items() if k == "activity")) for i in ids}
         anchors_at.cache_clear()
         home_anchors = seed_home_anchors(ambiguous_homes)
         opposition_history.cache_clear()
@@ -565,8 +580,22 @@ def evaluate_system(
 
     # Suppress repeated hunters, preserving ownership and incumbent defenders.
     for i in ids:
+        # Recheck ownership still present in source against today's side
+        # evidence. Its certificate is not an exemption from a new exclusion.
+        rechecked_days = {h.day for h in homes}
+        accepted_home_days = {h.day for h in homes if h.killmail_id in results[i].home_loss_support}
+        supporting[i] = {d:kind for d,kind in supporting[i].items()
+                         if kind == "activity" or d not in rechecked_days or d in accepted_home_days}
+        # Certified infrastructure supports continuation even after its source
+        # structure event leaves retention; never backdate the continuation.
+        prior_home = min((d for d, kind in supporting[i].items() if kind != "activity"), default=None)
+        if prior_home is not None:
+            for day in residential_days[i]:
+                if day > prior_home and continuing_at(residential_days[i], day):
+                    supporting[i][day] = "activity"
         visitor, opposing_count, opposing_days, share = hunter_evidence(i, as_of)
         result = results[i]
+        result.accepted_support = dict(supporting[i])
         result.last_activity = max(days[i], default=None)
         for day, kind in sorted(supporting[i].items()):
             if result.episodes and quiet_supported(result.episodes[-1].last_supported, day):
