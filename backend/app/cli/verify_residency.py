@@ -231,7 +231,9 @@ def main() -> None:
                 results = load_assessments(connection, as_of=as_of, system_id=row[0]).get(row[0], {})
                 selected = [r for r in results.values() if args.corporation_id is None or r.corporation_id == args.corporation_id]
                 print(json.dumps({"system": system, "as_of": str(as_of),
-                    "corporations": [asdict(r) for r in selected[:args.limit]]}, default=str))
+                    "corporations": [{k:v for k,v in asdict(r).items()
+                        if k not in {"accepted_support","boundary_provenance"}}
+                        for r in selected[:args.limit]]}, default=str))
             return
         for index, system_name in enumerate(args.system):
             if index:
