@@ -322,6 +322,19 @@ type KillmailPreview = {
   is_loss?: boolean;
 };
 
+type LiveActivityFeed = {
+  as_of: string;
+  window_minutes: number;
+  minimum_killmails: number;
+  systems: {
+    solar_system_id: number;
+    j_name: string;
+    killmail_count: number;
+    latest_kill_at: string;
+    killmails: KillmailPreview[];
+  }[];
+};
+
 type CelestialBody = {
   celestial_id: number;
   kind: "star" | "planet" | "moon";
@@ -1002,24 +1015,33 @@ function CorporationRecentActivitySection({ report }: { report: CorporationRepor
     asOf={report.recent_activity_as_of ?? ""} />;
 }
 
-function startLiveFeedPolling<Update>(url: string, onUpdate: (update: Update) => void) {
+function startLiveFeedPolling<Update>(
+  url: string, onUpdate: (update: Update) => void,
+  options: { immediate?: boolean; skipWhenHidden?: boolean; onFailure?: () => void } = {},
+) {
   let active = true;
   let inFlight = false;
   async function refreshFeed() {
-    if (!active || inFlight) return;
+    if (!active || inFlight || (options.skipWhenHidden && document.hidden)) return;
     inFlight = true;
     try {
       const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) throw new Error("Feed unavailable");
       const update = await response.json() as Update;
       if (active) onUpdate(update);
-    } catch { /* The displayed update time shows when the last successful refresh occurred. */ }
+    } catch { if (active) options.onFailure?.(); }
     finally { inFlight = false; }
   }
   const timer = window.setInterval(refreshFeed, 10000);
   const onVisible = () => { if (!document.hidden) void refreshFeed(); };
   document.addEventListener("visibilitychange", onVisible);
+  if (options.immediate) void refreshFeed();
   return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+}
+
+function startLiveActivityPolling(onUpdate: (feed: LiveActivityFeed) => void, onFailure: () => void) {
+  return startLiveFeedPolling("/api/v1/live-activity", onUpdate,
+    { immediate: true, skipWhenHidden: true, onFailure });
 }
 
 function startRecentFeedPolling(
@@ -1170,6 +1192,7 @@ function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: 
     <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
+    <a className="masthead-live" href="/?live=1">Live</a>
   </header>;
 }
 
@@ -1179,6 +1202,7 @@ function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange:
     <PredictiveSearchForm className="landing-search-form" query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
+    <a className="masthead-live landing-live" href="/?live=1">Live activity</a>
   </section>;
 }
 
@@ -1491,8 +1515,58 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
+function LiveActivityContent({ feed, stale, clock }: {
+  feed: LiveActivityFeed | null; stale: boolean; clock: number;
+}) {
+  return <>
+    <section className="live-activity-intro">
+      <p className="eyebrow">Live activity · public J-space</p>
+      <h1>Recent combat across J-space</h1>
+      <p>Systems with at least 10 public killmails in the last 60 minutes. Event times set the window; killmails may be published after combat has ended.</p>
+      {feed && <p className="recent-refresh">Checked {formatDate(feed.as_of, true)} UTC · Updates automatically</p>}
+    </section>
+    {stale && <p className="notice caution" role="status">{feed
+      ? "Refresh unavailable; showing the last successful check."
+      : "Live activity is temporarily unavailable. Please try again shortly."}</p>}
+    {!feed && !stale && <p className="section-empty" role="status">Checking recent public killmails…</p>}
+    {feed?.systems.length === 0 && <p className="section-empty">No systems recorded 10 or more public killmails in the last 60 minutes.</p>}
+    {feed && <div className="live-activity-systems">{feed.systems.map((system, index) =>
+      <section className="section-block live-activity-system" key={system.solar_system_id}>
+        <div className="section-heading"><h2><a href={`/?system=${encodeURIComponent(system.j_name)}`}>{system.j_name}</a></h2>
+          <span>{system.killmail_count} killmails · Latest {relativeTime(system.latest_kill_at, clock)}</span></div>
+        <details open={index === 0}><summary>Killmails in the last 60 minutes</summary>
+          <ResultGrid count={system.killmails.length} label={`${system.j_name} recent killmails`} className="live-feed-list">
+            {system.killmails.map((killmail) => <LiveKillCard key={killmail.killmail_id}
+              killmail={killmail} systemName={system.j_name} clock={clock} />)}
+          </ResultGrid>
+        </details>
+      </section>
+    )}</div>}
+  </>;
+}
+
+function LiveActivityView({ setup }: { setup: SetupStatus }) {
+  const [query, setQuery] = useState("");
+  const [feed, setFeed] = useState<LiveActivityFeed | null>(null);
+  const [stale, setStale] = useState(false);
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => startLiveActivityPolling((update) => { setFeed(update); setStale(false); },
+    () => setStale(true)), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <main className="app-shell live-activity-page">
+    <SearchHeader query={query} onQueryChange={setQuery} />
+    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
+    <LiveActivityContent feed={feed} stale={stale} clock={clock} />
+    <SiteFooter />
+  </main>;
+}
+
 function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
   const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
+  if (parameters.has("live")) return <LiveActivityView setup={setup} />;
   if (parameters.has("character")) {
     const characterId = Number(parameters.get("character")) || null;
     return <CharacterSearchView key={characterId ?? "character"} setup={setup} initialCharacterId={characterId} />;
@@ -1613,4 +1687,5 @@ export {
   resolveSubmittedSearch,
   HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,
+  LiveActivityContent, LiveActivityView, startLiveActivityPolling,
 };
