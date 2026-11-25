@@ -8,10 +8,12 @@ import pytest
 @pytest.mark.parametrize("command", ["evaluate_residency", "verify_residency"])
 def test_episode_cli_serializes_assessment_with_private_dated_state(monkeypatch,capsys,command):
     from importlib import import_module
+
+    import psycopg2
+
+    from app.history import ruleset_pointer
     from app.residency import episode_store
     from app.residency.episodes import CorporationAssessment
-    from app.history import ruleset_pointer
-    import psycopg2
 
     class Connection:
         def __enter__(self): return self
