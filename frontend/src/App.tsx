@@ -1,5 +1,6 @@
 import { createContext, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 
+import { FavoriteButton, FavoritesContent, FavoritesProvider } from "./Favorites";
 import { UpdateNotice } from "./updates";
 
 type SetupStatus = {
@@ -144,7 +145,7 @@ function App() {
 function ReadyApp({ setup, status, routeSearch }: { setup: SetupStatus; status: DatabaseStatus | null; routeSearch: string }) {
   return <DatabaseStatusContext.Provider value={{ setup, status }}>
     <UpdateNotice />
-    <IntelligenceApp setup={setup} routeSearch={routeSearch} />
+    <FavoritesProvider><IntelligenceApp setup={setup} routeSearch={routeSearch} /></FavoritesProvider>
   </DatabaseStatusContext.Provider>;
 }
 
@@ -674,7 +675,10 @@ function SystemIdentity({ system, reference }: { system: SystemReport["system"];
   const effectKey = (system.effect ?? "vanilla").toLowerCase().replace(" variable", "").replaceAll(" ", "-");
   const connection = (code: string, destination: string) => <span className="connection-label" key={code}><b>{code}</b><span>{staticLabel(destination)}</span></span>;
   return <div className={`system-inline${hasMap ? " has-map" : ""}`} data-effect={effectKey}>
-    <div className="system-profile-identity"><div className="system-primary"><div className="system-inline-copy"><h1>{system.j_name}</h1></div>
+    <div className="system-profile-identity"><div className="system-primary"><div className="system-inline-copy"><div className="favorite-title">
+      <h1>{system.j_name}</h1>
+      <FavoriteButton favorite={{ kind: "system", id: system.solar_system_id, label: system.j_name }} />
+    </div></div>
       <p className="system-inline-details" aria-label={systemDetails}><span>{system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN"}</span><span className="profile-effect">{system.effect ?? "VANILLA"}</span><span>{sortedStatics.length ? `${sortedStatics.map(entry => staticLabel(entry.destination_class)).join("|")} Statics` : "NO STATIC DATA"}</span></p>
     </div>{system.effect && <img className="system-effect-image" src={`/effects/${effectKey}.png`} alt={system.effect} />}</div>
     {reference && <div className="system-reference-facts"><dl className="system-connections"><div><dt>Statics</dt><dd>{sortedStatics.map(entry => connection(entry.wormhole_code, entry.destination_class))}</dd></div><div><dt>Wandering</dt><dd>{reference.possible_wanderers.length ? reference.possible_wanderers.map(entry => connection(entry.code, entry.destination_class)) : <span className="reference-unavailable">None listed</span>}</dd></div><div><dt>Region</dt><dd><span className="reference-label">{reference.region_name}</span></dd></div><div><dt>Constellation</dt><dd><span className="reference-label">{reference.constellation_name}</span></dd></div></dl><dl className="system-effects">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}: </dt><dd>{value}</dd></div>)}</dl></div>}
@@ -1231,7 +1235,10 @@ function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: 
     <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
-    <a className="masthead-live" href="/?live=1">Live</a>
+    <nav className="masthead-links" aria-label="Intelligence views">
+      <a className="masthead-live" href="/?live=1">Live</a>
+      <a className="masthead-favorites" href="/?favorites=1">Favorites</a>
+    </nav>
     <HeaderUpdateFromContext />
   </header>;
 }
@@ -1242,7 +1249,10 @@ function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange:
     <PredictiveSearchForm className="landing-search-form" query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
-    <a className="masthead-live landing-live" href="/?live=1">Live activity</a>
+    <nav className="masthead-links landing-live" aria-label="Intelligence views">
+      <a className="masthead-live" href="/?live=1">Live activity</a>
+      <a className="masthead-favorites" href="/?favorites=1">Favorites</a>
+    </nav>
     <HeaderUpdateFromContext />
   </section>;
 }
@@ -1419,7 +1429,9 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{corporationLastActive(report)}</dd></div></dl><p className="result-card-note">Timezone, typical activity, and last active use all retained public J-space observations.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><div className="favorite-title"><h1>{displayName}</h1>{(profile?.name || report) && <FavoriteButton favorite={{
+        kind: "corporation", id: selectedId, label: profile?.name ?? report?.corporation_name ?? "Corporation " + selectedId,
+      }} />}</div><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{corporationLastActive(report)}</dd></div></dl><p className="result-card-note">Timezone, typical activity, and last active use all retained public J-space observations.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />
@@ -1511,7 +1523,10 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   const lastActive = report?.activity_profile?.last_active_at;
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
+    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><div className="favorite-title"><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1>
+      {(profile?.name || report) && <FavoriteButton favorite={{
+        kind: "character", id: selectedId, label: profile?.name ?? report?.character_name ?? "Character " + selectedId,
+      }} />}</div><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} employment={employment} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /></aside></div></div>}
     <SiteFooter />
@@ -1601,8 +1616,18 @@ function LiveActivityView({ setup }: { setup: SetupStatus }) {
   </main>;
 }
 
+function FavoritesView() {
+  const [query, setQuery] = useState("");
+  return <main className="app-shell">
+    <SearchHeader query={query} onQueryChange={setQuery} />
+    <FavoritesContent />
+    <SiteFooter />
+  </main>;
+}
+
 function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
   const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
+  if (parameters.has("favorites")) return <FavoritesView />;
   if (parameters.has("live")) return <LiveActivityView setup={setup} />;
   if (parameters.has("character")) {
     const characterId = Number(parameters.get("character")) || null;

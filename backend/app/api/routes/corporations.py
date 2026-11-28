@@ -385,6 +385,34 @@ def corporation_combat_profile(corporation_id: int, response: Response) -> dict[
     }
 
 
+def load_corporation_residency_rows(cursor: Any, corporation_ids: list[int], ruleset_id: str):
+    """Read the published occupancy rows shared by reports and Favorites."""
+    cursor.execute(
+        """SELECT score.corporation_id,corporation.name,score.score,score.confidence,
+                  score.feature_breakdown,score.computed_at,
+                  corporation.alliance_id,alliance.name,score.config_version,
+                  system.solar_system_id,system.j_name
+           FROM corp_residency_scores AS score
+           JOIN wormhole_systems AS system USING(solar_system_id)
+           LEFT JOIN corporations AS corporation USING(corporation_id)
+           LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
+           WHERE score.corporation_id=ANY(%s) AND score.ruleset_id=%s
+             AND system.residency_inference_allowed
+             AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
+               IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
+                   'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
+             AND score.feature_breakdown->>'disposition'
+               IN ('resident_candidate','potential_resident')
+             AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer,0) >= 3
+               OR score.feature_breakdown->'evidence'->>'algorithm'
+                 IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
+                     'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
+           ORDER BY score.score DESC,system.j_name""",
+        (corporation_ids, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version),
+    )
+    return cursor.fetchall()
+
+
 @router.get("/corporations/{corporation_id}")
 def corporation_report(corporation_id: int, response: Response) -> dict[str, Any]:
     """Reverse the published active projection in one consistent local snapshot."""
@@ -404,30 +432,7 @@ def corporation_report(corporation_id: int, response: Response) -> dict[str, Any
             (corporation_id,),
         )
         identity = cursor.fetchone()
-        cursor.execute(
-            """SELECT score.corporation_id,corporation.name,score.score,score.confidence,
-                      score.feature_breakdown,score.computed_at,
-                      corporation.alliance_id,alliance.name,score.config_version,
-                      system.solar_system_id,system.j_name
-               FROM corp_residency_scores AS score
-               JOIN wormhole_systems AS system USING(solar_system_id)
-               LEFT JOIN corporations AS corporation USING(corporation_id)
-               LEFT JOIN alliances AS alliance ON alliance.alliance_id=corporation.alliance_id
-               WHERE score.corporation_id=%s AND score.ruleset_id=%s
-                 AND system.residency_inference_allowed
-                 AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
-                   IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                       'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
-                 AND score.feature_breakdown->>'disposition'
-                   IN ('resident_candidate','potential_resident')
-                 AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer,0) >= 3
-                   OR score.feature_breakdown->'evidence'->>'algorithm'
-                     IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                         'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
-               ORDER BY score.score DESC,system.j_name""",
-            (corporation_id, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version),
-        )
-        score_rows = cursor.fetchall()
+        score_rows = load_corporation_residency_rows(cursor, [corporation_id], ruleset_id)
         current: list[dict[str, Any]] = []
         potential: list[dict[str, Any]] = []
         for row in score_rows:

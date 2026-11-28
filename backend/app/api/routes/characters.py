@@ -22,6 +22,7 @@ SEARCH_LIMIT = 20
 RECENT_ACTIVITY_LIMIT = 24
 ACTIVITY_PROFILE_DAYS = 90
 MIN_SHARED_FRIEND_KILLMAILS = 10
+_IDENTITY_TTL = timedelta(minutes=10)
 _identity_cache: dict[tuple[int, bool], tuple[datetime, Any]] = {}
 _identity_lock = Lock()
 
@@ -142,7 +143,7 @@ def _cached_esi(character_id: int, *, history: bool) -> tuple[Any | None, str]:
     now = datetime.now(UTC)
     with _identity_lock:
         cached = _identity_cache.get(key)
-        if cached and now - cached[0] < timedelta(minutes=10):
+        if cached and now - cached[0] < _IDENTITY_TTL:
             return cached[1], "fresh"
     try:
         payload = esi_client.get_public_character(character_id, history=history).payload
@@ -157,6 +158,19 @@ def _cached_esi(character_id: int, *, history: bool) -> tuple[Any | None, str]:
     with _identity_lock:
         _identity_cache[key] = (now, payload)
     return payload, "fresh"
+
+
+def cached_character_corporations(character_ids: list[int], now: datetime) -> dict[int, int]:
+    """Find fresh public affiliations without contacting ESI."""
+    affiliations = {}
+    with _identity_lock:
+        for character_id in character_ids:
+            cached = _identity_cache.get((character_id, False))
+            if cached and now - cached[0] < _IDENTITY_TTL:
+                corporation_id = cached[1].get("corporation_id")
+                if type(corporation_id) is int and corporation_id > 0:
+                    affiliations[character_id] = corporation_id
+    return affiliations
 
 
 @router.get("/characters/{character_id}/profile")
