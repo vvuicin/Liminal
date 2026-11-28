@@ -2,6 +2,7 @@ import { createContext, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode
 
 import { FavoriteButton, FavoritesContent, FavoritesProvider } from "./Favorites";
 import { UpdateNotice } from "./updates";
+import { groupPastResidents } from "./past-residents";
 
 type SetupStatus = {
   phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
@@ -1273,13 +1274,14 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
     ...report.current_resident_systems.map((entry) => ({ entry, kind: "resident" as const })),
     ...report.potential_resident_systems.map((entry) => ({ entry, kind: "potential" as const })),
   ];
+  const pastResidents = groupPastResidents(report.past_resident_systems, report.possible_past_resident_systems,
+    (entry) => entry.solar_system_id, occupancy.map(({ entry }) => entry.solar_system_id));
   return <div className="report-main corporation-report-sections">
     <p className="corporation-report-note">Residency uses the published System Search assessment. Observed J-space combat may be absent, especially for quiet holding corporations.</p>
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{occupancy.length} OBSERVED</span></div>
       {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides" className="residency-results">{occupancy.map(({ entry, kind }) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}</section>
-    <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{report.past_resident_systems.length} RECORDED</span></div>
-      {report.past_resident_systems.length ? <ResultGrid count={report.past_resident_systems.length} label="Previously resided" className="residency-results">{report.past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
-    {report.possible_past_resident_systems.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_resident_systems.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_resident_systems.length} label="Possible past residents" className="residency-results">{report.possible_past_resident_systems.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid></section>}
+    <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{pastResidents.count} RECORDED</span></div>
+      {pastResidents.count ? <ResultGrid count={pastResidents.count} label="Previously resided" className="residency-results">{pastResidents.confirmed.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}{pastResidents.possible.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
     <div className="corporation-top-activity"><CorporationTopPilotsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     <CorporationFriendsSection profile={report.activity_profile} />
     {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
@@ -1642,6 +1644,13 @@ function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSear
   return <SystemSearchView key={system ?? "landing"} setup={setup} initialSystem={system} />;
 }
 
+function SystemPastResidentsSection({ report }: { report: SystemReport }) {
+  const pastResidents = groupPastResidents(report.past_residents, report.possible_past_residents,
+    (entry) => entry.corporation_id,
+    [...report.current_likely_residents, ...report.potential_residents].map((entry) => entry.corporation_id));
+  return (<section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.count} RECORDED</span></div>{pastResidents.count ? <ResultGrid count={pastResidents.count} label="Past residents" className="residency-results">{pastResidents.confirmed.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}{pastResidents.possible.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>);
+}
+
 function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: SetupStatus; initialSystem?: string | null }) {
   const initialSystem = routedSystem === undefined
     ? (typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("system") : null)
@@ -1714,7 +1723,6 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
     ...displayedPotentialResidents.map((candidate) => ({ candidate, kind: "potential" as const })),
   ];
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
-  const pastResidents = report?.past_residents ?? [];
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
   const showReportHeader = Boolean(report || initialSystem);
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
@@ -1727,8 +1735,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
       <div className="report-layout system-results-layout">
         <div className="report-main">
           <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy" className="residency-results">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
-          <section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.length} RECORDED</span></div>{pastResidents.length ? <ResultGrid count={pastResidents.length} label="Past residents" className="residency-results">{pastResidents.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>
-          {report.possible_past_residents.length > 0 && <section className="section-block history"><div className="section-heading"><div><h2>Possible past residents</h2></div><span>{report.possible_past_residents.length} POSSIBLE</span></div><ResultGrid count={report.possible_past_residents.length} label="Possible past residents" className="residency-results">{report.possible_past_residents.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid></section>}
+          <SystemPastResidentsSection report={report} />
         </div>
         <aside className="report-sidebar" aria-label="Activity feeds">
           <RecentInteractionsSection interactions={report.recent_interactions} asOf={report.recent_interactions_as_of} systemName={report.system.j_name} regionName={report.reference?.region_name} />
@@ -1744,7 +1751,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
 export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
-  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterSearchView, SearchResultsView, SystemSearchView,
+  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterSearchView, SearchResultsView, SystemSearchView, SystemPastResidentsSection,
   resolveSubmittedSearch,
   ReadyApp, HeaderUpdateStatus, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,
