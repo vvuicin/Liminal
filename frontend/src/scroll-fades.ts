@@ -77,11 +77,19 @@ export function installScrollFades(root: HTMLElement) {
       };
       scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean);
       if (scrim.hidden) continue;
+      const bounds = node.getBoundingClientRect();
+      const borderWidth = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+      const borderHeight = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+      const gutterWidth = Math.max(0, node.offsetWidth - node.clientWidth - Math.round(borderWidth));
+      const gutterHeight = Math.max(0, node.offsetHeight - node.clientHeight - Math.round(borderHeight));
       Object.assign(scrim.style, {
         // Absolute coordinates are in the scrollable content plane. Compensating
         // for scroll keeps the overlay at the viewport edge, inside its mask.
         left: `${node.scrollLeft}px`, top: `${node.scrollTop}px`,
-        width: `${node.clientWidth}px`, height: `${node.clientHeight}px`,
+        // Preserve fractional bounds without letting a percentage-sized overlay
+        // expand the scroll range at its old scroll offset during a resize.
+        width: `${bounds.width - borderWidth - gutterWidth}px`,
+        height: `${bounds.height - borderHeight - gutterHeight}px`,
       });
       for (const [edge, visible] of Object.entries(edges)) scrim.classList.toggle(`fade-${edge}`, visible);
     }

@@ -55,8 +55,9 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       if (!custom) return;
       const padding = parseFloat(getComputedStyle(viewport).paddingRight);
       thumbHeight = Math.max(12, Math.min(120, 120 * viewport.clientHeight / viewport.scrollHeight));
-      Object.assign(rail.style, { top: `${viewport.scrollTop + (viewport.clientHeight - 120) / 2}px`,
-        left: `${viewport.scrollLeft + viewport.clientWidth - padding / 2 - 4}px` });
+      // Resolve the center in CSS so fractional grid widths/heights are preserved.
+      Object.assign(rail.style, { top: `calc(50% - 60px + ${viewport.scrollTop}px)`,
+        left: `calc(100% - ${padding / 2 + 4}px + ${viewport.scrollLeft}px)` });
       Object.assign(thumb.style, { height: `${thumbHeight}px`,
         transform: `translateY(${(120 - thumbHeight) * viewport.scrollTop / maximum()}px)` });
       rail.setAttribute("aria-valuemin", "0");
