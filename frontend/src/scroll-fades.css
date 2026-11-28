@@ -1,0 +1,12 @@
+:root { --scroll-fade-depth: 49px; --scroll-fade-color: #000; }
+.scroll-fade-layer, .scroll-fade-layer * { pointer-events: none; }
+.scroll-fade-viewport { position: fixed; z-index: 100; overflow: hidden; }
+.scroll-fade-edge { display: none; position: absolute; }
+.scroll-fade-top, .scroll-fade-bottom { left: 0; right: 0; height: min(var(--scroll-fade-depth), 25%); }
+.scroll-fade-left, .scroll-fade-right { top: 0; bottom: 0; width: min(var(--scroll-fade-depth), 25%); }
+.scroll-fade-top { top: 0; background: linear-gradient(to bottom, var(--scroll-fade-color), transparent); }
+.scroll-fade-bottom { bottom: 0; background: linear-gradient(to top, var(--scroll-fade-color), transparent); }
+.scroll-fade-left { left: 0; background: linear-gradient(to right, var(--scroll-fade-color), transparent); }
+.scroll-fade-right { right: 0; background: linear-gradient(to left, var(--scroll-fade-color), transparent); }
+.fade-top .scroll-fade-top, .fade-bottom .scroll-fade-bottom,
+.fade-left .scroll-fade-left, .fade-right .scroll-fade-right { display: block; }
