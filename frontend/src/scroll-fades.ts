@@ -1,4 +1,5 @@
 import { createViewportScrollbar } from "./viewport-scrollbar";
+import { viewportEdgeOpacity } from "./viewport-edge-opacity";
 
 /** Figma's clipping scrim, shared by every actual scroll viewport. */
 export function installScrollFades(root: HTMLElement) {
@@ -77,13 +78,11 @@ export function installScrollFades(root: HTMLElement) {
         ? node.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
         : node.clientWidth;
       const edges = {
-        top: vertical && node.scrollTop > 1,
-        bottom: vertical && node.scrollHeight - node.clientHeight - node.scrollTop > 1,
-        left: horizontal && (rtl ? node.scrollWidth - horizontalViewport + node.scrollLeft > 1 : node.scrollLeft > 1),
-        right: horizontal && (rtl ? node.scrollLeft < -1 : node.scrollWidth - horizontalViewport - node.scrollLeft > 1),
+        top: vertical && node.scrollTop > 0.01,
+        bottom: vertical && node.scrollHeight - node.clientHeight - node.scrollTop > 0.01,
+        left: horizontal && (rtl ? node.scrollWidth - horizontalViewport + node.scrollLeft > 0.01 : node.scrollLeft > 0.01),
+        right: horizontal && (rtl ? node.scrollLeft < -0.01 : node.scrollWidth - horizontalViewport - node.scrollLeft > 0.01),
       };
-      scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean);
-      if (scrim.hidden) continue;
       const bounds = node.getBoundingClientRect();
       const borderWidth = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
       const borderHeight = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
@@ -91,6 +90,18 @@ export function installScrollFades(root: HTMLElement) {
       const gutterHeight = Math.max(0, node.offsetHeight - node.clientHeight - Math.round(borderHeight));
       const width = bounds.width - borderWidth - gutterWidth;
       const height = bounds.height - borderHeight - gutterHeight;
+      const top = bounds.top + parseFloat(style.borderTopWidth);
+      const left = bounds.left + parseFloat(style.borderLeftWidth) + (rtl ? gutterWidth : 0);
+      const opacity = viewportEdgeOpacity(node, { top, left, bottom: top + height, right: left + width }, edges, {
+        top: parseFloat(style.paddingTop), bottom: parseFloat(style.paddingBottom),
+        left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight),
+      }, rtl);
+      for (const [edge, alpha] of Object.entries(opacity)) {
+        scrim.style.setProperty(`--scroll-fade-${edge}-opacity`, String(alpha));
+        scrim.classList.toggle(`fade-${edge}`, alpha > 0);
+      }
+      scrim.hidden = !node.getClientRects().length || !Object.values(opacity).some(alpha => alpha > 0);
+      if (scrim.hidden) continue;
       Object.assign(layer.style, {
         left: rtl ? "auto" : "0px", right: rtl ? "0px" : "auto",
         width: `${node.scrollWidth - node.clientWidth + width}px`,
@@ -105,7 +116,6 @@ export function installScrollFades(root: HTMLElement) {
         width: `${width}px`, height: `${height}px`,
       });
       layer.hidden = false;
-      for (const [edge, visible] of Object.entries(edges)) scrim.classList.toggle(`fade-${edge}`, visible);
     }
   }
   const mutations = new MutationObserver(records => {
