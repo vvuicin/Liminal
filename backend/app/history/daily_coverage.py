@@ -48,15 +48,14 @@ def reconciliation_days(
                 and (
                     row["coverage_source"] == "zkill_history"
                     or (today - day).days <= 7
-                    or (
-                        row["source_total"] is not None
-                        and key in totals
-                        and row["source_total"] != totals[key]
-                    )
                 )
             )
         ):
             days.append(day)
+    # Put missing recent days ahead of older corrections. EVE Ref's archived
+    # count and zKillboard's current count are different source snapshots;
+    # their mismatch alone does not establish a changed day.
+    days.reverse()
     return days
 
 
