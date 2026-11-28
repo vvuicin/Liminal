@@ -291,6 +291,92 @@ def test_bad_old_file_does_not_block_newer_day_and_remains_retryable(db, monkeyp
         assert q.fetchone() == (date(2026, 7, 14), True)
 
 
+def test_recent_scope_skips_prior_corrections_and_preserves_totals_baseline(db, monkeypatch):
+    from app.history import daily_coverage
+    from app.importers.r2z2 import mark_archive_completed
+
+    old, yesterday = date(2026, 9, 1), date(2026, 11, 27)
+    with db.cursor() as q:
+        q.execute("""INSERT INTO archive_import_runs(day,source_url,status)
+                     VALUES (%s,'test','completed'),(%s,'test','completed')""",
+                  (old, date(2026, 11, 26)))
+        q.execute("""UPDATE daily_reconciliation_state SET completed_through=%s,
+                     source_totals=%s::jsonb WHERE singleton""",
+                  (date(2026, 11, 25), json.dumps({"20260901": 100})))
+    db.commit()
+    monkeypatch.setattr(daily_coverage, "public_history_cutoff", lambda db: old)
+    monkeypatch.setattr(daily_coverage, "history_totals", lambda: {"20260901": 101})
+    monkeypatch.setattr(daily_coverage, "reconcile_archive_coverage", lambda db: None)
+    monkeypatch.setattr(daily_coverage, "aggregate_day", lambda db, day: None)
+    monkeypatch.setattr(live, "refresh_history_after_archive_catchup", lambda *a, **kw: None)
+    imported = []
+
+    def import_day(connection, systems, day, **kwargs):
+        imported.append(day)
+        mark_archive_completed(connection, day, "test", source_total=0)
+        return 0
+
+    monkeypatch.setattr(live, "import_day", import_day)
+    assert daily_coverage.reconcile_completed_days(
+        db, {31000005}, today=date(2026, 11, 28), scope="recent")
+    assert imported == [yesterday]
+    with db.cursor() as q:
+        q.execute("""SELECT completed_through,source_totals,retry_required
+                     FROM daily_reconciliation_state WHERE singleton""")
+        assert q.fetchone() == (yesterday, {"20260901": 100}, False)
+
+
+def test_historical_error_does_not_trigger_recent_retry(db, monkeypatch):
+    from app.history import daily_coverage
+
+    old, yesterday = date(2026, 9, 1), date(2026, 11, 27)
+    with db.cursor() as q:
+        q.execute("""INSERT INTO archive_import_runs(day,source_url,status)
+                     VALUES (%s,'test','completed'),(%s,'test','completed')""",
+                  (old, yesterday))
+        q.execute("""UPDATE daily_reconciliation_state SET completed_through=%s,
+                     source_totals=%s::jsonb WHERE singleton""",
+                  (yesterday, json.dumps({"20260901": 100})))
+    db.commit()
+    monkeypatch.setattr(daily_coverage, "public_history_cutoff", lambda db: old)
+    monkeypatch.setattr(daily_coverage, "history_totals", lambda: {"20260901": 101})
+    monkeypatch.setattr(daily_coverage, "reconcile_archive_coverage", lambda db: None)
+    monkeypatch.setattr(live, "refresh_history_after_archive_catchup", lambda *a, **kw: None)
+    monkeypatch.setattr(daily_coverage, "aggregate_day", lambda db, day: None)
+
+    def fail_old(connection, systems, day, **kwargs):
+        if day == old:
+            raise ValueError("damaged old archive")
+        return 0
+
+    monkeypatch.setattr(live, "import_day", fail_old)
+    assert not daily_coverage.reconcile_completed_days(
+        db, {31000005}, today=date(2026, 11, 28), scope="historical")
+    with db.cursor() as q:
+        q.execute("""SELECT completed_through,retry_required,historical_checked_on,
+                            historical_finished_on
+                     FROM daily_reconciliation_state WHERE singleton""")
+        assert q.fetchone() == (yesterday, False, date(2026, 11, 28), None)
+
+
+def test_unpublished_recent_day_does_not_refresh_history(db, monkeypatch):
+    from app.history import daily_coverage
+
+    monkeypatch.setattr(daily_coverage, "public_history_cutoff",
+                        lambda db: date(2026, 7, 13))
+    monkeypatch.setattr(daily_coverage, "history_totals", lambda: {})
+    monkeypatch.setattr(daily_coverage, "reconcile_archive_coverage", lambda db: None)
+    monkeypatch.setattr(live, "import_day", lambda *a, **kw: (_ for _ in ()).throw(
+        HTTPError("test", 404, "unpublished", {}, None)))
+    refreshed = []
+    monkeypatch.setattr(live, "refresh_history_after_archive_catchup",
+                        lambda *a, **kw: refreshed.append(True))
+    assert not daily_coverage.reconcile_completed_days(
+        db, {31000005}, today=date(2026, 7, 15),
+        lookback_days=2, scope="recent")
+    assert refreshed == []
+
+
 def test_projection_writer_waits_before_loading_its_snapshot(
     db, reconciliation_url, monkeypatch
 ):

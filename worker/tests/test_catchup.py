@@ -88,3 +88,29 @@ def test_retryable_old_gap_retries_even_if_latest_day_is_covered():
         retry_required=True,
         launch=lambda: Process(),
     )
+
+
+def test_historical_pass_waits_for_recent_and_live_currency():
+    from catchup import historical_due
+
+    now = datetime(2026, 11, 28, 4, tzinfo=UTC)
+    assert not historical_due(now=now, completed_through=date(2026, 11, 26),
+                              retry_required=False, live_current=True,
+                              checked_on=None)
+    assert not historical_due(now=now, completed_through=date(2026, 11, 27),
+                              retry_required=False, live_current=False,
+                              checked_on=None)
+    assert historical_due(now=now, completed_through=date(2026, 11, 27),
+                          retry_required=False, live_current=True,
+                          checked_on=None)
+
+
+def test_historical_pass_does_not_repeat_today_or_interrupt_recent_retry():
+    from catchup import historical_due
+
+    now = datetime(2026, 11, 28, 4, tzinfo=UTC)
+    base = dict(now=now, completed_through=date(2026, 11, 27),
+                live_current=True)
+    assert not historical_due(**base, retry_required=True, checked_on=None)
+    assert not historical_due(**base, retry_required=False,
+                              checked_on=date(2026, 11, 28))

@@ -179,6 +179,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("live", "catchup"))
     parser.add_argument("--lookback-days", type=int, default=90)
+    parser.add_argument("--scope", choices=("full", "recent", "historical"), default="full")
     args = parser.parse_args()
     with psycopg2.connect(os.environ["DATABASE_URL"]) as db, db.cursor() as cursor:
         cursor.execute("SELECT solar_system_id FROM wormhole_systems")
@@ -190,8 +191,9 @@ def main() -> None:
         return
     today = datetime.now(UTC).date()
     from app.history.daily_coverage import reconcile_completed_days
-    if not reconcile_completed_days(db, jspace_ids, today=today, lookback_days=args.lookback_days):
-        raise SystemExit("The latest completed UTC day is not yet available; catch-up will retry")
+    if not reconcile_completed_days(db, jspace_ids, today=today,
+                                    lookback_days=args.lookback_days, scope=args.scope):
+        raise SystemExit(f"{args.scope} reconciliation was incomplete")
 
 
 if __name__ == "__main__":

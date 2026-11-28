@@ -1,7 +1,7 @@
 """Candidate history rebuilds preserve the last public view until verified."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 import os
 
 import psycopg2
@@ -12,6 +12,27 @@ from app.history import replay
 from app.history.source_revisions import record_source_change
 from app.cli.rebuild_history_ruleset import run_once
 from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG
+
+
+def test_watch_waits_for_live_and_recent_archive_recovery() -> None:
+    from app.cli.rebuild_history_ruleset import replay_watch_ready
+
+    now = datetime(2026, 11, 28, 4, tzinfo=UTC)
+    assert not replay_watch_ready(now=now, completed_through=date(2026, 11, 27),
+                                  retry_required=False, live_phase="updating",
+                                  archive_phase="current", historical_finished_on=now.date())
+    assert not replay_watch_ready(now=now, completed_through=date(2026, 11, 26),
+                                  retry_required=False, live_phase="current",
+                                  archive_phase="current", historical_finished_on=now.date())
+    assert not replay_watch_ready(now=now, completed_through=date(2026, 11, 27),
+                                  retry_required=False, live_phase="current",
+                                  archive_phase="updating", historical_finished_on=now.date())
+    assert not replay_watch_ready(now=now, completed_through=date(2026, 11, 27),
+                                  retry_required=False, live_phase="current",
+                                  archive_phase="current", historical_finished_on=None)
+    assert replay_watch_ready(now=now, completed_through=date(2026, 11, 27),
+                              retry_required=False, live_phase="current",
+                              archive_phase="current", historical_finished_on=now.date())
 
 
 def test_rule_fingerprint_changes_with_threshold_and_is_stable() -> None:

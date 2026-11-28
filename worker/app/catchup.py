@@ -9,6 +9,21 @@ from subprocess import TimeoutExpired
 from typing import Any
 
 
+def historical_due(
+    *, now: datetime, completed_through: date | None,
+    retry_required: bool, live_current: bool, checked_on: date | None,
+) -> bool:
+    """Permit slow corrections only after the recent archive and live feed are current."""
+    return (
+        now.hour >= 4
+        and completed_through is not None
+        and completed_through >= now.date() - timedelta(days=1)
+        and not retry_required
+        and live_current
+        and (checked_on is None or checked_on < now.date())
+    )
+
+
 @dataclass
 class CatchupSupervisor:
     process: Any = None

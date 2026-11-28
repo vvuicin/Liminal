@@ -9,11 +9,12 @@ from datetime import UTC, datetime
 
 import psycopg2
 
-from catchup import CatchupSupervisor
+from catchup import CatchupSupervisor, historical_due
 
 from app.esi.client import EsiCircuitOpen, EsiClient
 from app.identity.resolver import BulkNameResolver, PostgresResolutionRepository
 from app.observability.metrics import collect_operational_metrics
+from app.setup.catchup_status import load_database_catchup_status
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -63,6 +64,8 @@ signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
 last_housekeeping_minute: int | None = None
 catchup_supervisor = CatchupSupervisor()
+historical_process: subprocess.Popen | None = None
+next_historical_attempt_at = 0.0
 last_catchup_check_minute = None
 last_maintenance_day = None
 last_reference_day = None
@@ -104,13 +107,36 @@ while running:
     if now.minute != last_catchup_check_minute:
         last_catchup_check_minute = now.minute
         try:
-            with psycopg2.connect(os.environ["DATABASE_URL"]) as connection, connection.cursor() as cursor:
-                cursor.execute('SELECT completed_through,retry_required FROM daily_reconciliation_state WHERE singleton')
-                completed_through,retry_required = cursor.fetchone()
-            catchup_supervisor.tick(now=now,monotonic=monotonic_now,completed_through=completed_through,retry_required=retry_required,
-                launch=lambda: subprocess.Popen(
-                    ["python", "-m", "app.cli.run_live_ingestion", "catchup", "--lookback-days", "90"],
-                    env=os.environ.copy()))
+            with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute('''SELECT completed_through,retry_required,historical_checked_on
+                                      FROM daily_reconciliation_state WHERE singleton''')
+                    completed_through, retry_required, historical_checked_on = cursor.fetchone()
+                live_current = load_database_catchup_status(connection).live_phase == "current"
+            history_running = historical_process is not None and historical_process.poll() is None
+            if not history_running:
+                catchup_supervisor.tick(
+                    now=now, monotonic=monotonic_now,
+                    completed_through=completed_through, retry_required=retry_required,
+                    launch=lambda: subprocess.Popen(
+                        ["python", "-m", "app.cli.run_live_ingestion", "catchup",
+                         "--lookback-days", "90", "--scope", "recent"],
+                        env=os.environ.copy()),
+                )
+            recent_running = (catchup_supervisor.process is not None
+                              and catchup_supervisor.process.poll() is None)
+            if (not recent_running and not history_running
+                    and monotonic_now >= next_historical_attempt_at
+                    and historical_due(
+                        now=now, completed_through=completed_through,
+                        retry_required=retry_required, live_current=live_current,
+                        checked_on=historical_checked_on)):
+                historical_process = subprocess.Popen(
+                    ["python", "-m", "app.cli.run_live_ingestion", "catchup",
+                     "--lookback-days", "90", "--scope", "historical"],
+                    env=os.environ.copy(),
+                )
+                next_historical_attempt_at = monotonic_now + 600
         except Exception:
             logger.exception('Could not launch daily reconciliation')
     if now.hour >= 4 and last_reference_day != now.date() and (reference_process is None or reference_process.poll() is not None):
@@ -144,4 +170,11 @@ while running:
         )
     time.sleep(1)
 catchup_supervisor.stop()
+if historical_process is not None and historical_process.poll() is None:
+    historical_process.terminate()
+    try:
+        historical_process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        historical_process.kill()
+        historical_process.wait()
 logger.info("Liminal worker stopped")

@@ -114,3 +114,34 @@ def test_failed_recheck_is_retried_even_after_same_day_totals_baseline_advanced(
         'checked_at':datetime(2026,11,16,tzinfo=UTC),'error':'truncated updated archive'}}
     assert day in reconciliation_days(first=day,today=date(2026,11,16),completed=completed,
         totals={'20260713':3},previous_totals={'20260713':3})
+
+
+def test_startup_reconciles_only_missing_days_since_last_success():
+    from app.history.daily_coverage import reconciliation_days
+
+    today = date(2026, 11, 28)
+    completed = {
+        day: {"coverage_source": "everef", "source_total": 100,
+              "checked_at": None}
+        for day in (date(2026, 8, 28), date(2026, 11, 26))
+    }
+    assert reconciliation_days(
+        first=date(2026, 8, 28), today=today, completed=completed,
+        totals={"20260828": 101}, previous_totals={"20260828": 100},
+        scope="recent", completed_through=date(2026, 11, 25),
+    ) == [date(2026, 11, 27)]
+
+
+def test_background_rechecks_old_corrections_without_recent_gap():
+    from app.history.daily_coverage import reconciliation_days
+
+    old = date(2026, 8, 28)
+    result = reconciliation_days(
+        first=old, today=date(2026, 11, 28),
+        completed={old: {"coverage_source": "everef", "source_total": 100,
+                         "checked_at": None}},
+        totals={"20260828": 101}, previous_totals={"20260828": 100},
+        scope="historical", completed_through=date(2026, 11, 27),
+    )
+    assert old in result
+    assert date(2026, 11, 27) not in result

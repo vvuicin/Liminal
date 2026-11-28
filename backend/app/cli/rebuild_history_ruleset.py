@@ -7,6 +7,7 @@ import logging
 import os
 import signal
 import time
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg2
 
@@ -17,10 +18,41 @@ from app.history.replay import (
     rollback_ruleset,
 )
 from app.history.ruleset import target_ruleset_id
+from app.setup.catchup_status import load_database_catchup_status
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 running = True
+
+
+def replay_watch_ready(
+    *, now: datetime, completed_through: date | None,
+    retry_required: bool, live_phase: str, archive_phase: str,
+    historical_finished_on: date | None,
+) -> bool:
+    """Avoid rebuilding a candidate while sources are still recovering."""
+    expected = now.date() - timedelta(days=1 if now.hour >= 2 else 2)
+    return (
+        completed_through is not None and completed_through >= expected
+        and not retry_required and live_phase == "current"
+        and archive_phase == "current"
+        and historical_finished_on is not None
+        and historical_finished_on >= now.date()
+    )
+
+
+def watch_sources_ready(connection) -> bool:
+    with connection.cursor() as cursor:
+        cursor.execute("""SELECT completed_through,retry_required,historical_finished_on
+                       FROM daily_reconciliation_state WHERE singleton""")
+        completed_through, retry_required, historical_finished_on = cursor.fetchone()
+    status = load_database_catchup_status(connection)
+    return replay_watch_ready(
+        now=datetime.now(UTC), completed_through=completed_through,
+        retry_required=retry_required, live_phase=status.live_phase,
+        archive_phase=status.archive_phase,
+        historical_finished_on=historical_finished_on,
+    )
 
 
 def _stop(_signal: int, _frame: object) -> None:
@@ -74,6 +106,10 @@ def main() -> None:
                 return
         while running:
             try:
+                if args.watch and not watch_sources_ready(connection):
+                    connection.commit()
+                    time.sleep(args.interval_seconds)
+                    continue
                 result = run_once(connection, archive_count=args.archive_count)
                 if result.promoted:
                     logger.info(

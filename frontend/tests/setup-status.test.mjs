@@ -90,6 +90,16 @@ test("first installation hides search while database setup runs", () => {
   assert.doesNotMatch(html, /entity-search/);
 });
 
+test("live catch-up progress identifies global feed checks", () => {
+  const html = renderToStaticMarkup(React.createElement(HeaderUpdateStatus, {
+    setup: { candidate_ruleset: null, total_checkpoints: 0, completed_checkpoints: 0 },
+    status: { live_phase: "updating", archive_phase: "current",
+              live_completed: 100, live_total: 1000 },
+  }));
+  assert.match(html, /Checking live feed/);
+  assert.match(html, /100 \/ 1000 feed events checked/);
+});
+
 test("footer shows status, EVE identity, and About in that order", async () => {
   const footerHtml = renderToStaticMarkup(React.createElement(SiteFooter));
   assert.match(footerHtml, /Tranquility/);
@@ -198,7 +208,7 @@ test("header distinguishes live catch-up, archive work, delay and current state"
   const html = (status) => renderToStaticMarkup(React.createElement(HeaderUpdateStatus, { setup, status }));
   assert.match(html(null), /Checking live updates/);
   assert.equal(html(base), "");
-  assert.match(html({ ...base, phase: "updating", live_phase: "updating", live_completed: 50, live_total: 100 }), /Catching up recent activity[\s\S]*<progress[^>]*value="50"[^>]*max="100"/);
+  assert.match(html({ ...base, phase: "updating", live_phase: "updating", live_completed: 50, live_total: 100 }), /Checking live feed[\s\S]*<progress[^>]*value="50"[^>]*max="100"/);
   assert.match(html({ ...base, phase: "updating", archive_phase: "updating", archive_completed: 2, archive_total: 7 }), /Reconciling daily archives[\s\S]*2 \/ 7/);
   assert.match(html({ ...base, phase: "delayed", live_phase: "delayed" }), /Live updates delayed/);
 });

@@ -148,9 +148,9 @@ function HeaderUpdateStatus({ setup, status }: { setup: SetupStatus; status: Dat
   return <aside className="header-update" role="status" aria-live="polite" aria-label="Database update status">
     <strong>Updating database</strong>
     {live !== "current" && <div className="header-update-task">
-      <span>{status === null ? "Checking live updates" : live === "updating" ? "Catching up recent activity" : "Live updates delayed"}</span>
+      <span>{status === null ? "Checking live updates" : live === "updating" ? "Checking live feed" : "Live updates delayed"}</span>
       {live === "updating" && status && status.live_total > 0
-        ? <><span>{status.live_completed} / {status.live_total} events</span><progress value={status.live_completed} max={status.live_total} aria-label="Live events processed" /></>
+        ? <><span>{status.live_completed} / {status.live_total} feed events checked</span><progress value={status.live_completed} max={status.live_total} aria-label="Live feed events checked" /></>
         : <progress aria-label="Waiting for live source" />}
     </div>}
     {archive !== "current" && <div className="header-update-task">
