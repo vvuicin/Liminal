@@ -1,7 +1,10 @@
+import { createViewportScrollbar } from "./viewport-scrollbar";
+
 /** Figma's clipping scrim, shared by every actual scroll viewport. */
 export function installScrollFades(root: HTMLElement) {
   const targets = new Map<HTMLElement, HTMLDivElement>();
   const positioned = new Map<HTMLElement, string>();
+  const scrollbars = new Map<HTMLElement, ReturnType<typeof createViewportScrollbar>>();
   let frame = 0;
   let disposed = false;
   const observed = new Set<Element>();
@@ -15,7 +18,7 @@ export function installScrollFades(root: HTMLElement) {
   }
   function discover(node: Element) {
     if (!(node instanceof HTMLElement)) return;
-    if (node.closest(".scroll-fade-viewport")) return;
+    if (node.closest(".scroll-fade-viewport, .viewport-scrollbar")) return;
     const style = getComputedStyle(node);
     if (![style.overflowX, style.overflowY].some(value => /^(auto|scroll)$/.test(value))) return;
     if (!targets.has(node)) {
@@ -35,9 +38,10 @@ export function installScrollFades(root: HTMLElement) {
       // No external layer or separately rounded mask is involved.
       node.append(scrim);
       targets.set(node, scrim);
+      scrollbars.set(node, createViewportScrollbar(node, schedule));
       observe(node);
     }
-    for (const child of node.children) if (!child.classList.contains("scroll-fade-viewport")) observe(child);
+    for (const child of node.children) if (!child.matches(".scroll-fade-viewport, .viewport-scrollbar")) observe(child);
   }
   function scan() {
     root.querySelectorAll("*").forEach(discover);
@@ -52,9 +56,11 @@ export function installScrollFades(root: HTMLElement) {
         scrim.remove();
         targets.delete(node);
         positioned.delete(node);
+        scrollbars.get(node)?.remove(); scrollbars.delete(node);
         continue;
       }
       if (scrim.parentElement !== node) node.append(scrim);
+      scrollbars.get(node)?.update();
       const style = getComputedStyle(node);
       const vertical = /^(auto|scroll)$/.test(style.overflowY);
       const horizontal = /^(auto|scroll)$/.test(style.overflowX);
@@ -83,7 +89,7 @@ export function installScrollFades(root: HTMLElement) {
   const mutations = new MutationObserver(records => {
     let changed = false;
     for (const record of records) {
-      if (record.target instanceof Element && record.target.closest(".scroll-fade-viewport")) continue;
+      if (record.target instanceof Element && record.target.closest(".scroll-fade-viewport, .viewport-scrollbar")) continue;
       changed = true;
       if (record.type === "attributes") discover(record.target as Element);
       for (const added of record.addedNodes) if (added instanceof Element) {
@@ -102,6 +108,7 @@ export function installScrollFades(root: HTMLElement) {
     disposed = true;
     cancelAnimationFrame(frame); mutations.disconnect(); resize.disconnect();
     for (const scrim of targets.values()) scrim.remove();
+    for (const scrollbar of scrollbars.values()) scrollbar.remove();
     for (const [node, position] of positioned) node.style.position = position;
     document.removeEventListener("scroll", schedule, true);
     window.removeEventListener("resize", scan); root.removeEventListener("load", schedule, true);

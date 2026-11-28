@@ -24,7 +24,7 @@
 #root .report-sidebar .live-feed-list {
   padding: var(--viewport-padding);
 }
-/* Reserve a stable rail; the browser sizes and moves its thumb from the true content ratio. */
+/* Native fallback for horizontal scrolling and viewports shorter than the Figma rail. */
 #root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal) {
   scrollbar-gutter: stable;
   scrollbar-width: auto;
@@ -38,3 +38,13 @@
   #root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal) { scrollbar-color: auto; }
 }
 @media (max-width: 760px) { :root { --viewport-padding: 14px; } }
+
+/* The rail is an overlay centered in the viewport's right padding, not a native full-height bar. */
+#root [data-viewport-scrollbar] { scrollbar-width: none; scrollbar-gutter: auto; padding-right: var(--viewport-padding); }
+#root [data-viewport-scrollbar]::-webkit-scrollbar { display: none; }
+.viewport-scrollbar {
+  position: absolute; z-index: 2; width: 8px; height: 120px;
+  border-radius: 4px; background: var(--scrollbar-track); cursor: pointer; touch-action: none;
+}
+.viewport-scrollbar-thumb { display: block; width: 8px; border-radius: 4px; background: var(--scrollbar-thumb); }
+.viewport-scrollbar:focus-visible { outline: 1px solid var(--hud-ink); outline-offset: 3px; }
