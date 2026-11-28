@@ -1,6 +1,14 @@
-:root { --scroll-fade-depth: 49px; --scroll-fade-color: #000; }
+:root {
+  --scroll-fade-depth: 49px;
+  --scroll-fade-color: #000;
+  --scrollbar-size: 8px;
+  --scrollbar-radius: 4px;
+  --scrollbar-track: #1a1a1a;
+  --scrollbar-thumb: #c7c11d;
+  --viewport-padding: 20px;
+}
 .scroll-fade-layer, .scroll-fade-layer * { pointer-events: none; }
-.scroll-fade-viewport { position: fixed; z-index: 100; overflow: hidden; }
+.scroll-fade-viewport { position: fixed; z-index: 100; overflow: hidden; border-radius: 0; }
 .scroll-fade-edge { display: none; position: absolute; }
 .scroll-fade-top, .scroll-fade-bottom { left: 0; right: 0; height: min(var(--scroll-fade-depth), 25%); }
 .scroll-fade-left, .scroll-fade-right { top: 0; bottom: 0; width: min(var(--scroll-fade-depth), 25%); }
@@ -10,3 +18,23 @@
 .scroll-fade-right { right: 0; background: linear-gradient(to left, var(--scroll-fade-color), transparent); }
 .fade-top .scroll-fade-top, .fade-bottom .scroll-fade-bottom,
 .fade-left .scroll-fade-left, .fade-right .scroll-fade-right { display: block; }
+
+/* One inset for residency, rankings and feeds, including their scrolling states. */
+#root :is(.result-grid, .top-activity-list),
+#root .report-sidebar .live-feed-list {
+  padding: var(--viewport-padding);
+}
+/* Reserve a stable rail; the browser sizes and moves its thumb from the true content ratio. */
+#root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal) {
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+#root *::-webkit-scrollbar { width: var(--scrollbar-size); height: var(--scrollbar-size); }
+#root *::-webkit-scrollbar-track { background: var(--scrollbar-track); border-radius: var(--scrollbar-radius); }
+#root *::-webkit-scrollbar-thumb { border: 0; background: var(--scrollbar-thumb); border-radius: var(--scrollbar-radius); }
+#root *::-webkit-scrollbar-corner { background: transparent; }
+@supports selector(::-webkit-scrollbar) {
+  #root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal) { scrollbar-color: auto; }
+}
+@media (max-width: 760px) { :root { --viewport-padding: 14px; } }

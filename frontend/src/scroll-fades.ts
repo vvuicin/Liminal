@@ -53,18 +53,25 @@ export function installScrollFades(root: HTMLElement) {
       const style = getComputedStyle(node);
       const vertical = /^(auto|scroll)$/.test(style.overflowY);
       const horizontal = /^(auto|scroll)$/.test(style.overflowX);
+      // A reserved vertical gutter reduces clientWidth without extending Chromium's
+      // horizontal scroll range. Do not leave a false right-edge fade at the end.
+      const horizontalViewport = style.scrollbarGutter.includes("stable")
+        ? node.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+        : node.clientWidth;
       const edges = {
         top: vertical && node.scrollTop > 1,
         bottom: vertical && node.scrollHeight - node.clientHeight - node.scrollTop > 1,
         left: horizontal && node.scrollLeft > 1,
-        right: horizontal && node.scrollWidth - node.clientWidth - node.scrollLeft > 1,
+        right: horizontal && node.scrollWidth - horizontalViewport - node.scrollLeft > 1,
       };
       scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean)
         || Boolean(modal && !modal.contains(node)) || bounds.bottom <= 0 || bounds.top >= innerHeight;
       if (scrim.hidden) continue;
       Object.assign(scrim.style, {
         left: `${bounds.left + node.clientLeft}px`, top: `${bounds.top + node.clientTop}px`,
-        width: `${node.clientWidth}px`, height: `${node.clientHeight}px`, borderRadius: style.borderRadius,
+        // The scrim is rectangular: rounding it reveals clipped cards at its corners.
+        // clientWidth covers the entire content/padding box, leaving only the native rail clear.
+        width: `${node.clientWidth}px`, height: `${node.clientHeight}px`,
       });
       // Respect ancestor clipping (including panels inside a scrolling modal).
       let left = 0, right = 0, top = 0, bottom = 0;
