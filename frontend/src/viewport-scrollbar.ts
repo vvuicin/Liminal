@@ -19,8 +19,26 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
   rail.setAttribute("aria-label", `${viewport.getAttribute("aria-label") ?? "Content"} scrollbar`);
   let thumbHeight = 120;
   let dragging: { pointer: number; y: number; scroll: number } | null = null;
+  let hideTimer = 0;
+  let disposed = false;
+  const reveal = () => {
+    if (disposed || rail.hidden) return;
+    window.clearTimeout(hideTimer);
+    rail.classList.add("is-visible");
+    if (!dragging) hideTimer = window.setTimeout(() => {
+      rail.classList.remove("is-visible");
+      hideTimer = 0;
+    }, 1000);
+  };
+  const onScroll = () => reveal();
+  const onInput = (event: Event) => {
+    if (event.target instanceof Element && event.target.closest("[data-viewport-scrollbar]") === viewport) reveal();
+  };
+  viewport.addEventListener("scroll", onScroll, { passive: true });
+  viewport.addEventListener("wheel", onInput, { passive: true });
+  viewport.addEventListener("touchmove", onInput, { passive: true });
   const maximum = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-  const move = (value: number) => { viewport.scrollTop = Math.max(0, Math.min(maximum(), value)); schedule(); };
+  const move = (value: number) => { reveal(); viewport.scrollTop = Math.max(0, Math.min(maximum(), value)); schedule(); };
   // The rail is a sibling of the list, so route wheel input back to that list.
   rail.addEventListener("wheel", event => {
     event.preventDefault(); event.stopPropagation();
@@ -35,13 +53,14 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       move(fraction * maximum());
     }
     dragging = { pointer: event.pointerId, y: event.clientY, scroll: viewport.scrollTop };
+    reveal();
     rail.setPointerCapture(event.pointerId);
   });
   rail.addEventListener("pointermove", event => {
     if (!dragging || dragging.pointer !== event.pointerId) return;
     move(dragging.scroll + (event.clientY - dragging.y) * maximum() / Math.max(1, 120 - thumbHeight));
   });
-  const stop = () => { dragging = null; };
+  const stop = () => { dragging = null; reveal(); };
   rail.addEventListener("pointerup", stop);
   rail.addEventListener("pointercancel", stop);
   rail.addEventListener("lostpointercapture", stop);
@@ -62,7 +81,11 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       if (viewport.hasAttribute("data-viewport-scrollbar") !== custom) {
         viewport.toggleAttribute("data-viewport-scrollbar", custom); schedule();
       }
-      if (!custom) return;
+      if (!custom) {
+        window.clearTimeout(hideTimer);
+        rail.classList.remove("is-visible");
+        return;
+      }
       frame.update();
       const padding = parseFloat(getComputedStyle(viewport).paddingRight);
       thumbHeight = Math.max(12, Math.min(120, 120 * viewport.clientHeight / viewport.scrollHeight));
@@ -79,9 +102,14 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       rail.setAttribute("aria-valuemin", "0");
       rail.setAttribute("aria-valuemax", String(Math.round(maximum())));
       rail.setAttribute("aria-valuenow", String(Math.round(scroll)));
-      if (activePull) schedule();
+      if (activePull) { reveal(); schedule(); }
     },
     remove() {
+      disposed = true;
+      window.clearTimeout(hideTimer);
+      viewport.removeEventListener("scroll", onScroll);
+      viewport.removeEventListener("wheel", onInput);
+      viewport.removeEventListener("touchmove", onInput);
       frame.remove();
       rail.remove(); viewport.removeAttribute("data-viewport-scrollbar"); if (generatedId) viewport.removeAttribute("id");
     },

@@ -5,6 +5,8 @@
   --scrollbar-radius: 4px;
   --scrollbar-track: #1a1a1a;
   --scrollbar-thumb: #c7c11d;
+  --scrollbar-fade-in: 160ms;
+  --scrollbar-fade-out: 360ms;
   --viewport-padding: 20px;
 }
 .scroll-fade-layer { position: absolute; z-index: 2; top: 0; left: 0; pointer-events: none; }
@@ -50,7 +52,13 @@
 .viewport-scrollbar-frame { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; }
 .viewport-scrollbar {
   position: absolute; z-index: 2; width: 8px; height: 120px;
-  border-radius: 4px; background: var(--scrollbar-track); cursor: pointer; touch-action: none; pointer-events: auto;
+  border-radius: 4px; background: var(--scrollbar-track); cursor: pointer; touch-action: none;
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--scrollbar-fade-out) cubic-bezier(.22, 1, .36, 1);
 }
+.viewport-scrollbar.is-visible, .viewport-scrollbar:focus-visible { opacity: 1; pointer-events: auto; transition-duration: var(--scrollbar-fade-in); }
 .viewport-scrollbar-thumb { display: block; width: 8px; border-radius: 4px; background: var(--scrollbar-thumb); }
 .viewport-scrollbar:focus-visible { outline: 1px solid var(--hud-ink); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .viewport-scrollbar, .viewport-scrollbar.is-visible, .viewport-scrollbar:focus-visible { transition: none; }
+}
