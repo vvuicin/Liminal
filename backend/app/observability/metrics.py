@@ -98,3 +98,28 @@ def collect_operational_metrics(
     if esi_budget is not None:
         _snapshot(connection, "esi_error_budget", esi_budget, now)
     connection.commit()
+
+
+def start_ingestion_job(connection: Connection, job_name: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO ingestion_job_health(job_name,phase,started_at)
+            VALUES (%s,'running',clock_timestamp())
+            ON CONFLICT(job_name) DO UPDATE SET phase='running', started_at=EXCLUDED.started_at,
+                finished_at=NULL,next_retry_at=NULL
+        """, (job_name,))
+    connection.commit()
+
+
+def finish_ingestion_job(connection: Connection, job_name: str, *, phase: str,
+                         retry_seconds: int | None = None, failure_kind: str | None = None) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE ingestion_job_health
+            SET phase=%s, finished_at=clock_timestamp(),
+                last_success_at=CASE WHEN %s='current' THEN clock_timestamp() ELSE last_success_at END,
+                last_failure_kind=COALESCE(%s,last_failure_kind),
+                next_retry_at=clock_timestamp() + %s * INTERVAL '1 second'
+            WHERE job_name=%s
+        """, (phase, phase, failure_kind, retry_seconds, job_name))
+    connection.commit()

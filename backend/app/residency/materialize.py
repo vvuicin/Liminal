@@ -28,6 +28,7 @@ class MaterializationResult:
     as_of: date
     config_version: str
     written_scores: int
+    frozen: bool = False
 
 
 def refresh_corporation_residency_scores(
@@ -37,7 +38,7 @@ def refresh_corporation_residency_scores(
     config: ResidencyScoringConfig | None = None,
     computed_at: datetime | None = None,
     ruleset_id: str | None = None,
-    commit: bool = True,
+    commit: bool = True, lock_source: bool = True,
 ) -> MaterializationResult:
     """Replace one configuration's public score snapshot atomically.
 
@@ -48,14 +49,15 @@ def refresh_corporation_residency_scores(
     """
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     from app.residency.episode_store import lock_projection
-    lock_projection(connection,ruleset_id)
+    lock_projection(connection, ruleset_id, lock_source=lock_source)
     if config is None:
         from app.residency.episode_store import (
             refresh_episode_projection,
             uses_episode_model,
         )
         if uses_episode_model(connection, ruleset_id):
-            return refresh_episode_projection(connection, as_of=as_of, ruleset_id=ruleset_id, commit=commit)
+            return refresh_episode_projection(connection, as_of=as_of, ruleset_id=ruleset_id,
+                                              commit=commit, lock_source=lock_source)
         config = DEFAULT_RESIDENCY_CONFIG
     with connection.cursor() as cursor:
         if as_of is None:

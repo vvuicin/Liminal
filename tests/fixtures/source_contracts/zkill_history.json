@@ -1,8 +1,0 @@
-{
-  "documentation": "https://zkillboard.com/api/docs/",
-  "probed_at_utc": "2026-11-16",
-  "notes": "Sanitized schema examples from public history endpoints; never scoring evidence. Raw records are keyed by killmail ID and obtain hashes from the separate index.",
-  "index_shape": {"1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-  "totals_shape": {"20260713": 1},
-  "raw_shape": {"1": {"killmail_id": 1, "killmail_time": "2026-07-13T00:00:00Z", "solar_system_id": 1, "attackers": [], "victim": {"ship_type_id": 1}}}
-}

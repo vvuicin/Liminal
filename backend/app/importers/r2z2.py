@@ -30,6 +30,7 @@ DEFAULT_R2Z2_RATE_LIMIT_RETRIES = 20
 R2Z2_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
 R2Z2_SOURCE_MAX_REQUESTS_PER_SECOND = 15.0
 DEFAULT_R2Z2_REQUESTS_PER_SECOND = 10.0
+R2Z2_POLL_LOCK_ID = 673_913_109
 R2Z2_USER_AGENT = "Liminal/0.1 (+https://github.com/victorvuicin/liminal)"
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,7 @@ def _get_json(
 
 def fetch_sequence(get_json: Callable[[str], dict[str, Any]] = _get_json) -> int:
     sequence = get_json(f"{R2Z2_BASE_URL}/sequence.json").get("sequence")
-    if not isinstance(sequence, int) or sequence < 0:
+    if type(sequence) is not int or sequence < 0:
         raise ValueError("R2Z2 sequence response did not contain a non-negative integer")
     return sequence
 
@@ -166,7 +167,7 @@ def _record_cursor(connection: Connection, sequence: int) -> None:
     connection.commit()
 
 
-def _record_target(connection: Connection, sequence: int) -> None:
+def _record_target(connection: Connection, sequence: int) -> int:
     """Persist the checked source ceiling before consuming its events."""
     with connection.cursor() as cursor:
         cursor.execute(
@@ -183,11 +184,19 @@ def _record_target(connection: Connection, sequence: int) -> None:
                    WHEN ingestion_cursors.target_sequence IS NULL
                      OR ingestion_cursors.last_sequence>=ingestion_cursors.target_sequence
                    THEN now() ELSE ingestion_cursors.updated_at END,
-                 target_sequence=EXCLUDED.target_sequence,
-                 target_checked_at=EXCLUDED.target_checked_at""",
+                 target_regressed=EXCLUDED.target_sequence <
+                   GREATEST(ingestion_cursors.target_sequence,ingestion_cursors.last_sequence),
+                 target_sequence=GREATEST(EXCLUDED.target_sequence,ingestion_cursors.target_sequence,
+                                          ingestion_cursors.last_sequence),
+                 target_checked_at=CASE WHEN EXCLUDED.target_sequence >=
+                   GREATEST(ingestion_cursors.target_sequence,ingestion_cursors.last_sequence)
+                   THEN EXCLUDED.target_checked_at ELSE ingestion_cursors.target_checked_at END
+               RETURNING target_sequence""",
             (sequence - 1, sequence, sequence - 1),
         )
+        target = cursor.fetchone()[0]
     connection.commit()
+    return target
 
 
 def poll_once(
@@ -216,29 +225,52 @@ def _poll_once(
     get_json: Callable[[str], dict[str, Any]],
 ) -> int:
     latest = fetch_sequence(get_json)
-    previous = _cursor(connection)
-    start = latest if previous is None else previous + 1
-    _record_target(connection, latest)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(%s)", (R2Z2_POLL_LOCK_ID,))
+        acquired = cursor.fetchone()[0]
+    connection.commit()
+    if not acquired:
+        return 0
+    try:
+        previous = _cursor(connection)
+        start = latest if previous is None else previous + 1
+        latest = _record_target(connection, latest)
+        return _consume_sequences(connection, jspace_ids, start, latest, get_json)
+    finally:
+        connection.rollback()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_unlock(%s)", (R2Z2_POLL_LOCK_ID,))
+        connection.commit()
+
+
+def _consume_sequences(connection, jspace_ids, start, latest, get_json):
     accepted = 0
     for sequence in range(start, latest + 1):
         try:
             envelope = get_json(f"{R2Z2_BASE_URL}/{sequence}.json")
         except HTTPError as error:
             if error.code == 404:
-                logger.info("R2Z2 cursor caught up at sequence %s", sequence)
+                logger.info("R2Z2 sequence %s has not been published; preserving the cursor", sequence)
                 return accepted
             raise
         event = normalize(unwrap_event(envelope), jspace_ids)
         if event:
-            ingest(connection, [event], f"{R2Z2_BASE_URL}/{sequence}.json", source_name="r2z2")
+            ingest(connection, [event], f"{R2Z2_BASE_URL}/{sequence}.json",
+                   source_name="r2z2", commit=False)
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """INSERT INTO data_coverage_daily(solar_system_id,day,r2z2_count)
-                       VALUES (%s,%s,1) ON CONFLICT(solar_system_id,day)
-                       DO UPDATE SET r2z2_count=data_coverage_daily.r2z2_count + 1""",
-                    (event.solar_system_id, event.occurred_at.date()),
+                    """WITH first_live_observation AS (
+                           UPDATE killmails SET live_observed=TRUE
+                           WHERE killmail_id=%s AND occurred_at=%s AND
+                             COALESCE(live_observed, source_name='r2z2') IS FALSE
+                           RETURNING solar_system_id, (occurred_at AT TIME ZONE 'UTC')::date AS day
+                       )
+                       INSERT INTO data_coverage_daily(solar_system_id,day,r2z2_count)
+                       SELECT solar_system_id,day,1 FROM first_live_observation
+                       ON CONFLICT(solar_system_id,day) DO UPDATE SET
+                           r2z2_count=data_coverage_daily.r2z2_count + 1""",
+                    (event.killmail_id, event.occurred_at),
                 )
-            connection.commit()
             accepted += 1
         else:
             record_ingestion_result(
@@ -247,7 +279,6 @@ def _poll_once(
                 seen=1,
                 rejected=1,
             )
-            connection.commit()
         # Advance even for k-space events: they are intentionally out of scope,
         # not failures to be replayed forever.
         _record_cursor(connection, sequence)
@@ -277,7 +308,7 @@ def missing_archive_days(connection: Connection, *, today: date, lookback_days: 
 
 def mark_archive_completed(connection: Connection, day: date, source_url: str, *,
                            coverage_source: str = "everef", source_total: int | None = None,
-                           index_digest: str | None = None) -> None:
+                           index_digest: str | None = None, commit: bool = True) -> None:
     if coverage_source not in ("everef", "zkill_history"):
         raise ValueError("unknown coverage source")
     with connection.cursor() as cursor:
@@ -286,18 +317,20 @@ def mark_archive_completed(connection: Connection, day: date, source_url: str, *
         previous = cursor.fetchone()
         cursor.execute(
             """INSERT INTO archive_import_runs
-                 (day,source_url,status,completed_at,coverage_source,source_total,index_digest,checked_at)
-               VALUES (%s,%s,'completed',now(),%s,%s,%s,now())
+                 (day,source_url,status,completed_at,coverage_source,source_total,index_digest,checked_at,last_attempt_at)
+               VALUES (%s,%s,'completed',now(),%s,%s,%s,now(),clock_timestamp())
                ON CONFLICT(day) DO UPDATE SET source_url=EXCLUDED.source_url,
                  status='completed',completed_at=EXCLUDED.completed_at,error=NULL,
                  coverage_source=EXCLUDED.coverage_source,source_total=EXCLUDED.source_total,
-                 index_digest=EXCLUDED.index_digest,checked_at=EXCLUDED.checked_at""",
+                 index_digest=EXCLUDED.index_digest,checked_at=EXCLUDED.checked_at,
+                 last_attempt_at=EXCLUDED.last_attempt_at,attempt_phase=NULL""",
             (day, source_url, coverage_source, source_total, index_digest),
         )
         reconcile_archive_coverage(connection, days=(day,), cursor=cursor)
         if previous != ("completed", coverage_source, source_total, index_digest):
             record_source_change(connection, day, "everef_archive" if coverage_source == "everef" else "zkill_archive")
-    connection.commit()
+    if commit:
+        connection.commit()
 
 
 def reconcile_archive_coverage(connection: Connection, *, days: tuple[date, ...] | None = None,

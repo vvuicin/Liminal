@@ -6,11 +6,13 @@ import json
 import logging
 import tarfile
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from urllib.error import HTTPError, URLError
 
-from app.activity.aggregates import aggregate_day
+from app.activity.aggregates import adjacent_structure_days, aggregate_day
+from app.history.historical_corrections import BATCH_DAYS, BATCH_SECONDS, reconcile_historical
 from app.history.window import public_history_cutoff
-from app.importers.r2z2 import reconcile_archive_coverage
+from app.importers.r2z2 import _get_json, reconcile_archive_coverage
 from app.importers.zkill_history import history_totals
 
 logger = logging.getLogger(__name__)
@@ -71,9 +73,112 @@ def reconciliation_days(
     return days
 
 
+def _contiguous_through(db, first: date, target: date) -> date:
+    with db.cursor() as q:
+        q.execute("""
+            SELECT COALESCE(min(expected.day)::date - 1, %s::date)
+            FROM generate_series(%s::date, %s::date, '1 day') AS expected(day)
+            LEFT JOIN archive_import_runs a ON a.day=expected.day::date
+            WHERE a.status IS DISTINCT FROM 'completed'
+        """, (target, first, target))
+        return q.fetchone()[0]
+
+
+def _recent_repair(db, jspace_ids: set[int], today: date, lookback_days: int) -> bool:
+    from app.cli.run_live_ingestion import (
+        DailyArchiveUnpublished, import_day, refresh_history_after_archive_catchup,
+    )
+
+    target = today - timedelta(days=1)
+    cutoff = public_history_cutoff(db)
+    with db.cursor() as q:
+        q.execute("""
+            SELECT completed_through, history_refresh_required,
+                   (SELECT max(r.selected_days[cardinality(r.selected_days)])
+                    FROM historical_replay_runs r WHERE status='promoted')
+            FROM daily_reconciliation_state WHERE singleton
+        """)
+        previous, refresh_required, foundation_end = q.fetchone()
+        anchor = previous or foundation_end
+        first = anchor + timedelta(days=1) if anchor else today - timedelta(days=lookback_days)
+        if cutoff != date(1970, 1, 1) and anchor is not None:
+            first = max(first, cutoff)
+        q.execute("""
+            SELECT expected.day::date FROM generate_series(%s::date,%s::date,'1 day') AS expected(day)
+            LEFT JOIN archive_import_runs a ON a.day = expected.day::date
+            WHERE a.status IS DISTINCT FROM 'completed' ORDER BY expected.day DESC
+        """, (first, target))
+        days = [row[0] for row in q.fetchall()]
+        q.execute("""UPDATE daily_reconciliation_state SET
+            catchup_started_at=CASE WHEN %s > 0 THEN clock_timestamp() ELSE NULL END,
+            catchup_updated_at=clock_timestamp(), catchup_total=%s, catchup_processed=0
+            WHERE singleton""", (len(days), len(days)))
+    db.commit()
+
+    totals = None
+    totals_error = None
+
+    def source_totals():
+        nonlocal totals, totals_error
+        if totals is None and totals_error is None:
+            try:
+                totals = history_totals()
+            except (URLError, TimeoutError, ValueError) as error:
+                totals_error = error
+        if totals_error is not None:
+            raise totals_error
+        return totals
+
+    try:
+        for processed, day in enumerate(days, 1):
+            try:
+                count = import_day(db, jspace_ids, day, totals=source_totals, commit=False)
+            except DailyArchiveUnpublished:
+                logger.info("Complete daily sources have not published %s", day)
+                _record_catchup_progress(db, processed)
+                continue
+            except (URLError, TimeoutError, ValueError, OSError, EOFError, tarfile.TarError) as error:
+                logger.warning("Could not verify %s; the next pass will retry it: %s", day, error)
+                _record_catchup_progress(db, processed)
+                if isinstance(error, HTTPError) and error.code in (401, 403, 429):
+                    break
+                continue
+            for affected in sorted({day} | adjacent_structure_days(db, day, cutoff=cutoff)):
+                aggregate_day(db, affected, commit=False)
+            through = _contiguous_through(db, first, target)
+            with db.cursor() as q:
+                q.execute("""UPDATE daily_reconciliation_state SET
+                    completed_through=%s, retry_required=TRUE, history_refresh_required=TRUE,
+                    catchup_processed=%s, catchup_updated_at=clock_timestamp()
+                    WHERE singleton""", (through, processed))
+            db.commit()
+            refresh_required = True
+            logger.info("Verified %s (%s J-space events)", day, count)
+        through = _contiguous_through(db, first, target)
+        if refresh_required:
+            refresh_history_after_archive_catchup(db, as_of=today)
+        with db.cursor() as q:
+            q.execute("""UPDATE daily_reconciliation_state SET
+                completed_through=%s, retry_required=%s, history_refresh_required=FALSE,
+                catchup_started_at=NULL, catchup_updated_at=clock_timestamp(),
+                last_success_at=CASE WHEN %s THEN clock_timestamp() ELSE last_success_at END
+                WHERE singleton""", (through, through < target, through >= target))
+        db.commit()
+        return through >= target
+    except Exception:
+        db.rollback()
+        with db.cursor() as q:
+            q.execute("""UPDATE daily_reconciliation_state SET
+                retry_required=TRUE, catchup_started_at=NULL, catchup_updated_at=clock_timestamp()
+                WHERE singleton""")
+        db.commit()
+        raise
+
+
 def reconcile_completed_days(
     db, jspace_ids: set[int], *, today: date | None = None,
     lookback_days: int = 90, scope: str = "full",
+    batch_days: int = BATCH_DAYS, budget_seconds: int = BATCH_SECONDS,
 ) -> bool:
     from app.cli.run_live_ingestion import (
         import_day,
@@ -81,8 +186,8 @@ def reconcile_completed_days(
     )
 
     today = today or datetime.now(UTC).date()
-    if lookback_days < 1:
-        raise ValueError("lookback_days must be positive")
+    if min(lookback_days, batch_days, budget_seconds) < 1:
+        raise ValueError("Reconciliation limits must be positive")
     if scope not in ("full", "recent", "historical"):
         raise ValueError(f"Unknown reconciliation scope: {scope}")
     with db.cursor() as q:
@@ -92,11 +197,14 @@ def reconcile_completed_days(
     if not acquired:
         raise RuntimeError("Daily reconciliation is already running")
     try:
+        if scope == "recent":
+            return _recent_repair(db, jspace_ids, today, lookback_days)
         if scope == "historical":
-            with db.cursor() as q:
-                q.execute("""UPDATE daily_reconciliation_state
-                    SET historical_checked_on=%s WHERE singleton""", (today,))
-            db.commit()
+            return reconcile_historical(
+                db, jspace_ids, today=today, lookback_days=lookback_days,
+                batch_days=batch_days, budget_seconds=budget_seconds,
+                fetch_totals=lambda: history_totals(get_json=partial(_get_json, retry_limit=0)),
+            )
         cutoff = public_history_cutoff(db)
         first = (
             today - timedelta(days=lookback_days)
@@ -153,7 +261,7 @@ def reconcile_completed_days(
         imported_any = False
         for processed, day in enumerate(days, start=1):
             try:
-                count = import_day(db, jspace_ids, day, totals=totals or {})
+                count = import_day(db, jspace_ids, day, totals=totals)
             except HTTPError as error:
                 if error.code == 429 or error.code in (400, 401, 403):
                     raise
@@ -171,6 +279,7 @@ def reconcile_completed_days(
                 TimeoutError,
                 ValueError,
                 OSError,
+                EOFError,
                 tarfile.TarError,
             ) as error:
                 db.rollback()
@@ -195,19 +304,6 @@ def reconcile_completed_days(
         if imported_any:
             refresh_history_after_archive_catchup(db, as_of=today)
         with db.cursor() as q:
-            if scope == "historical":
-                retained = {
-                    key: total for key, total in (totals or {}).items()
-                    if first <= datetime.strptime(key, "%Y%m%d").date() < today
-                } if totals is not None else previous
-                q.execute("""UPDATE daily_reconciliation_state SET
-                    source_totals=%s::jsonb,
-                    historical_finished_on=%s,
-                    catchup_started_at=NULL,catchup_updated_at=clock_timestamp()
-                    WHERE singleton""", (json.dumps(retained),
-                                           today if not retryable_errors else None))
-                db.commit()
-                return not retryable_errors
             q.execute(
                 "SELECT EXISTS(SELECT 1 FROM archive_import_runs WHERE day=%s AND status='completed')",
                 (today - timedelta(days=1),),

@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/app/
+!backend/app/**
+!worker/
+!worker/app/
+!worker/app/**
+!worker/Dockerfile
+!worker/requirements.txt
+**/__pycache__/
+**/.pytest_cache/

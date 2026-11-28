@@ -20,13 +20,14 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 
 
-def lock_projection(connection, ruleset_id: str) -> None:
+def lock_projection(connection, ruleset_id: str, *, lock_source: bool = True) -> None:
     """Serialize snapshot replacements, including manual/worker catch-up races."""
     with connection.cursor() as cursor:
         # Same order as aggregation/ingestion. Certificates must not record a
         # revision written after their input snapshot was read.
         from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
-        cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
+        if lock_source:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cursor.execute("SELECT pg_advisory_xact_lock(673913109,hashtext(%s))",(ruleset_id,))
 
 def load_assessments(connection, *, as_of: date, system_id: int | None = None,
@@ -191,11 +192,11 @@ def uses_episode_model(connection, ruleset_id: str) -> bool:
 
 def refresh_episode_projection(connection, *, as_of: date | None = None,
                                ruleset_id: str | None = None, commit: bool = True,
-                               config: EpisodeConfig = DEFAULT_EPISODE_CONFIG):
+                               config: EpisodeConfig = DEFAULT_EPISODE_CONFIG, lock_source: bool = True):
     from app.residency.materialize import MaterializationResult
 
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
-    lock_projection(connection,ruleset_id)
+    lock_projection(connection, ruleset_id, lock_source=lock_source)
     if as_of is None:
         with connection.cursor() as q:
             q.execute("SELECT max(day) FROM corp_system_daily")
@@ -214,11 +215,13 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
               IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
-    if previous and all(row[0] != config.version for row in previous):
+    from app.history.ruleset import target_ruleset_id
+    if previous and (ruleset_id != target_ruleset_id(connection)
+                     or all(row[0] != config.version for row in previous)):
         if commit:
             connection.commit()
         return MaterializationResult(previous[0][2] or as_of, previous[0][0],
-                                     sum(row[1] for row in previous))
+                                     sum(row[1] for row in previous), frozen=True)
     assessments = load_assessments(connection, as_of=as_of, config=config, ruleset_id=ruleset_id)
     now = datetime.now(UTC)
     first = as_of - timedelta(days=config.history_days - 1)

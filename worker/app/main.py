@@ -5,7 +5,7 @@ import os
 import signal
 import subprocess
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import psycopg2
 
@@ -63,9 +63,10 @@ def stop_worker(_signal: int, _frame: object) -> None:
 signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
 last_housekeeping_minute: int | None = None
-catchup_supervisor = CatchupSupervisor()
+catchup_supervisor = CatchupSupervisor(retry_jitter_seconds=60)
 historical_process: subprocess.Popen | None = None
 next_historical_attempt_at = 0.0
+historical_deadline = 0.0
 last_catchup_check_minute = None
 last_maintenance_day = None
 last_reference_day = None
@@ -109,11 +110,26 @@ while running:
         try:
             with psycopg2.connect(os.environ["DATABASE_URL"]) as connection:
                 with connection.cursor() as cursor:
-                    cursor.execute('''SELECT completed_through,retry_required,historical_checked_on
-                                      FROM daily_reconciliation_state WHERE singleton''')
-                    completed_through, retry_required, historical_checked_on = cursor.fetchone()
+                    cursor.execute("""SELECT completed_through,retry_required,historical_checked_on,historical_retry_at,
+                        history_refresh_required OR historical_started_at IS NOT NULL
+                        OR EXISTS (SELECT 1 FROM historical_archive_checks
+                                WHERE pending_since IS NOT NULL AND next_attempt_at <= clock_timestamp())
+                        FROM daily_reconciliation_state WHERE singleton""")
+                    (completed_through, retry_required, historical_checked_on,
+                     historical_retry_at, historical_due_work) = cursor.fetchone()
                 live_current = load_database_catchup_status(connection).live_phase == "current"
-            history_running = historical_process is not None and historical_process.poll() is None
+            if historical_process is not None:
+                exit_code = historical_process.poll()
+                if exit_code is not None:
+                    if exit_code and exit_code != -signal.SIGTERM:
+                        logger.error("Historical archive worker exited with status %s", exit_code)
+                    historical_process = None
+            history_running = historical_process is not None
+            expected = now.date() - timedelta(days=1 if now.hour >= 2 else 2)
+            if history_running and (monotonic_now >= historical_deadline
+                    or retry_required or completed_through is None or completed_through < expected):
+                logger.info("Stopping historical batch to release the archive worker")
+                historical_process.terminate()
             if not history_running:
                 catchup_supervisor.tick(
                     now=now, monotonic=monotonic_now,
@@ -130,13 +146,15 @@ while running:
                     and historical_due(
                         now=now, completed_through=completed_through,
                         retry_required=retry_required, live_current=live_current,
-                        checked_on=historical_checked_on)):
+                        checked_on=historical_checked_on,
+                        queue_due=historical_due_work, retry_at=historical_retry_at)):
                 historical_process = subprocess.Popen(
                     ["python", "-m", "app.cli.run_live_ingestion", "catchup",
                      "--lookback-days", "90", "--scope", "historical"],
                     env=os.environ.copy(),
                 )
-                next_historical_attempt_at = monotonic_now + 600
+                next_historical_attempt_at = monotonic_now + 60
+                historical_deadline = monotonic_now + 180
         except Exception:
             logger.exception('Could not launch daily reconciliation')
     if now.hour >= 4 and last_reference_day != now.date() and (reference_process is None or reference_process.poll() is not None):

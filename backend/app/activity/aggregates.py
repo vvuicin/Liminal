@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from psycopg2.extensions import connection as Connection
 
@@ -16,6 +16,22 @@ class AggregationResult:
     corporation_rows: int
     structure_losses: int
     coverage_rows: int
+
+
+def adjacent_structure_days(connection: Connection, day: date, *, cutoff: date) -> set[date]:
+    """Structure losses near a UTC boundary depend on combat on both dates."""
+    start = datetime.combine(day, time.min, UTC)
+    end = start + timedelta(days=1)
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT DISTINCT (occurred_at AT TIME ZONE 'UTC')::date
+            FROM structure_loss_events
+            WHERE occurred_at >= %s
+              AND (occurred_at >= %s AND occurred_at < %s
+                   OR occurred_at BETWEEN %s AND %s)
+        """, (datetime.combine(cutoff, time.min, UTC),
+              start - timedelta(hours=6), start, end, end + timedelta(hours=6)))
+        return {row[0] for row in cursor.fetchall()}
 
 
 def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> AggregationResult:
@@ -110,9 +126,7 @@ def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> 
         corporation_rows = cursor.rowcount
         # A type-classification correction can turn a previously classified
         # structure victim into a non-structure.  Reconciliation must remove
-        # the now-stale distilled fact before it is upserted again.  Facts referenced
-        # by a frozen rollback projection are preserved until that projection
-        # is retired, so reclassification cannot break its historical links.
+        # the now-stale distilled fact before it is upserted again.  Current reports use the corrected source evidence.
         cursor.execute(
             """DELETE FROM structure_loss_events AS loss
                WHERE loss.occurred_at >= %s AND loss.occurred_at < %s
@@ -125,11 +139,6 @@ def aggregate_day(connection: Connection, day: date, *, commit: bool = True) -> 
                      AND participant.occurred_at = loss.occurred_at
                      AND participant.role = 'victim'
                      AND type_classification.structure_tier IS NOT NULL
-                 )
-                 AND NOT EXISTS (
-                   SELECT 1
-                   FROM eviction_event_structure_losses AS event_loss
-                   WHERE event_loss.killmail_id = loss.killmail_id
                  )""",
             (day, next_day),
         )

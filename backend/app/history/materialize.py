@@ -24,6 +24,7 @@ from app.residency.scoring import DEFAULT_RESIDENCY_CONFIG, ResidencyScoringConf
 class HistoryMaterializationResult:
     as_of: date
     written_observations: int
+    frozen: bool = False
 
 
 def materialize_history_as_of(
@@ -33,24 +34,24 @@ def materialize_history_as_of(
     corporation_config: ResidencyScoringConfig | None = None,
     character_config: CharacterHistoryConfig = DEFAULT_CHARACTER_HISTORY_CONFIG,
     ruleset_id: str | None = None,
-    commit: bool = True,
+    commit: bool = True, lock_source: bool = True,
 ) -> HistoryMaterializationResult:
     """Write one idempotent public observation per qualifying entity/system."""
     ruleset_id = resolve_ruleset_id(connection, ruleset_id)
     from app.residency.episode_store import lock_projection
-    lock_projection(connection,ruleset_id)
+    lock_projection(connection, ruleset_id, lock_source=lock_source)
     from app.residency.episode_store import uses_episode_model
     from app.residency.episodes import DEFAULT_EPISODE_CONFIG
     episode_model = corporation_config is None and uses_episode_model(connection, ruleset_id)
     refreshed = refresh_corporation_residency_scores(
         connection, as_of=as_of, config=corporation_config, ruleset_id=ruleset_id,
-        commit=False,
+        commit=False, lock_source=lock_source,
     )
     corporation_config = corporation_config or DEFAULT_RESIDENCY_CONFIG
-    if episode_model and refreshed.config_version != DEFAULT_EPISODE_CONFIG.version:
+    if refreshed.frozen or (episode_model and refreshed.config_version != DEFAULT_EPISODE_CONFIG.version):
         if commit:
             connection.commit()
-        return HistoryMaterializationResult(as_of, 0)  # Frozen old projection during replay/rollback.
+        return HistoryMaterializationResult(as_of, 0, frozen=True)
     score_version = refreshed.config_version
     first_day = as_of.fromordinal(as_of.toordinal() - corporation_config.window_days + 1)
     observed_at = datetime.combine(as_of, time.min, UTC)

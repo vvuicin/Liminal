@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from time import monotonic
 
 from psycopg2 import sql
 from psycopg2.extensions import connection as Connection
 
 from app.history.window import archive_window_start
 from app.history.replay import HISTORY_REPLAY_LOCK_ID
+from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
 
 PARTITION_PARENTS = {
     "killmail_participants": "combat",
@@ -115,6 +117,15 @@ def run_retention(
         raise MaintenanceDeferred("historical replay is reading source partitions")
     connection.commit()
     try:
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT EXISTS(
+                SELECT 1 FROM historical_replay_runs WHERE status='running'
+                  AND checkpoint_days IS NOT NULL
+                  AND updated_at >= clock_timestamp() - interval '30 minutes'
+              )""")
+            replay_in_progress = cursor.fetchone()[0]
+        if replay_in_progress:
+            raise MaintenanceDeferred("historical replay is between checkpoint batches")
         return _run_retention_unlocked(connection, config=config, now=now)
     finally:
         with connection.cursor() as cursor:
@@ -128,7 +139,8 @@ def _run_retention_unlocked(
     config: RetentionConfig = RetentionConfig(),
     now: datetime | None = None,
 ) -> MaintenanceResult:
-    observed_at = now or datetime.now(UTC)
+    observed_at = (now or datetime.now(UTC)).astimezone(UTC)
+    started = monotonic()
     run_id = None
     with connection.cursor() as cursor:
         cursor.execute(
@@ -138,6 +150,8 @@ def _run_retention_unlocked(
         run_id = cursor.fetchone()[0]
     connection.commit()
     try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         source_cutoff = archive_window_start(connection, config.archive_window_days)
         if not config.tuning_mode:
             with connection.cursor() as cursor:
@@ -160,6 +174,7 @@ def _run_retention_unlocked(
             pruned = cursor.rowcount
             cursor.execute("DELETE FROM data_coverage_daily WHERE day < %s", (source_cutoff,))
             cursor.execute("DELETE FROM archive_import_runs WHERE day < %s", (source_cutoff,))
+            cursor.execute("DELETE FROM historical_archive_checks WHERE day < %s", (source_cutoff,))
             cursor.execute(
                 "DELETE FROM maintenance_runs WHERE started_at < %s AND run_id <> %s",
                 (observed_at - timedelta(days=config.maintenance_run_days), run_id),
@@ -188,7 +203,7 @@ def _run_retention_unlocked(
             cursor.execute(
                 """UPDATE maintenance_runs SET status='completed',completed_at=%s,
                      raw_json_pruned=%s,dropped_partitions=%s WHERE run_id=%s""",
-                (datetime.now(UTC), pruned, expired, run_id),
+                (observed_at + timedelta(seconds=monotonic() - started), pruned, expired, run_id),
             )
         connection.commit()
         return MaintenanceResult(pruned, tuple(expired))
@@ -198,7 +213,7 @@ def _run_retention_unlocked(
             cursor.execute(
                 """UPDATE maintenance_runs SET status='failed',completed_at=%s,error=%s
                    WHERE run_id=%s""",
-                (datetime.now(UTC), str(error)[:1000], run_id),
+                (observed_at + timedelta(seconds=monotonic() - started), str(error)[:1000], run_id),
             )
         connection.commit()
         raise

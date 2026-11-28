@@ -63,10 +63,19 @@ def save_boundary(connection, *, ruleset_id, config, as_of, first,
                   assessments, dependency_start):
     records = []
     with connection.cursor() as q:
-        # Sequence revisions are monotonic; dropping an expired source row must
-        # not look like a correction. Only later revisions invalidate proof.
-        q.execute("SELECT COALESCE(max(revision),0) FROM source_fact_revisions")
-        revision = q.fetchone()[0]
+        # Future live sequences cannot influence a historical certificate.
+        # Use only revisions in the dated facts on which each proof depends.
+        q.execute("SELECT day,max(revision) FROM source_fact_revisions WHERE day<=%s GROUP BY day ORDER BY day",
+                  (as_of,))
+        revisions = q.fetchall()
+        revision_days = [day for day, _ in revisions]
+
+        @cache
+        def watermark(start, end):
+            first_index = bisect_left(revision_days, start)
+            last_index = bisect_right(revision_days, end)
+            return max((revision for _, revision in revisions[first_index:last_index]), default=0)
+
         for sid, results in assessments.items():
             support = {}
             for cid, result in results.items():
@@ -83,13 +92,16 @@ def save_boundary(connection, *, ruleset_id, config, as_of, first,
                         # Later ordinary live days cannot rewrite a finalized
                         # old proof. Include the entire bounded conflict/side
                         # context following this support, when already known.
-                        proof = (str(dependency_start[sid]),
-                                 str(min(as_of,day+timedelta(days=context_days(config)))), revision)
-                    saved.append((str(day), kind, *proof))
+                        start = dependency_start[sid]
+                        end = min(as_of, day + timedelta(days=context_days(config)))
+                    else:
+                        start, end = map(date.fromisoformat, proof[:2])
+                    saved.append((str(day), kind, str(start), str(end), watermark(start, end)))
                 support[str(cid)] = saved
             if support:
                 records.append((ruleset_id, sid, fingerprint(config), as_of,
-                                dependency_start[sid], revision, json.dumps(support)))
+                                dependency_start[sid], watermark(dependency_start[sid], as_of),
+                                json.dumps(support)))
         q.execute("DELETE FROM residency_boundary_state WHERE ruleset_id=%s", (ruleset_id,))
         if records:
             execute_values(q, """INSERT INTO residency_boundary_state

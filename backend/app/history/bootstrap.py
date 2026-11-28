@@ -88,7 +88,8 @@ def rebuild_historical_foundation(
                VALUES (%s,%s,%s,%s,'running',CURRENT_TIMESTAMP,NULL,NULL)
                ON CONFLICT (run_key) DO UPDATE SET lookback_days=EXCLUDED.lookback_days,
                  requested_start_day=EXCLUDED.requested_start_day,requested_end_day=EXCLUDED.requested_end_day,
-                 status='running',started_at=CURRENT_TIMESTAMP,completed_at=NULL,failure_summary=NULL""",
+                 status='running',started_at=CURRENT_TIMESTAMP,completed_at=NULL,failure_summary=NULL,
+                 completed_checkpoints=0,total_checkpoints=0""",
             (config.run_key, config.lookback_days, days[0], days[-1]),
         )
         cursor.execute("SELECT solar_system_id FROM wormhole_systems")
@@ -134,6 +135,10 @@ def rebuild_historical_foundation(
         # A failed or interrupted run may already have written later episodes.
         # Replay must begin from a clean lineage or early dates can move an
         # existing episode's last-observed timestamp backwards.
+        checkpoints = tuple(
+            day for offset, day in enumerate(days, start=1)
+            if offset % config.observation_interval_days == 0 or day == days[-1]
+        )
         versions = {DEFAULT_RESIDENCY_CONFIG.version, DEFAULT_CHARACTER_HISTORY_CONFIG.version}
         with connection.cursor() as cursor:
             cursor.execute(
@@ -154,12 +159,19 @@ def rebuild_historical_foundation(
                    AND ruleset_id=(SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true)""",
                 (lineage,),
             )
+            cursor.execute(
+                "UPDATE historical_residency_runs SET total_checkpoints=%s WHERE run_key=%s",
+                (len(checkpoints), config.run_key),
+            )
         connection.commit()
-        materialized = 0
-        for offset, observation_day in enumerate(days, start=1):
-            if offset % config.observation_interval_days == 0 or observation_day == days[-1]:
-                materialize_fn(connection, as_of=observation_day)
-                materialized += 1
+        for completed, observation_day in enumerate(checkpoints, start=1):
+            materialize_fn(connection, as_of=observation_day, commit=False)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE historical_residency_runs SET completed_checkpoints=%s WHERE run_key=%s",
+                    (completed, config.run_key),
+                )
+            connection.commit()
         with connection.cursor() as cursor:
             cursor.execute(
                 """UPDATE historical_residency_runs SET status='completed',completed_at=CURRENT_TIMESTAMP,
@@ -189,10 +201,10 @@ def rebuild_historical_foundation(
                      checkpoint_index=EXCLUDED.checkpoint_index,
                      status='promoted',finished_at=clock_timestamp(),
                      failure_summary=NULL""",
-                (initial_ruleset, list(selected), source_revision, materialized - 1),
+                (initial_ruleset, list(selected), source_revision, len(checkpoints) - 1),
             )
         connection.commit()
-        return HistoricalFoundationResult(config.run_key, config.lookback_days, materialized, True)
+        return HistoricalFoundationResult(config.run_key, config.lookback_days, len(checkpoints), True)
     except Exception as exc:
         connection.rollback()
         with connection.cursor() as cursor:

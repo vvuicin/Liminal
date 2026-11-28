@@ -1,12 +1,13 @@
 """Streaming, J-space-only EVE Ref archive importer; never calls ESI."""
 from __future__ import annotations
 
+import bz2
 import hashlib
 import json
 import tarfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Any, BinaryIO
 
 from psycopg2.extensions import connection as Connection
@@ -51,19 +52,41 @@ def iter_archive(
     stream: BinaryIO,
     jspace_ids: set[int],
     stats: ArchiveStats | None = None,
+    *, expected_day: date | None = None,
 ) -> Iterator[NormalizedKillmail]:
-    with tarfile.open(fileobj=stream, mode="r|bz2") as archive:
+    seen = set()
+    with bz2.BZ2File(stream) as decoded, tarfile.open(fileobj=decoded, mode="r|") as archive:
         for member in archive:
             if not member.isfile():
                 continue
             extracted = archive.extractfile(member)
             if extracted is None:
                 continue
-            event = normalize(json.load(extracted), jspace_ids)
+            payload = json.load(extracted)
+            if expected_day is not None:
+                try:
+                    occurred_at = datetime.fromisoformat(payload["killmail_time"])
+                    kill_id = payload["killmail_id"]
+                    system_id = payload["solar_system_id"]
+                    if (occurred_at.tzinfo is None or occurred_at.astimezone(UTC).date() != expected_day
+                            or type(kill_id) is not int or kill_id <= 0 or kill_id in seen
+                            or type(system_id) is not int or system_id <= 0):
+                        raise ValueError("EVE Ref killmail ID, system, or UTC date is invalid")
+                    seen.add(kill_id)
+                except (KeyError, TypeError) as error:
+                    raise ValueError("Malformed EVE Ref archive killmail") from error
+            try:
+                event = normalize(payload, jspace_ids)
+            except (AttributeError, KeyError, TypeError) as error:
+                raise ValueError("Malformed EVE Ref archive killmail") from error
             if event:
                 yield event
             elif stats is not None:
                 stats.rejected += 1
+        # tar ends before the bzip2 checksum. Finish decompression before
+        # publishing any facts or coverage, including for an all-K-space day.
+        while decoded.read(65536):
+            pass
 
 
 def _upsert_entities(connection: Connection, events: Iterable[NormalizedKillmail]) -> list[NormalizedKillmail]:
@@ -111,6 +134,7 @@ def ingest(
     source_key: str,
     *,
     source_name: str = "everef",
+    commit: bool = True,
 ) -> int:
     # Consume/parse archive input before holding the database handoff lock.
     batch = list(events)
@@ -165,4 +189,6 @@ def ingest(
         deduplicated=len(batch) - inserted,
         last_event_at=max(event.occurred_at for event in batch),
     )
-    connection.commit(); return len(batch)
+    if commit:
+        connection.commit()
+    return len(batch)

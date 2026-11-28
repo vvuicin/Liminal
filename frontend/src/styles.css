@@ -72,7 +72,6 @@ button, input { font: inherit; } button { cursor: pointer; } button:focus-visibl
 .setup-footnote { margin: 16px 0 0; color: var(--hud-steel); font-size: 15px; line-height: 1.4; }
 .masthead { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; min-height: 60px; border-top: 1px solid var(--hud-hairline); border-bottom: 1px solid var(--hud-hairline); }
 .header-update { display: flex; flex: 0 0 100%; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px 0; border-top: 1px solid var(--hud-hairline-soft); color: var(--hud-ink-dim); font: 500 11px/1.35 var(--font-mono); }
-.header-update > strong { color: var(--hud-accent); text-transform: uppercase; letter-spacing: .08em; }
 .header-update-task { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
 .header-update-task span:first-child { color: var(--hud-ink); }
 .header-update-task progress { width: clamp(80px, 9vw, 140px); height: 7px; border: 1px solid var(--hud-hairline); background: var(--hud-bg-deep); appearance: none; }
@@ -295,3 +294,26 @@ button { border: 1px solid var(--hud-accent); border-radius: 0; background: var(
 @media (max-width: 900px) { .corporation-profile-grid, .corporation-combat-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .masthead { flex-wrap: wrap; padding: 12px 0; } .masthead-search { order: 3; width: 100%; } }
 @media (max-width: 600px) { .corporation-hero { grid-template-columns: minmax(0, 1fr) 72px; padding: 16px; } .corporation-hero > img { width: 72px; height: 72px; } .corporation-profile-grid { grid-template-columns: 1fr 1fr; gap: 14px; } .corporation-combat-heading { display: block; } .corporation-combat-heading span { display: block; margin-top: 5px; } }
 @media (max-width: 760px) { .corporation-top-activity { grid-template-columns: 1fr; } }
+
+.release-update {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: #242424;
+  color: #f0eee3;
+  font-size: 0.85rem;
+}
+.release-update a {
+  color: #d6ce36;
+}
+.release-update button {
+  padding: 0.35rem 0.55rem;
+  border: 1px solid #686861;
+  border-radius: 0.35rem;
+  color: inherit;
+  background: #1a1a1a;
+  cursor: pointer;
+}

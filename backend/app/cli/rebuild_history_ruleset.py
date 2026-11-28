@@ -60,7 +60,7 @@ def _stop(_signal: int, _frame: object) -> None:
     running = False
 
 
-def run_once(connection, *, archive_count: int = 365) -> ReplayResult:
+def run_once(connection, *, archive_count: int = 365, max_checkpoints: int | None = None) -> ReplayResult:
     target = target_ruleset_id(connection)
     with connection.cursor() as cursor:
         cursor.execute(
@@ -72,7 +72,8 @@ def run_once(connection, *, archive_count: int = 365) -> ReplayResult:
         retire_obsolete_rulesets(connection, target_ruleset_id=target)
         return ReplayResult(active, 0, False, skipped=True)
     result = rebuild_candidate(
-        connection, ruleset_id=target, archive_count=archive_count
+        connection, ruleset_id=target, archive_count=archive_count,
+        max_checkpoints=max_checkpoints, verify_target=True,
     )
     retire_obsolete_rulesets(connection, target_ruleset_id=target)
     return result
@@ -83,6 +84,7 @@ def main() -> None:
     parser.add_argument("--watch", action="store_true", help="Keep checking for rule changes")
     parser.add_argument("--interval-seconds", type=int, default=60)
     parser.add_argument("--archive-count", type=int, default=365)
+    parser.add_argument("--max-checkpoints", type=int)
     parser.add_argument("--rollback", metavar="RULESET_ID")
     parser.add_argument("--resume-automation", action="store_true")
     args = parser.parse_args()
@@ -110,7 +112,8 @@ def main() -> None:
                     connection.commit()
                     time.sleep(args.interval_seconds)
                     continue
-                result = run_once(connection, archive_count=args.archive_count)
+                result = run_once(connection, archive_count=args.archive_count,
+                                  max_checkpoints=args.max_checkpoints or (8 if args.watch else None))
                 if result.promoted:
                     logger.info(
                         "Promoted %s after %s checkpoints",

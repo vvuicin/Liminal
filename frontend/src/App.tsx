@@ -1,5 +1,7 @@
 import { createContext, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 
+import { UpdateNotice } from "./updates";
+
 type SetupStatus = {
   phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
   message: string;
@@ -14,13 +16,7 @@ type SetupStatus = {
 };
 
 type DatabaseStatus = {
-  phase: "updating" | "current" | "delayed";
-  live_phase: "updating" | "current" | "delayed";
-  archive_phase: "updating" | "current" | "delayed";
-  live_completed: number;
-  live_total: number;
-  archive_completed: number;
-  archive_total: number;
+  history?: { phase: string; target: string | null };
 };
 
 const DatabaseStatusContext = createContext<{ setup: SetupStatus; status: DatabaseStatus | null } | null>(null);
@@ -47,6 +43,7 @@ function setupAfterPoll(previous: SetupStatus | null, next: SetupStatus | null):
 function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
+  const replayCandidate = setup?.history_phase === "running" ? setup.candidate_ruleset : null;
   const [routeSearch, setRouteSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
 
   useEffect(() => {
@@ -66,6 +63,8 @@ function App() {
   }, []);
 
   useEffect(() => {
+    setDatabaseStatus(null);
+    if (!replayCandidate) return;
     let active = true;
     async function refresh() {
       try {
@@ -74,14 +73,13 @@ function App() {
         const next = await response.json() as DatabaseStatus;
         if (active) setDatabaseStatus(next);
       } catch {
-        if (active) setDatabaseStatus({ phase: "delayed", live_phase: "delayed", archive_phase: "current",
-          live_completed: 0, live_total: 0, archive_completed: 0, archive_total: 0 });
+        if (active) setDatabaseStatus(null);
       }
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [replayCandidate]);
 
   useEffect(() => {
     const syncRoute = () => setRouteSearch(window.location.search);
@@ -110,7 +108,9 @@ function App() {
 
   const completed = setup?.completed_days ?? 0;
   const required = setup?.required_days ?? 365;
-  const percentComplete = Math.min(100, Math.floor(completed / required * 100));
+  const showArchiveProgress = setup?.phase === "downloading_archives" || setup?.phase === "waiting_for_archive";
+  const checkpointTotal = setup?.total_checkpoints ?? 0;
+  const checkpointCount = Math.min(setup?.completed_checkpoints ?? 0, checkpointTotal);
   const heading = setup?.phase === "waiting_for_archive" ? "Filling archive gap"
     : setup?.phase === "building_history" ? "Building residency history"
     : setup?.phase === "downloading_archives" ? "Downloading combat history"
@@ -123,10 +123,19 @@ function App() {
     <section className="setup-panel" aria-live="polite">
       <p className="eyebrow">FIRST RUN · DATABASE FOUNDATION</p>
       <h1>{heading}</h1>
-      <p className="setup-detail">{detail}</p>
-      <div className="setup-progress-label"><span>Historical archive days</span><strong>{completed} / {required}</strong></div>
-      <progress max={required} value={completed} aria-label="Historical archive days processed" />
-      <p className="setup-footnote">{percentComplete}% of archive days processed. Residency history may take longer to build. Search will appear here when setup is complete.</p>
+      {detail !== heading && <p className="setup-detail">{detail}</p>}
+      {showArchiveProgress && <>
+        <div className="setup-progress-label"><span>Historical archive days</span><strong>{completed} / {required}</strong></div>
+        <progress max={required} value={completed} aria-label="Historical archive days processed" />
+      </>}
+      {setup?.phase === "building_history" && <>
+        <div className="setup-progress-label"><span>Residency checkpoints</span>
+          {checkpointTotal > 0 && <strong>{checkpointCount} / {checkpointTotal}</strong>}
+        </div>
+        <progress max={checkpointTotal || undefined} value={checkpointTotal > 0 ? checkpointCount : undefined}
+          aria-label="Residency checkpoints completed" />
+      </>}
+      {setup?.phase !== "needs_attention" && <p className="setup-footnote">Search will appear when setup is complete.</p>}
     </section>
     <SiteFooter />
   </main>;
@@ -134,36 +143,24 @@ function App() {
 
 function ReadyApp({ setup, status, routeSearch }: { setup: SetupStatus; status: DatabaseStatus | null; routeSearch: string }) {
   return <DatabaseStatusContext.Provider value={{ setup, status }}>
+    <UpdateNotice />
     <IntelligenceApp setup={setup} routeSearch={routeSearch} />
   </DatabaseStatusContext.Provider>;
 }
 
 function HeaderUpdateStatus({ setup, status }: { setup: SetupStatus; status: DatabaseStatus | null }) {
-  const live = status?.live_phase ?? "delayed";
-  const archive = status?.archive_phase ?? "current";
-  const history = Boolean(setup.candidate_ruleset);
-  if (live === "current" && archive === "current" && !history) return null;
-  const historyTotal = Math.max(1, setup.total_checkpoints);
-  const historyCompleted = Math.min(setup.completed_checkpoints, historyTotal);
+  const history = status?.history;
+  if (!setup.candidate_ruleset || setup.history_phase !== "running"
+    || history?.phase !== "updating" || history.target !== setup.candidate_ruleset) return null;
+
+  const total = setup.total_checkpoints;
+  const completed = Math.min(setup.completed_checkpoints, total);
   return <aside className="header-update" role="status" aria-live="polite" aria-label="Database update status">
-    <strong>Updating database</strong>
-    {live !== "current" && <div className="header-update-task">
-      <span>{status === null ? "Checking live updates" : live === "updating" ? "Checking live feed" : "Live updates delayed"}</span>
-      {live === "updating" && status && status.live_total > 0
-        ? <><span>{status.live_completed} / {status.live_total} feed events checked</span><progress value={status.live_completed} max={status.live_total} aria-label="Live feed events checked" /></>
-        : <progress aria-label="Waiting for live source" />}
-    </div>}
-    {archive !== "current" && <div className="header-update-task">
-      <span>{archive === "updating" ? "Reconciling daily archives" : "Archive update delayed"}</span>
-      {archive === "updating" && status && status.archive_total > 0
-        ? <><span>{status.archive_completed} / {status.archive_total} days</span><progress value={status.archive_completed} max={status.archive_total} aria-label="Archive days processed" /></>
-        : <progress aria-label="Waiting for archive update" />}
-    </div>}
-    {history && <div className="header-update-task">
-      <span>{setup.history_phase === "failed" ? "Residency history update delayed" : "Rebuilding residency history"}</span>
-      <span>{historyCompleted} / {historyTotal} checkpoints</span>
-      <progress value={historyCompleted} max={historyTotal} aria-label="History checkpoints completed" />
-    </div>}
+    <div className="header-update-task">
+      <span>Rebuilding residency history</span>
+      {total > 0 && <><span>{completed} / {total} checkpoints</span>
+        <progress value={completed} max={total} aria-label="History checkpoints completed" /></>}
+    </div>
   </aside>;
 }
 

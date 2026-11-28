@@ -1,0 +1,82 @@
+name: liminal-release
+
+x-backend: &backend
+  image: ${LIMINAL_BACKEND_IMAGE:?A pinned release image is required}
+  environment:
+    DATABASE_URL: postgresql://liminal:${LIMINAL_DB_PASSWORD:?Run the release launcher}@db:5432/liminal
+    APP_ENV: production
+
+x-worker: &worker
+  image: ${LIMINAL_WORKER_IMAGE:?A pinned release image is required}
+  environment:
+    DATABASE_URL: postgresql://liminal:${LIMINAL_DB_PASSWORD:?Run the release launcher}@db:5432/liminal
+    APP_ENV: production
+
+services:
+  db:
+    image: ${LIMINAL_POSTGRES_IMAGE:?A pinned release image is required}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: liminal
+      POSTGRES_DB: liminal
+      POSTGRES_PASSWORD: ${LIMINAL_DB_PASSWORD:?Run the release launcher}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "liminal", "-d", "liminal"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/api/v1/readyz', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+  frontend:
+    image: ${LIMINAL_FRONTEND_IMAGE:?A pinned release image is required}
+    restart: unless-stopped
+    ports: ["127.0.0.1:${LIMINAL_PORT:-3000}:3000"]
+    volumes: ["./release.json:/usr/share/nginx/html/release.json:ro"]
+    depends_on: [backend]
+  bootstrap:
+    <<: *backend
+    restart: on-failure
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.bootstrap.first_run --reference-only"]
+    depends_on:
+      db: { condition: service_healthy }
+  foundation:
+    <<: *backend
+    restart: on-failure
+    command: ["python", "-m", "app.cli.rebuild_historical_residency", "--lookback-days", "365"]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+  names:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli.run_name_resolution"]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+  live:
+    <<: *worker
+    restart: unless-stopped
+    command: ["python", "/app/worker/app/live.py"]
+    depends_on:
+      bootstrap: { condition: service_completed_successfully }
+  history:
+    <<: *backend
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli.rebuild_history_ruleset", "--watch"]
+    depends_on:
+      foundation: { condition: service_completed_successfully }
+  worker:
+    <<: *worker
+    restart: unless-stopped
+    depends_on:
+      foundation: { condition: service_completed_successfully }
+
+volumes:
+  postgres-data:

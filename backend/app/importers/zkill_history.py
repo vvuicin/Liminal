@@ -84,6 +84,7 @@ def parse_daily_history(
                 events.append(replace(event, occurred_at=stamp.astimezone(UTC)))
     except (
         ijson.JSONError,
+        AttributeError,
         StopIteration,
         KeyError,
         TypeError,
@@ -106,6 +107,7 @@ def reconstruct_day(
     total: int,
     open_raw: Callable,
     get_json: Callable | None = None,
+    commit: bool = True,
 ) -> int:
     if day >= datetime.now(UTC).date():
         raise ValueError("Only completed UTC days can be reconciled")
@@ -121,11 +123,10 @@ def reconstruct_day(
         result = parse_daily_history(
             stream, index=index, total=total, day=day, jspace_ids=jspace_ids
         )
-    count = ingest(db, result.events, url, source_name="zkill_history")
+    count = ingest(db, result.events, url, source_name="zkill_history", commit=False)
     record_ingestion_result(
         db, source_name="zkill_history", seen=total - count, rejected=total - count
     )
-    db.commit()
     mark_archive_completed(
         db,
         day,
@@ -133,5 +134,6 @@ def reconstruct_day(
         coverage_source="zkill_history",
         source_total=total,
         index_digest=result.index_digest,
+        commit=commit,
     )
     return count

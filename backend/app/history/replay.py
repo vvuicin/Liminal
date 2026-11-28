@@ -4,18 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from itertools import groupby
 
 from psycopg2.extensions import connection as Connection
 
 from app.history.materialize import materialize_history_as_of
 from app.history.prune import prune_history_window
+from app.history.ruleset import target_ruleset_id as get_target_ruleset_id
 from app.history.source_revisions import HISTORY_HANDOFF_LOCK_ID
 
 HISTORY_REPLAY_LOCK_ID = 673_913_107
 
-# Retired event tables stay here only to clean old rollback generations.
 DERIVED_TABLES = (
-    "eviction_assessments", "eviction_event_structure_losses", "eviction_events",
     "structure_loss_correlations", "residency_observations", "residency_history",
     "corp_residency_scores", "character_home_scores", "residency_boundary_state",
 )
@@ -43,8 +43,8 @@ def _source_snapshot(connection: Connection, archive_count: int) -> tuple[tuple[
             raise RuntimeError(f"fewer than {archive_count} completed archives")
         cursor.execute(
             """SELECT COALESCE(max(revision),0) FROM source_fact_revisions
-               WHERE day BETWEEN %s AND %s""",
-            (days[0], days[-1]),
+               WHERE day <= %s""",
+            (days[-1],),
         )
         revision = cursor.fetchone()[0]
     return days, revision
@@ -53,10 +53,11 @@ def _source_snapshot(connection: Connection, archive_count: int) -> tuple[tuple[
 def _checkpoints(days: tuple[date, ...], interval: int) -> tuple[date, ...]:
     if interval < 1:
         raise ValueError("observation_interval_days must be positive")
-    return tuple(
-        day for index, day in enumerate(days, start=1)
-        if index % interval == 0 or index == len(days)
-    )
+    # Calendar buckets give an unchanged prefix when a new archive extends the
+    # interval or replaces the trailing partial week.
+    return tuple(list(group)[-1] for _, group in groupby(
+        days, key=lambda day: (day.toordinal() - 1) // interval
+    ))
 
 
 def _clear_candidate(connection: Connection, ruleset_id: str) -> None:
@@ -69,7 +70,7 @@ def _clear_candidate(connection: Connection, ruleset_id: str) -> None:
 
 
 def _run_checkpoint(connection: Connection, *, ruleset_id: str, day: date) -> None:
-    materialize_history_as_of(connection, as_of=day, ruleset_id=ruleset_id, commit=False)
+    materialize_history_as_of(connection, as_of=day, ruleset_id=ruleset_id, commit=False, lock_source=False)
 
 
 def promote_candidate(
@@ -110,7 +111,14 @@ def promote_candidate(
                 )
                 if not cursor.fetchone()[0]:
                     raise RuntimeError("candidate score snapshot is empty despite source activity")
+            cursor.execute("""SELECT checkpoint_days, (SELECT count(*) FROM historical_replay_checkpoints
+                                      WHERE ruleset_id=%s)
+                              FROM historical_replay_runs WHERE ruleset_id=%s""", (ruleset_id, ruleset_id))
+            schedule, snapshots = cursor.fetchone()
+            if schedule and (row[3] + 1 != len(schedule) or snapshots != len(schedule)):
+                raise RuntimeError("candidate checkpoints are incomplete")
             prune_history_window(connection, selected_days[0], ruleset_id, commit=False)
+            cursor.execute("DELETE FROM historical_replay_checkpoints WHERE ruleset_id=%s", (ruleset_id,))
             cursor.execute(
                 """UPDATE active_history_ruleset SET ruleset_id=%s,
                      previous_ruleset_id=%s,
@@ -120,7 +128,7 @@ def promote_candidate(
             )
             cursor.execute(
                 """UPDATE historical_replay_runs SET status='promoted',
-                     finished_at=clock_timestamp(),failure_summary=NULL
+                     finished_at=clock_timestamp(),updated_at=clock_timestamp(),failure_summary=NULL
                    WHERE ruleset_id=%s""",
                 (ruleset_id,),
             )
@@ -130,115 +138,215 @@ def promote_candidate(
         raise
 
 
+def _remember_checkpoint(connection, ruleset_id, day):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO historical_replay_checkpoints(ruleset_id,day,open_history,boundary_state)
+            VALUES (%s,%s,
+                COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM residency_history h
+                          WHERE h.ruleset_id=%s AND h.valid_to IS NULL),'[]'),
+                COALESCE((SELECT jsonb_agg(to_jsonb(b)) FROM residency_boundary_state b
+                          WHERE b.ruleset_id=%s),'[]'))
+        """, (ruleset_id, day, ruleset_id, ruleset_id))
+
+
+def _rewind_checkpoint(connection, ruleset_id, previous, cutoff):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            DELETE FROM residency_observations WHERE ruleset_id=%s AND observed_at >= %s::date
+        """, (ruleset_id, cutoff))
+        cursor.execute("""
+            DELETE FROM residency_history WHERE ruleset_id=%s AND
+                (valid_to IS NULL OR valid_from >= %s::date OR last_evaluated_covered_day >= %s)
+        """, (ruleset_id, cutoff, cutoff))
+        cursor.execute("DELETE FROM residency_boundary_state WHERE ruleset_id=%s", (ruleset_id,))
+        cursor.execute("""
+            INSERT INTO residency_history
+            SELECT h.* FROM historical_replay_checkpoints c,
+                jsonb_populate_recordset(NULL::residency_history,c.open_history) h
+            WHERE c.ruleset_id=%s AND c.day=%s
+        """, (ruleset_id, previous))
+        cursor.execute("""
+            INSERT INTO residency_boundary_state
+            SELECT b.* FROM historical_replay_checkpoints c,
+                jsonb_populate_recordset(NULL::residency_boundary_state,c.boundary_state) b
+            WHERE c.ruleset_id=%s AND c.day=%s
+        """, (ruleset_id, previous))
+        cursor.execute("DELETE FROM historical_replay_checkpoints WHERE ruleset_id=%s AND day>%s",
+                       (ruleset_id, previous))
+
+
+def _prepare_checkpoints(connection, ruleset_id, days, revision, checkpoints, *, resume):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT selected_days,source_revision,checkpoint_index,status,checkpoint_days
+            FROM historical_replay_runs WHERE ruleset_id=%s FOR UPDATE
+        """, (ruleset_id,))
+        existing = cursor.fetchone()
+        safe = 0
+        if resume and existing and existing[4] and existing[3] in ('running','failed','ready'):
+            old_days, old_revision, old_index, _, old_schedule = existing
+            changed_day = None
+            if revision != old_revision:
+                cursor.execute("""
+                    SELECT min(day) FROM source_fact_revisions WHERE revision > %s AND day <= %s
+                """, (old_revision, days[-1]))
+                changed_day = cursor.fetchone()[0]
+                if changed_day is None:
+                    # A revision or its entire date was removed. Rebuild conservatively.
+                    changed_day = min(days[0], old_days[0])
+            if revision == old_revision and tuple(old_days) == days and tuple(old_schedule) == checkpoints:
+                return old_index + 1
+            for old_day, new_day in zip(old_schedule[:old_index + 1], checkpoints):
+                if old_day != new_day or (changed_day is not None and new_day >= changed_day):
+                    break
+                safe += 1
+            if safe == len(checkpoints) and old_index >= safe:
+                safe -= 1  # Recreate the final score snapshot if the target window shrank.
+            if safe and safe <= old_index:
+                _rewind_checkpoint(connection, ruleset_id, checkpoints[safe - 1], old_schedule[safe])
+        if not safe:
+            _clear_candidate(connection, ruleset_id)
+            cursor.execute("DELETE FROM historical_replay_checkpoints WHERE ruleset_id=%s", (ruleset_id,))
+        cursor.execute("""
+            INSERT INTO historical_replay_runs
+                (ruleset_id,selected_days,source_revision,checkpoint_index,checkpoint_days,status)
+            VALUES (%s,%s,%s,%s,%s,'running')
+            ON CONFLICT(ruleset_id) DO UPDATE SET selected_days=EXCLUDED.selected_days,
+                source_revision=EXCLUDED.source_revision,checkpoint_index=EXCLUDED.checkpoint_index,
+                checkpoint_days=EXCLUDED.checkpoint_days,status='running',finished_at=NULL,
+                updated_at=clock_timestamp(),failure_summary=NULL,pause_reason=NULL
+        """, (ruleset_id, list(days), revision, safe - 1, list(checkpoints)))
+    return safe
+
+
+def _pause_replay(connection, ruleset_id, reason):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            UPDATE historical_replay_runs SET status='running',pause_reason=%s,updated_at=clock_timestamp()
+            WHERE ruleset_id=%s AND status<>'promoted'
+        """, (reason, ruleset_id))
+    connection.commit()
+
+
 def rebuild_candidate(
     connection: Connection, *, ruleset_id: str, resume: bool = True,
     archive_count: int = 365, observation_interval_days: int = 7,
-    max_catchup_restarts: int = 3,
+    max_checkpoints: int | None = None, verify_target: bool = False,
 ) -> ReplayResult:
-    """Replay completed available days; restart if source facts change mid-run."""
+    """Build only invalidated checkpoints against a verified source snapshot."""
     if not ruleset_id or len(ruleset_id) > 128:
         raise ValueError("invalid ruleset id")
+    if max_checkpoints is not None and max_checkpoints < 1:
+        raise ValueError("checkpoint budget must be positive")
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_lock(%s)", (HISTORY_REPLAY_LOCK_ID,))
         if not cursor.fetchone()[0]:
             raise RuntimeError("history replay is already running")
     connection.commit()
+    completed = 0
+    remaining = max_checkpoints
+    changes = 0
+    last_snapshot = None
     try:
-        for restart in range(max_catchup_restarts + 1):
+        while True:
             with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
                 cursor.execute("SELECT ruleset_id FROM active_history_ruleset WHERE singleton=true")
                 if cursor.fetchone()[0] == ruleset_id:
-                    return ReplayResult(ruleset_id, 0, False, skipped=True)
-            days, revision = _source_snapshot(connection, archive_count)
-            checkpoints = _checkpoints(days, observation_interval_days)
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """SELECT selected_days,source_revision,checkpoint_index,status
-                       FROM historical_replay_runs WHERE ruleset_id=%s""",
-                    (ruleset_id,),
-                )
-                existing = cursor.fetchone()
-                reusable = bool(
-                    resume and existing and tuple(existing[0]) == days
-                    and existing[1] == revision and existing[3] in ('running','failed','ready')
-                )
-                if reusable:
-                    start_index = existing[2] + 1
-                    cursor.execute(
-                        """UPDATE historical_replay_runs SET status='running',
-                             failure_summary=NULL WHERE ruleset_id=%s""",
-                        (ruleset_id,),
-                    )
-                else:
-                    _clear_candidate(connection, ruleset_id)
-                    cursor.execute(
-                        """INSERT INTO historical_replay_runs
-                           (ruleset_id,selected_days,source_revision,checkpoint_index,status,
-                            started_at,finished_at,failure_summary)
-                           VALUES (%s,%s,%s,-1,'running',clock_timestamp(),NULL,NULL)
-                           ON CONFLICT(ruleset_id) DO UPDATE SET
-                             selected_days=EXCLUDED.selected_days,
-                             source_revision=EXCLUDED.source_revision,
-                             checkpoint_index=-1,status='running',
-                             started_at=clock_timestamp(),finished_at=NULL,
-                             failure_summary=NULL""",
-                        (ruleset_id, list(days), revision),
-                    )
-                    start_index = 0
-            connection.commit()
-            try:
-                for index in range(start_index, len(checkpoints)):
-                    _run_checkpoint(connection, ruleset_id=ruleset_id, day=checkpoints[index])
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            """UPDATE historical_replay_runs SET checkpoint_index=%s
-                               WHERE ruleset_id=%s""",
-                            (index, ruleset_id),
-                        )
                     connection.commit()
-            except Exception as error:
-                connection.rollback()
+                    return ReplayResult(ruleset_id, 0, False, skipped=True)
+            if verify_target and get_target_ruleset_id(connection) != ruleset_id:
+                _pause_replay(connection, ruleset_id, "The scoring reference changed")
+                return ReplayResult(ruleset_id, completed, False)
+            snapshot = _source_snapshot(connection, archive_count)
+            days, revision = snapshot
+            checkpoints = _checkpoints(days, observation_interval_days)
+            if remaining is None:
+                remaining = len(checkpoints) + 1
+            if last_snapshot is not None and snapshot != last_snapshot:
+                changes += 1
+                if changes > 1:
+                    _pause_replay(connection, ruleset_id, "Sources changed again; waiting to verify checkpoint inputs")
+                    return ReplayResult(ruleset_id, completed, False)
+            last_snapshot = snapshot
+            completed = _prepare_checkpoints(connection, ruleset_id, days, revision, checkpoints, resume=resume)
+            resume = True
+            if _pending_aggregates(connection, days[0], days[-1]):
+                _pause_replay(connection, ruleset_id, "Waiting for late combat aggregates")
+                return ReplayResult(ruleset_id, completed, False)
+            if completed == len(checkpoints):
                 with connection.cursor() as cursor:
-                    cursor.execute(
-                        """UPDATE historical_replay_runs SET status='failed',
-                             failure_summary=%s WHERE ruleset_id=%s""",
-                        (str(error)[:4000], ruleset_id),
-                    )
-                connection.commit()
-                raise
-            if _source_snapshot(connection, archive_count) != (days, revision):
-                if restart == max_catchup_restarts:
-                    raise RuntimeError("source kept changing during historical replay")
-                continue
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """UPDATE historical_replay_runs SET status='ready',
-                         finished_at=clock_timestamp() WHERE ruleset_id=%s""",
-                    (ruleset_id,),
-                )
-            connection.commit()
-            try:
+                    cursor.execute("""UPDATE historical_replay_runs SET status='ready',pause_reason=NULL,
+                        finished_at=clock_timestamp(),updated_at=clock_timestamp() WHERE ruleset_id=%s""",
+                        (ruleset_id,))
+                # The same transaction holds the handoff lock from the snapshot
+                # comparison through promotion and rollback-pointer publication.
                 promote_candidate(connection, ruleset_id, archive_count=archive_count)
-            except RuntimeError as error:
-                if "source changed" in str(error) and restart < max_catchup_restarts:
-                    continue
-                raise
-            return ReplayResult(ruleset_id, len(checkpoints), True)
-        raise RuntimeError("historical replay did not converge")
+                return ReplayResult(ruleset_id, completed, True)
+            if remaining == 0:
+                connection.commit()
+                return ReplayResult(ruleset_id, completed, False)
+            day = checkpoints[completed]
+            with connection.cursor() as cursor:
+                cursor.execute("""UPDATE historical_replay_runs SET status='running',updated_at=clock_timestamp()
+                    WHERE ruleset_id=%s""", (ruleset_id,))
+            connection.commit()
+
+            # The candidate has its own namespace. Let ingestion commit while
+            # this checkpoint computes, then verify the source under the lock
+            # before publishing any of the candidate writes.
+            _run_checkpoint(connection, ruleset_id=ruleset_id, day=day)
+            remaining -= 1
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
+            if (_source_snapshot(connection, archive_count) != snapshot
+                    or (verify_target and get_target_ruleset_id(connection) != ruleset_id)):
+                connection.rollback()
+                _pause_replay(connection, ruleset_id, "Source evidence changed during a checkpoint")
+                continue
+            _remember_checkpoint(connection, ruleset_id, day)
+            with connection.cursor() as cursor:
+                cursor.execute("""UPDATE historical_replay_runs SET status='running',checkpoint_index=%s,
+                    updated_at=clock_timestamp(),failure_summary=NULL,pause_reason=NULL
+                    WHERE ruleset_id=%s""", (completed, ruleset_id))
+            connection.commit()
+            completed += 1
     except Exception as error:
         connection.rollback()
         with connection.cursor() as cursor:
-            cursor.execute(
-                """UPDATE historical_replay_runs SET status='failed',failure_summary=%s
-                   WHERE ruleset_id=%s AND status<>'promoted'""",
-                (str(error)[:4000], ruleset_id),
-            )
+            cursor.execute("""UPDATE historical_replay_runs SET status='failed',
+                updated_at=clock_timestamp(),failure_summary=%s
+                WHERE ruleset_id=%s AND status<>'promoted'""", (str(error)[:4000], ruleset_id))
+            if not cursor.rowcount and last_snapshot is not None:
+                days, revision = last_snapshot
+                cursor.execute("""INSERT INTO historical_replay_runs
+                    (ruleset_id,selected_days,source_revision,status,failure_summary)
+                    VALUES (%s,%s,%s,'failed',%s) ON CONFLICT DO NOTHING""",
+                    (ruleset_id, list(days), revision, str(error)[:4000]))
         connection.commit()
         raise
     finally:
+        connection.rollback()
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", (HISTORY_REPLAY_LOCK_ID,))
         connection.commit()
+
+
+def _pending_aggregates(connection, first, through):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT EXISTS (
+                SELECT 1 FROM source_fact_revisions combat
+                LEFT JOIN source_fact_revisions aggregates
+                  ON aggregates.day=combat.day AND aggregates.kind='daily_aggregates'
+                WHERE combat.kind='combat' AND combat.day BETWEEN %s AND %s
+                  AND combat.revision > COALESCE(aggregates.revision,0)
+                  AND EXISTS (SELECT 1 FROM killmails k WHERE k.occurred_at >= (combat.day::timestamp AT TIME ZONE 'UTC')
+                       AND k.occurred_at < ((combat.day + 1)::timestamp AT TIME ZONE 'UTC'))
+            )
+        """, (first, through))
+        return cursor.fetchone()[0]
 
 
 def rollback_ruleset(connection: Connection, ruleset_id: str) -> None:
@@ -274,12 +382,13 @@ def retire_obsolete_rulesets(
                 return ()
         connection.commit()
         with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
             cursor.execute(
                 """SELECT ruleset_id,previous_ruleset_id FROM active_history_ruleset
                    WHERE singleton=true"""
             )
             active, previous = cursor.fetchone()
-            protected = {active, previous, target_ruleset_id}
+            protected = {active, previous, target_ruleset_id, get_target_ruleset_id(connection)}
             cursor.execute(
                 "SELECT DISTINCT ruleset_id FROM ("
                 + " UNION ALL ".join(
