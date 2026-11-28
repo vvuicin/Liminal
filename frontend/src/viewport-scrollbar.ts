@@ -21,11 +21,12 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
   let dragging: { pointer: number; y: number; scroll: number } | null = null;
   let hideTimer = 0;
   let disposed = false;
+  let hovered = false;
   const reveal = () => {
     if (disposed || rail.hidden) return;
     window.clearTimeout(hideTimer);
     rail.classList.add("is-visible");
-    if (!dragging) hideTimer = window.setTimeout(() => {
+    if (!dragging && !hovered) hideTimer = window.setTimeout(() => {
       rail.classList.remove("is-visible");
       hideTimer = 0;
     }, 1000);
@@ -34,6 +35,22 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
   const onInput = (event: Event) => {
     if (event.target instanceof Element && event.target.closest("[data-viewport-scrollbar]") === viewport) reveal();
   };
+  const onPointerEnter = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    hovered = true;
+    reveal();
+  };
+  const onPointerLeave = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
+    // The rail is a sibling of the elastic list, but part of the same hover area.
+    if (event.relatedTarget instanceof Node && (viewport.contains(event.relatedTarget) || rail.contains(event.relatedTarget))) return;
+    hovered = false;
+    reveal();
+  };
+  for (const target of [viewport, rail]) {
+    target.addEventListener("pointerenter", onPointerEnter);
+    target.addEventListener("pointerleave", onPointerLeave);
+  }
   viewport.addEventListener("scroll", onScroll, { passive: true });
   viewport.addEventListener("wheel", onInput, { passive: true });
   viewport.addEventListener("touchmove", onInput, { passive: true });
@@ -87,6 +104,7 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
         return;
       }
       frame.update();
+      if (hovered) reveal();
       const padding = parseFloat(getComputedStyle(viewport).paddingRight);
       thumbHeight = Math.max(12, Math.min(120, 120 * viewport.clientHeight / viewport.scrollHeight));
       const scroll = Math.max(0, Math.min(maximum(), viewport.scrollTop));
@@ -110,6 +128,10 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       viewport.removeEventListener("scroll", onScroll);
       viewport.removeEventListener("wheel", onInput);
       viewport.removeEventListener("touchmove", onInput);
+      for (const target of [viewport, rail]) {
+        target.removeEventListener("pointerenter", onPointerEnter);
+        target.removeEventListener("pointerleave", onPointerLeave);
+      }
       frame.remove();
       rail.remove(); viewport.removeAttribute("data-viewport-scrollbar"); if (generatedId) viewport.removeAttribute("id");
     },
