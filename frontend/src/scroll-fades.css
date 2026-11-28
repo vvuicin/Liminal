@@ -5,8 +5,8 @@
   --scrollbar-radius: 4px;
   --scrollbar-track: #1a1a1a;
   --scrollbar-thumb: #c7c11d;
-  --scrollbar-fade-in: 160ms;
-  --scrollbar-fade-out: 360ms;
+  --scrollbar-fade-in: 300ms;
+  --scrollbar-fade-out: 300ms;
   --viewport-padding: 20px;
 }
 .scroll-fade-layer { position: absolute; z-index: 2; top: 0; left: 0; pointer-events: none; }
