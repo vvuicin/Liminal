@@ -855,9 +855,9 @@ function ResidencyActivityTimeline({ timeline, statuses }: {
   });
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={corporations.map((entry) => ({ id: entry.corporation_id, label: entry.corporation_name ?? "Corporation name pending",
-      url: `https://zkillboard.com/corporation/${entry.corporation_id}/`, active_days: entry.active_days,
+      url: `/?corporation=${entry.corporation_id}`, active_days: entry.active_days,
       structure_loss_days: entry.structure_loss_days }))}
-    columnLabel="Corporation" tableLabel="Corporation activity by week" externalLinks />;
+    columnLabel="Corporation" tableLabel="Corporation activity by week" />;
 }
 
 function CorporationActivityTimeline({ timeline }: { timeline: NonNullable<CorporationReport["activity_timeline"]> }) {
