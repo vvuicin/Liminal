@@ -64,7 +64,9 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
   }, { passive: false });
   rail.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
-    event.preventDefault(); event.stopPropagation(); rail.focus({ preventScroll: true });
+    event.preventDefault(); event.stopPropagation();
+    // Pointer dragging must neither create nor inherit a keyboard focus ring.
+    rail.blur();
     if (event.target !== thumb) {
       const fraction = (event.clientY - rail.getBoundingClientRect().top - thumbHeight / 2) / (120 - thumbHeight);
       move(fraction * maximum());
