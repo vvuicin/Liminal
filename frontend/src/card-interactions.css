@@ -1,0 +1,46 @@
+:root { --surface-card-hover: #222323; }
+
+/* A shared surface for residency, rankings, favorites, search and killmails. */
+#root :is(.result-card, .top-activity-list > li, .favorite-row, .killmail-preview) {
+  position: relative;
+  isolation: isolate;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+}
+@media (hover: hover) {
+  #root :is(.result-card, .top-activity-list > li, .favorite-row, .killmail-preview):hover {
+    background-color: var(--surface-card-hover);
+  }
+}
+#root :is(.result-card, .top-activity-list > li, .favorite-row, .killmail-preview):focus-within {
+  background-color: var(--surface-card-hover);
+}
+
+/* Secondary destinations and controls remain above the primary link's hit area. */
+#root :is(.candidate-card, .top-activity-list > li, .favorite-row)
+  :is(a[href], button, input, select, textarea, summary, [role="button"]) {
+  position: relative;
+  z-index: 2;
+}
+
+/* Keep the card as the containing block, including under clipped title wrappers. */
+#root .candidate-card .result-card-layout { position: static; }
+#root :is(
+  .candidate-card .corporation-identity h3 > a[href],
+  .top-activity-list > li .top-activity-identity > a[href],
+  .favorite-row .favorite-row-heading > a[href]
+) {
+  position: static;
+  z-index: auto;
+}
+#root :is(
+  .candidate-card .corporation-identity h3 > a[href],
+  .top-activity-list > li .top-activity-identity > a[href],
+  .favorite-row .favorite-row-heading > a[href]
+)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: var(--radius-card, 10px);
+}

@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 import "./design-system.css";
+import "./card-interactions.css";
 import "./scroll-fades.css";
 import { installScrollFades } from "./scroll-fades";
 
