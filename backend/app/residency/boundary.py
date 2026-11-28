@@ -22,11 +22,15 @@ def fingerprint(config):
     return hashlib.sha256(json.dumps(asdict(config), sort_keys=True).encode()).hexdigest()
 
 
-def load_boundary(connection, *, ruleset_id, config, as_of, first, system_id=None):
+def _table(entity_type):
+    return {"corporation":"residency_boundary_state", "character":"character_residency_boundary"}[entity_type]
+
+
+def load_boundary(connection, *, ruleset_id, config, as_of, first, system_id=None, entity_type="corporation"):
     seeds, provenance, invalidated = {}, {}, set()
     with connection.cursor() as q:
-        q.execute("""SELECT state.solar_system_id,state.support
-          FROM residency_boundary_state state
+        q.execute(f"""SELECT state.solar_system_id,state.support
+          FROM {_table(entity_type)} state
           WHERE state.ruleset_id=%s AND state.config_fingerprint=%s
             AND state.evaluated_at<=%s
             AND (%s::integer IS NULL OR state.solar_system_id=%s)""",
@@ -60,7 +64,7 @@ def load_boundary(connection, *, ruleset_id, config, as_of, first, system_id=Non
 
 
 def save_boundary(connection, *, ruleset_id, config, as_of, first,
-                  assessments, dependency_start):
+                  assessments, dependency_start, entity_type="corporation"):
     records = []
     with connection.cursor() as q:
         # Future live sequences cannot influence a historical certificate.
@@ -102,9 +106,9 @@ def save_boundary(connection, *, ruleset_id, config, as_of, first,
                 records.append((ruleset_id, sid, fingerprint(config), as_of,
                                 dependency_start[sid], watermark(dependency_start[sid], as_of),
                                 json.dumps(support)))
-        q.execute("DELETE FROM residency_boundary_state WHERE ruleset_id=%s", (ruleset_id,))
+        q.execute(f"DELETE FROM {_table(entity_type)} WHERE ruleset_id=%s", (ruleset_id,))
         if records:
-            execute_values(q, """INSERT INTO residency_boundary_state
+            execute_values(q, f"""INSERT INTO {_table(entity_type)}
               (ruleset_id,solar_system_id,config_fingerprint,evaluated_at,
                dependency_start,source_revision,support) VALUES %s""", records)
 

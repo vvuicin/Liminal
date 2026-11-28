@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from functools import cache
@@ -137,6 +137,9 @@ def evaluate_system(
     history_start: date | None = None,
     affiliations: Iterable[AllianceObservation] = (),
     established_support: dict[int, dict[date, str]] | None = None,
+    external_residents: Callable[[date], frozenset[int]] | None = None,
+    infer_ownership: bool = True,
+    minimum_entity_id: int = 2_000_000,
 ) -> dict[int, CorporationAssessment]:
     """Infer one system using facts known by as_of, including per-entity returns.
 
@@ -152,7 +155,7 @@ def evaluate_system(
     rows: dict[int, list[CorporationDailyActivity]] = defaultdict(list)
     for row in activities:
         if (row.solar_system_id == eligibility.solar_system_id
-                and row.corporation_id >= 2_000_000 and first <= row.day <= as_of):
+                and row.corporation_id >= minimum_entity_id and first <= row.day <= as_of):
             rows[row.corporation_id].append(row)
     homes = sorted((loss for loss in losses if first <= loss.day <= as_of
                     and loss.owner_corporation_id and loss.owner_corporation_id >= 2_000_000
@@ -166,7 +169,7 @@ def evaluate_system(
                 fights_by_corp[cid].append(event)
     seeds = {i: {d: kind for d, kind in points.items() if first <= d <= as_of}
              for i, points in (established_support or {}).items()}
-    ids = set(rows) | {h.owner_corporation_id for h in homes} | set(seeds)
+    ids = set(rows) | ({h.owner_corporation_id for h in homes} if infer_ownership else set()) | set(seeds)
     results = {i: CorporationAssessment(i) for i in sorted(ids)}
     if not eligibility.residency_inference_allowed:
         return results
@@ -254,7 +257,7 @@ def evaluate_system(
             index = bisect_right(ds, day) - 1
             if index >= 0 and (day - ds[index]).days < config.departure_days:
                 found.append(i)
-        return frozenset(found)
+        return frozenset(found) | (external_residents(day) if external_residents else frozenset())
 
     def attacking_members(home: HomeLoss, corporations: Iterable[int]) -> set[int]:
         return {i for i in corporations if i in home.attacker_corporation_ids
@@ -297,6 +300,8 @@ def evaluate_system(
     # allowing homes to contribute an anchor; later losses cannot backdate it.
     def seed_home_anchors(excluded: dict[int, set[date]]) -> dict[int, set[date]]:
         accepted: dict[int, set[date]] = defaultdict(set)
+        if not infer_ownership:
+            return accepted
         for i in ids:
             accepted[i].update(d for d, kind in seeds.get(i, {}).items()
                                if kind != "activity" and d not in excluded.get(i, set())
@@ -502,9 +507,9 @@ def evaluate_system(
     excluded_associations: dict[int, dict[int, str]] = defaultdict(dict)
     excluded_context: dict[int, dict[int, dict]] = defaultdict(dict)
     current_locals = activity_locals_today()
-    for home in homes:
+    for home in homes if infer_ownership else ():
         owner_homes[home.owner_corporation_id].append(home)
-    for home in homes:
+    for home in homes if infer_ownership else ():
         owner = home.owner_corporation_id
         start = home.day - timedelta(days=config.operation_lookback_days)
         nearby = [h for h in homes if start <= h.day <= home.day]

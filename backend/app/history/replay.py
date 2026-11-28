@@ -17,7 +17,7 @@ HISTORY_REPLAY_LOCK_ID = 673_913_107
 
 DERIVED_TABLES = (
     "structure_loss_correlations", "residency_observations", "residency_history",
-    "corp_residency_scores", "character_home_scores", "residency_boundary_state",
+    "corp_residency_scores", "character_home_scores", "residency_boundary_state", "character_residency_boundary",
 )
 
 
@@ -141,13 +141,15 @@ def promote_candidate(
 def _remember_checkpoint(connection, ruleset_id, day):
     with connection.cursor() as cursor:
         cursor.execute("""
-            INSERT INTO historical_replay_checkpoints(ruleset_id,day,open_history,boundary_state)
+            INSERT INTO historical_replay_checkpoints(ruleset_id,day,open_history,boundary_state,character_boundary_state)
             VALUES (%s,%s,
                 COALESCE((SELECT jsonb_agg(to_jsonb(h)) FROM residency_history h
                           WHERE h.ruleset_id=%s AND h.valid_to IS NULL),'[]'),
                 COALESCE((SELECT jsonb_agg(to_jsonb(b)) FROM residency_boundary_state b
+                          WHERE b.ruleset_id=%s),'[]'),
+                COALESCE((SELECT jsonb_agg(to_jsonb(b)) FROM character_residency_boundary b
                           WHERE b.ruleset_id=%s),'[]'))
-        """, (ruleset_id, day, ruleset_id, ruleset_id))
+        """, (ruleset_id, day, ruleset_id, ruleset_id,ruleset_id))
 
 
 def _rewind_checkpoint(connection, ruleset_id, previous, cutoff):
@@ -160,6 +162,7 @@ def _rewind_checkpoint(connection, ruleset_id, previous, cutoff):
                 (valid_to IS NULL OR valid_from >= %s::date OR last_evaluated_covered_day >= %s)
         """, (ruleset_id, cutoff, cutoff))
         cursor.execute("DELETE FROM residency_boundary_state WHERE ruleset_id=%s", (ruleset_id,))
+        cursor.execute("DELETE FROM character_residency_boundary WHERE ruleset_id=%s", (ruleset_id,))
         cursor.execute("""
             INSERT INTO residency_history
             SELECT h.* FROM historical_replay_checkpoints c,
@@ -174,6 +177,10 @@ def _rewind_checkpoint(connection, ruleset_id, previous, cutoff):
         """, (ruleset_id, previous))
         cursor.execute("DELETE FROM historical_replay_checkpoints WHERE ruleset_id=%s AND day>%s",
                        (ruleset_id, previous))
+        cursor.execute("""INSERT INTO character_residency_boundary
+            SELECT b.* FROM historical_replay_checkpoints c,
+                jsonb_populate_recordset(NULL::character_residency_boundary,c.character_boundary_state) b
+            WHERE c.ruleset_id=%s AND c.day=%s""",(ruleset_id,previous))
 
 
 def _prepare_checkpoints(connection, ruleset_id, days, revision, checkpoints, *, resume):
@@ -233,6 +240,7 @@ def rebuild_candidate(
     connection: Connection, *, ruleset_id: str, resume: bool = True,
     archive_count: int = 365, observation_interval_days: int = 7,
     max_checkpoints: int | None = None, verify_target: bool = False,
+    promote_when_ready: bool = True,
 ) -> ReplayResult:
     """Build only invalidated checkpoints against a verified source snapshot."""
     if not ruleset_id or len(ruleset_id) > 128:
@@ -282,6 +290,9 @@ def rebuild_candidate(
                         (ruleset_id,))
                 # The same transaction holds the handoff lock from the snapshot
                 # comparison through promotion and rollback-pointer publication.
+                if not promote_when_ready:
+                    connection.commit()
+                    return ReplayResult(ruleset_id,completed,False)
                 promote_candidate(connection, ruleset_id, archive_count=archive_count)
                 return ReplayResult(ruleset_id, completed, True)
             if remaining == 0:

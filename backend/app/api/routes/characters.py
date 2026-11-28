@@ -380,7 +380,7 @@ def character_recent_activity(character_id: int, response: Response) -> dict[str
 
 @router.get("/characters/{character_id}")
 def character_report(character_id: int, response: Response) -> dict[str, Any]:
-    """Read the active legacy character projection and only this pilot's direct activity."""
+    """Read dated personal episodes and current classification from the active projection."""
     if character_id <= 0:
         raise HTTPException(status_code=422, detail="Character ID must be positive")
     observed_at = datetime.now(UTC)
@@ -405,7 +405,8 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
                WHERE history.entity_type='character' AND history.entity_id=%s
                  AND history.ruleset_id=%s
                  AND (history.valid_to IS NULL OR history.valid_to >= %s::date)
-                 AND EXISTS (SELECT 1 FROM character_system_daily AS daily
+                 AND (history.config_version='character-residency-v2' OR (
+                 EXISTS (SELECT 1 FROM character_system_daily AS daily
                    WHERE daily.character_id=history.entity_id
                      AND daily.solar_system_id=history.solar_system_id
                      AND daily.day >= %s AND daily.encounters>0)
@@ -418,7 +419,7 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
                      AND observation.observed_at >= history.valid_from
                      AND (history.valid_to IS NULL OR observation.observed_at <= history.valid_to)
                      AND observation.window_end >= %s
-                     AND observation.direct_score >= 60)
+                     AND observation.direct_score >= 60)))
                ORDER BY history.valid_from DESC,history.history_id""",
             (cutoff, cutoff, character_id, ruleset_id, cutoff, cutoff, cutoff),
         )
@@ -434,11 +435,32 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
             latest.setdefault(episode["solar_system_id"], episode)
         current = [episode for episode in latest.values()
                    if episode["status"] == "current_resident" and episode["valid_to"] is None]
+        potential=[]
+        from app.history.ruleset import target_ruleset_id
+        cursor.execute("""SELECT score.solar_system_id,system.j_name,score.rationale,score.config_version
+          FROM character_home_scores score JOIN wormhole_systems system USING(solar_system_id)
+          WHERE score.ruleset_id=%s AND score.character_id=%s
+            AND score.config_version='character-residency-v2' ORDER BY system.j_name""",(ruleset_id,character_id))
+        character_scores=cursor.fetchall()
+        episode_model=bool(character_scores) or ruleset_id==target_ruleset_id(connection)
+        if episode_model:
+            current=[]
+            for sid,j_name,rationale,version in character_scores:
+                state=rationale['status']
+                if state not in {'resident','potential_resident'}:
+                    continue
+                entry={'solar_system_id':sid,'j_name':j_name,'system_url':f'/?system={j_name}',
+                    'valid_from':rationale.get('first_supported'),'valid_to':None,
+                    'last_observed_at':rationale.get('last_supported') or rationale.get('last_activity'),
+                    'status':'current_resident' if state=='resident' else state,
+                    'confidence':rationale['confidence'],'evidence':rationale['evidence'],'config_version':version}
+                (current if state=='resident' else potential).append(entry)
+        current_ids={e['solar_system_id'] for e in (*current,*potential)}
         past = [episode for episode in latest.values()
-                if episode["status"] == "likely_moved_out"]
+                if episode["status"] == "likely_moved_out" and episode['solar_system_id'] not in current_ids]
         profile = _load_character_activity_profile(cursor, character_id, observed_at)
         recent, recent_total = _load_character_recent_activity(cursor, character_id, observed_at)
-        system_ids = list(latest)
+        system_ids = sorted(set(latest)|current_ids)
         activity: dict[int, list[date]] = {}
         if system_ids:
             cursor.execute(
@@ -466,19 +488,20 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
                              "status": episode["status"],
                              "active_days": activity.get(episode["solar_system_id"], []),
                              "structure_loss_days": []}
-                            for episode in (*current, *past)]
+                            for episode in (*current, *potential, *past)]
         cursor.execute("SELECT min(day) FROM archive_import_runs WHERE status='completed'")
         archive_start = cursor.fetchone()[0]
         timeline_start = cutoff if archive_start else min(
             (day for days in activity.values() for day in days), default=observed_at.date())
     return {"ruleset_id": ruleset_id, "character_id": character_id,
             "character_name": identity[0] if identity else None,
-            "history_cutoff": cutoff, "residency_rule": "character-history-v1",
+            "history_cutoff": cutoff, "residency_rule": "character-residency-v2" if episode_model else "character-history-v1",
             "current_resident_systems": current, "past_resident_systems": past,
+            "potential_resident_systems":potential,
             "history": episodes, "activity_profile": profile,
             "activity_timeline": {"start_day": timeline_start,
                                   "end_day": observed_at.date(), "systems": timeline_systems},
             "recent_activity": recent, "recent_activity_total": recent_total,
             "recent_activity_as_of": observed_at.isoformat().replace("+00:00", "Z"),
-            "limitations": ["Character labels use the older direct-observation character rule, not corporation v19.",
+            "limitations": ["Character residency uses personal participation; corporation homes and structure ownership are never assigned to a pilot.",
                             "Public killmail gaps and quiet days limit residency conclusions."]}

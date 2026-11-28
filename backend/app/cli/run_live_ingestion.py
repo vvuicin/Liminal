@@ -7,7 +7,7 @@ import os
 import tarfile
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from functools import partial
@@ -29,18 +29,22 @@ from app.importers.r2z2 import (
     mark_archive_completed,
     poll_once,
 )
-from app.observability.metrics import finish_ingestion_job, record_ingestion_result, start_ingestion_job
+from app.observability.metrics import (
+    finish_ingestion_job,
+    record_ingestion_result,
+    start_ingestion_job,
+)
 
 logger = logging.getLogger(__name__)
 DEFAULT_EVE_REF_RATE_LIMIT_RETRIES = 20
 EVE_REF_RATE_LIMIT_MAX_FALLBACK_DELAY_SECONDS = 60
 
 
-def refresh_pending_live_aggregates(db: object) -> None:
+def refresh_pending_live_aggregates(db: object, *, commit: bool = True) -> None:
     """Materialize changed UTC combat days, including interrupted earlier polls."""
     # Hold the same lock as source writers until the aggregate revisions commit:
     # an event committed during aggregation must remain pending for the next poll.
-    with db, db.cursor() as cursor:
+    with (db if commit else nullcontext()), db.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(%s)", (HISTORY_HANDOFF_LOCK_ID,))
         cutoff = public_history_cutoff(db)
         cursor.execute(

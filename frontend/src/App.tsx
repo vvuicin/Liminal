@@ -280,7 +280,7 @@ type CorporationCombatProfile = {
 type CorporationSystemCandidate = Candidate & { solar_system_id: number; j_name: string; system_url: string };
 type CorporationHistoryEntry = {
   solar_system_id: number; j_name: string; system_url: string; status: string;
-  valid_from: string; valid_to: string | null; last_observed_at: string | null;
+  valid_from: string | null; valid_to: string | null; last_observed_at: string | null;
   confidence: number; evidence?: { window_limited?: boolean; evidence_kind?: string };
   departure_reason?: string | null; departure_evidence?: { detected_at?: string | null } | null;
 };
@@ -321,14 +321,14 @@ type EmploymentEntry = { corporation_id: number; corporation_name: string | null
 type EmploymentHistory = { character_id: number; status: "fresh" | "stale" | "unavailable";
   history_cutoff: string; source: string; entries: EmploymentEntry[] };
 type CharacterEpisode = { solar_system_id: number; j_name: string; system_url: string;
-  valid_from: string; valid_to: string | null; last_observed_at: string | null;
+  valid_from: string | null; valid_to: string | null; last_observed_at: string | null;
   status: string; confidence: number; config_version: string; evidence: Record<string, unknown> };
 type CharacterActivityProfile = { lookback_days: number; last_active_at: string | null;
   last_active_day: string | null; activity_window: Candidate["activity_window"];
   top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"];
   friends: { character_id: number; name: string | null; shared_killmail_count: number; last_shared_at: string }[] };
 type CharacterReport = { character_id: number; character_name: string | null; history_cutoff: string;
-  residency_rule: string; current_resident_systems: CharacterEpisode[];
+  residency_rule: string; current_resident_systems: CharacterEpisode[]; potential_resident_systems?: CharacterEpisode[];
   past_resident_systems: CharacterEpisode[]; history: CharacterEpisode[];
   activity_profile: CharacterActivityProfile;
   activity_timeline: NonNullable<CorporationReport["activity_timeline"]>;
@@ -1459,21 +1459,21 @@ function CharacterCombatSummary({ characterId, combat }: { characterId: number; 
 }
 
 function CharacterReportSections({ report, employment }: { report: CharacterReport; employment: EmploymentHistory | null }) {
-  const current = report.current_resident_systems ?? [];
+  const current = [...(report.current_resident_systems ?? []), ...(report.potential_resident_systems ?? [])];
   const past = report.past_resident_systems ?? [];
   const employmentEntries = (employment?.entries ?? []).filter((entry) => !isNpcCorporation(entry.corporation_id));
   return <div className="report-main corporation-report-sections">
-    <p className="corporation-report-note">Character residency uses the older direct-observation character rule. It is separate from the corporation assessment; a corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
+    <p className="corporation-report-note">Character residency uses personal activity, persistence and opposing combat with established residents. A corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
     <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employmentEntries.length} RECORDED</span></div>
       {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">{employmentEntries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
         : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
       {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
     </section>
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
-      {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) => <article className="candidate-card resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Resident · character rule</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>First labeled</dt><dd>{timelineDateLabel(entry.valid_from)}</dd></div><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
+      {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) => <article className="candidate-card resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>First labeled</dt><dd>{entry.valid_from ? timelineDateLabel(entry.valid_from) : "Not established"}</dd></div><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
     </section>
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{past.length} RECORDED</span></div>
-      {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">Past Resident · character rule</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
+      {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
     </section>
     <div className="corporation-top-activity"><CharacterFriendsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
