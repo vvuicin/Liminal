@@ -1,0 +1,22 @@
+/* Character residency follows the same paired layout as Friends and Top ships. */
+.character-residency-columns {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+.character-report .character-residency-columns .residency-results,
+.character-report .employment-results {
+  grid-template-columns: minmax(0, 1fr);
+}
+.character-report .report-sidebar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+@media (max-width: 760px) {
+  .character-residency-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

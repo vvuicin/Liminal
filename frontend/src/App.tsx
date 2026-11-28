@@ -1460,23 +1460,29 @@ function CharacterCombatSummary({ characterId, combat }: { characterId: number; 
   </div>;
 }
 
-function CharacterReportSections({ report, employment }: { report: CharacterReport; employment: EmploymentHistory | null }) {
-  const current = [...(report.current_resident_systems ?? []), ...(report.potential_resident_systems ?? [])];
-  const past = report.past_resident_systems ?? [];
+function CharacterEmploymentHistory({ employment }: { employment: EmploymentHistory | null }) {
   const employmentEntries = (employment?.entries ?? []).filter((entry) => !isNpcCorporation(entry.corporation_id));
-  return <div className="report-main corporation-report-sections">
-    <p className="corporation-report-note">Character residency uses personal activity, persistence and opposing combat with established residents. A corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
-    <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employmentEntries.length} RECORDED</span></div>
+  return <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employmentEntries.length} RECORDED</span></div>
       {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">{employmentEntries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
         : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
       {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
-    </section>
+    </section>;
+}
+
+function CharacterReportSections({ report }: { report: CharacterReport }) {
+  const current = [...(report.current_resident_systems ?? []), ...(report.potential_resident_systems ?? [])];
+  const past = report.past_resident_systems ?? [];
+  return <div className="report-main corporation-report-sections">
+    <p className="corporation-report-note">Character residency uses personal activity, persistence and opposing combat with established residents. A corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
+
+    <div className="character-residency-columns">
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
       {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) => <article className="candidate-card resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>First labeled</dt><dd>{entry.valid_from ? timelineDateLabel(entry.valid_from) : "Not established"}</dd></div><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
     </section>
     <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{past.length} RECORDED</span></div>
       {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
     </section>
+    </div>
     <div className="corporation-top-activity"><CharacterFriendsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
   </div>;
@@ -1530,7 +1536,7 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
         kind: "character", id: selectedId, label: profile?.name ?? report?.character_name ?? "Character " + selectedId,
       }} />}</div><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
     {error && <p className="notice error" role="alert">{error}</p>}
-    {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} employment={employment} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /></aside></div></div>}
+    {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /><CharacterEmploymentHistory employment={employment} /></aside></div></div>}
     <SiteFooter />
   </main>;
 }
@@ -1751,7 +1757,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
 export {
   PredictiveSearchForm, SearchSuggestionList,
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
-  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterSearchView, SearchResultsView, SystemSearchView, SystemPastResidentsSection,
+  UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterEmploymentHistory, CharacterSearchView, SearchResultsView, SystemSearchView, SystemPastResidentsSection,
   resolveSubmittedSearch,
   ReadyApp, HeaderUpdateStatus, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,

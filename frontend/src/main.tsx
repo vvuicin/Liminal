@@ -7,6 +7,7 @@ import "./styles.css";
 import "./design-system.css";
 import "./card-interactions.css";
 import "./scroll-fades.css";
+import "./character-layout.css";
 import { installScrollFades } from "./scroll-fades";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
