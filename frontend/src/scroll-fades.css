@@ -20,6 +20,10 @@
 .fade-top .scroll-fade-top, .fade-bottom .scroll-fade-bottom,
 .fade-left .scroll-fade-left, .fade-right .scroll-fade-right { display: block; }
 
+/* Reaching a list boundary must not hand the same gesture to the page. */
+#root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal),
+#root :has(> .scroll-fade-layer) { overscroll-behavior: contain; }
+
 /* One inset for residency, rankings and feeds, including their scrolling states. */
 #root :is(.result-grid, .top-activity-list),
 #root .report-sidebar .live-feed-list {
