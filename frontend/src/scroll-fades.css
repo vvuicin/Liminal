@@ -20,9 +20,9 @@
 .fade-top .scroll-fade-top, .fade-bottom .scroll-fade-bottom,
 .fade-left .scroll-fade-left, .fade-right .scroll-fade-right { display: block; }
 
-/* Keep the surface stationary at boundaries; the thumb supplies touch feedback. */
+/* Keep native edge springs, but never chain scrolling to the page. */
 #root :is(.is-scrollable, .activity-timeline-rows, .activity-week-scroll, .search-suggestions, .killmail-modal),
-#root :has(> .scroll-fade-layer) { overscroll-behavior: none; }
+#root :has(> .scroll-fade-layer) { overscroll-behavior: contain; }
 
 /* One inset for residency, rankings and feeds, including their scrolling states. */
 #root :is(.result-grid, .top-activity-list),
@@ -47,6 +47,7 @@
 /* The rail is an overlay centered in the viewport's right padding, not a native full-height bar. */
 #root [data-viewport-scrollbar] { scrollbar-width: none; scrollbar-gutter: auto; padding-right: var(--viewport-padding); }
 #root [data-viewport-scrollbar]::-webkit-scrollbar { display: none; }
+.viewport-scrollbar-frame { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; }
 .viewport-scrollbar {
   position: absolute; z-index: 2; width: 8px; height: 120px;
   border-radius: 4px; background: var(--scrollbar-track); cursor: pointer; touch-action: none; pointer-events: auto;

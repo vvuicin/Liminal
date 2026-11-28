@@ -18,7 +18,7 @@ export function installScrollFades(root: HTMLElement) {
   }
   function discover(node: Element) {
     if (!(node instanceof HTMLElement)) return;
-    if (node.closest(".scroll-fade-layer")) return;
+    if (node.closest(".scroll-fade-layer, .viewport-scrollbar-frame")) return;
     const style = getComputedStyle(node);
     if (![style.overflowX, style.overflowY].some(value => /^(auto|scroll)$/.test(value))) return;
     if (!targets.has(node)) {
@@ -41,10 +41,10 @@ export function installScrollFades(root: HTMLElement) {
       layer.append(scrim);
       node.append(layer);
       targets.set(node, { layer, scrim });
-      scrollbars.set(node, createViewportScrollbar(node, schedule, scrim));
+      scrollbars.set(node, createViewportScrollbar(node, schedule));
       observe(node);
     }
-    for (const child of node.children) if (!child.matches(".scroll-fade-layer")) observe(child);
+    for (const child of node.children) if (!child.matches(".scroll-fade-layer, .viewport-scrollbar-frame")) observe(child);
   }
   function scan() {
     root.querySelectorAll("*").forEach(discover);
@@ -111,7 +111,7 @@ export function installScrollFades(root: HTMLElement) {
   const mutations = new MutationObserver(records => {
     let changed = false;
     for (const record of records) {
-      if (record.target instanceof Element && record.target.closest(".scroll-fade-layer")) continue;
+      if (record.target instanceof Element && record.target.closest(".scroll-fade-layer, .viewport-scrollbar-frame")) continue;
       changed = true;
       if (record.type === "attributes") discover(record.target as Element);
       for (const added of record.addedNodes) if (added instanceof Element) {
