@@ -1,6 +1,6 @@
 let nextViewportId = 0;
 /** Figma Scrollbar 185:344: fixed 8 × 120px rail, proportional thumb. */
-export function createViewportScrollbar(viewport: HTMLElement, schedule: () => void) {
+export function createViewportScrollbar(viewport: HTMLElement, schedule: () => void, frame: HTMLElement) {
   const rail = document.createElement("div");
   const thumb = document.createElement("span");
   rail.className = "viewport-scrollbar";
@@ -45,7 +45,7 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
   return {
     element: rail,
     update() {
-      if (rail.parentElement !== viewport) viewport.append(rail);
+      if (rail.parentElement !== frame) frame.append(rail);
       const overflowing = /^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY) && maximum() > 1;
       rail.hidden = !overflowing || viewport.clientHeight < 120;
       const custom = !rail.hidden;
@@ -56,8 +56,8 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       const padding = parseFloat(getComputedStyle(viewport).paddingRight);
       thumbHeight = Math.max(12, Math.min(120, 120 * viewport.clientHeight / viewport.scrollHeight));
       // Resolve the center in CSS so fractional grid widths/heights are preserved.
-      Object.assign(rail.style, { top: `calc(50% - 60px + ${viewport.scrollTop}px)`,
-        left: `calc(100% - ${padding / 2 + 4}px + ${viewport.scrollLeft}px)` });
+      Object.assign(rail.style, { top: "calc(50% - 60px)",
+        left: `calc(100% - ${padding / 2 + 4}px)` });
       Object.assign(thumb.style, { height: `${thumbHeight}px`,
         transform: `translateY(${(120 - thumbHeight) * viewport.scrollTop / maximum()}px)` });
       rail.setAttribute("aria-valuemin", "0");

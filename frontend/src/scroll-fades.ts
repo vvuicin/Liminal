@@ -2,7 +2,7 @@ import { createViewportScrollbar } from "./viewport-scrollbar";
 
 /** Figma's clipping scrim, shared by every actual scroll viewport. */
 export function installScrollFades(root: HTMLElement) {
-  const targets = new Map<HTMLElement, HTMLDivElement>();
+  const targets = new Map<HTMLElement, { layer: HTMLDivElement; scrim: HTMLDivElement }>();
   const positioned = new Map<HTMLElement, string>();
   const scrollbars = new Map<HTMLElement, ReturnType<typeof createViewportScrollbar>>();
   let frame = 0;
@@ -18,30 +18,33 @@ export function installScrollFades(root: HTMLElement) {
   }
   function discover(node: Element) {
     if (!(node instanceof HTMLElement)) return;
-    if (node.closest(".scroll-fade-viewport, .viewport-scrollbar")) return;
+    if (node.closest(".scroll-fade-layer")) return;
     const style = getComputedStyle(node);
     if (![style.overflowX, style.overflowY].some(value => /^(auto|scroll)$/.test(value))) return;
     if (!targets.has(node)) {
+      const layer = document.createElement("div");
+      layer.className = "scroll-fade-layer";
       const scrim = document.createElement("div");
       scrim.className = "scroll-fade-viewport";
-      scrim.setAttribute("aria-hidden", "true");
       for (const edge of ["top", "bottom", "left", "right"]) {
         const gradient = document.createElement("i");
         gradient.className = `scroll-fade-edge scroll-fade-${edge}`;
+        gradient.setAttribute("aria-hidden", "true");
         scrim.append(gradient);
       }
       if (style.position === "static") {
         positioned.set(node, node.style.position);
         node.style.position = "relative";
       }
-      // The scroll viewport itself clips both its content and its gradient.
-      // No external layer or separately rounded mask is involved.
-      node.append(scrim);
-      targets.set(node, scrim);
-      scrollbars.set(node, createViewportScrollbar(node, schedule));
+      // A content-sized, out-of-flow layer gives the sticky frame its entire
+      // travel range. Native scrolling pins the frame without JS compensation.
+      layer.append(scrim);
+      node.append(layer);
+      targets.set(node, { layer, scrim });
+      scrollbars.set(node, createViewportScrollbar(node, schedule, scrim));
       observe(node);
     }
-    for (const child of node.children) if (!child.matches(".scroll-fade-viewport, .viewport-scrollbar")) observe(child);
+    for (const child of node.children) if (!child.matches(".scroll-fade-layer")) observe(child);
   }
   function scan() {
     root.querySelectorAll("*").forEach(discover);
@@ -50,20 +53,24 @@ export function installScrollFades(root: HTMLElement) {
   function update() {
     frame = 0;
     for (const node of observed) if (!root.contains(node)) { resize.unobserve(node); observed.delete(node); }
-    for (const [node, scrim] of targets) {
+    for (const [node, { layer, scrim }] of targets) {
       if (!root.contains(node)) {
         resize.unobserve(node);
-        scrim.remove();
+        layer.remove();
         targets.delete(node);
         positioned.delete(node);
         scrollbars.get(node)?.remove(); scrollbars.delete(node);
         continue;
       }
-      if (scrim.parentElement !== node) node.append(scrim);
+      if (layer.parentElement !== node) node.append(layer);
+      // Measure only real content so the layer cannot retain an obsolete scroll
+      // range after content shrinks or the viewport grows. This never paints.
+      layer.hidden = true;
       scrollbars.get(node)?.update();
       const style = getComputedStyle(node);
       const vertical = /^(auto|scroll)$/.test(style.overflowY);
       const horizontal = /^(auto|scroll)$/.test(style.overflowX);
+      const rtl = style.direction === "rtl";
       // A reserved vertical gutter reduces clientWidth without extending Chromium's
       // horizontal scroll range. Do not leave a false right-edge fade at the end.
       const horizontalViewport = style.scrollbarGutter.includes("stable")
@@ -72,8 +79,8 @@ export function installScrollFades(root: HTMLElement) {
       const edges = {
         top: vertical && node.scrollTop > 1,
         bottom: vertical && node.scrollHeight - node.clientHeight - node.scrollTop > 1,
-        left: horizontal && node.scrollLeft > 1,
-        right: horizontal && node.scrollWidth - horizontalViewport - node.scrollLeft > 1,
+        left: horizontal && (rtl ? node.scrollWidth - horizontalViewport + node.scrollLeft > 1 : node.scrollLeft > 1),
+        right: horizontal && (rtl ? node.scrollLeft < -1 : node.scrollWidth - horizontalViewport - node.scrollLeft > 1),
       };
       scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean);
       if (scrim.hidden) continue;
@@ -82,22 +89,29 @@ export function installScrollFades(root: HTMLElement) {
       const borderHeight = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
       const gutterWidth = Math.max(0, node.offsetWidth - node.clientWidth - Math.round(borderWidth));
       const gutterHeight = Math.max(0, node.offsetHeight - node.clientHeight - Math.round(borderHeight));
-      Object.assign(scrim.style, {
-        // Absolute coordinates are in the scrollable content plane. Compensating
-        // for scroll keeps the overlay at the viewport edge, inside its mask.
-        left: `${node.scrollLeft}px`, top: `${node.scrollTop}px`,
-        // Preserve fractional bounds without letting a percentage-sized overlay
-        // expand the scroll range at its old scroll offset during a resize.
-        width: `${bounds.width - borderWidth - gutterWidth}px`,
-        height: `${bounds.height - borderHeight - gutterHeight}px`,
+      const width = bounds.width - borderWidth - gutterWidth;
+      const height = bounds.height - borderHeight - gutterHeight;
+      Object.assign(layer.style, {
+        left: rtl ? "auto" : "0px", right: rtl ? "0px" : "auto",
+        width: `${node.scrollWidth - node.clientWidth + width}px`,
+        height: `${node.scrollHeight - node.clientHeight + height}px`,
       });
+      Object.assign(scrim.style, {
+        // Sticky insets start at the scrollport's content edge; cancel its
+        // padding so the frame covers the complete padding box, including corners.
+        top: `${-parseFloat(style.paddingTop)}px`,
+        left: rtl ? "auto" : `${-parseFloat(style.paddingLeft)}px`,
+        right: rtl ? `${-parseFloat(style.paddingRight)}px` : "auto",
+        width: `${width}px`, height: `${height}px`,
+      });
+      layer.hidden = false;
       for (const [edge, visible] of Object.entries(edges)) scrim.classList.toggle(`fade-${edge}`, visible);
     }
   }
   const mutations = new MutationObserver(records => {
     let changed = false;
     for (const record of records) {
-      if (record.target instanceof Element && record.target.closest(".scroll-fade-viewport, .viewport-scrollbar")) continue;
+      if (record.target instanceof Element && record.target.closest(".scroll-fade-layer")) continue;
       changed = true;
       if (record.type === "attributes") discover(record.target as Element);
       for (const added of record.addedNodes) if (added instanceof Element) {
@@ -115,7 +129,7 @@ export function installScrollFades(root: HTMLElement) {
   return () => {
     disposed = true;
     cancelAnimationFrame(frame); mutations.disconnect(); resize.disconnect();
-    for (const scrim of targets.values()) scrim.remove();
+    for (const { layer } of targets.values()) layer.remove();
     for (const scrollbar of scrollbars.values()) scrollbar.remove();
     for (const [node, position] of positioned) node.style.position = position;
     document.removeEventListener("scroll", schedule, true);
