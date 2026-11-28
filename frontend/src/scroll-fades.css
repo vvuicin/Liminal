@@ -7,8 +7,8 @@
   --scrollbar-thumb: #c7c11d;
   --viewport-padding: 20px;
 }
-.scroll-fade-layer, .scroll-fade-layer * { pointer-events: none; }
-.scroll-fade-viewport { position: fixed; z-index: 100; overflow: hidden; border-radius: 0; }
+.scroll-fade-viewport, .scroll-fade-viewport * { pointer-events: none; }
+.scroll-fade-viewport { position: absolute; z-index: 1; overflow: hidden; border-radius: 0; }
 .scroll-fade-edge { display: none; position: absolute; }
 .scroll-fade-top, .scroll-fade-bottom { left: 0; right: 0; height: min(var(--scroll-fade-depth), 25%); }
 .scroll-fade-left, .scroll-fade-right { top: 0; bottom: 0; width: min(var(--scroll-fade-depth), 25%); }

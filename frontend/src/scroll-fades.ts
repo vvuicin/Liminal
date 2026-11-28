@@ -1,10 +1,7 @@
 /** Figma's clipping scrim, shared by every actual scroll viewport. */
 export function installScrollFades(root: HTMLElement) {
   const targets = new Map<HTMLElement, HTMLDivElement>();
-  const layer = document.createElement("div");
-  layer.className = "scroll-fade-layer";
-  layer.setAttribute("aria-hidden", "true");
-  document.body.append(layer);
+  const positioned = new Map<HTMLElement, string>();
   let frame = 0;
   let disposed = false;
   const observed = new Set<Element>();
@@ -18,21 +15,29 @@ export function installScrollFades(root: HTMLElement) {
   }
   function discover(node: Element) {
     if (!(node instanceof HTMLElement)) return;
+    if (node.closest(".scroll-fade-viewport")) return;
     const style = getComputedStyle(node);
     if (![style.overflowX, style.overflowY].some(value => /^(auto|scroll)$/.test(value))) return;
     if (!targets.has(node)) {
       const scrim = document.createElement("div");
       scrim.className = "scroll-fade-viewport";
+      scrim.setAttribute("aria-hidden", "true");
       for (const edge of ["top", "bottom", "left", "right"]) {
         const gradient = document.createElement("i");
         gradient.className = `scroll-fade-edge scroll-fade-${edge}`;
         scrim.append(gradient);
       }
-      layer.append(scrim);
+      if (style.position === "static") {
+        positioned.set(node, node.style.position);
+        node.style.position = "relative";
+      }
+      // The scroll viewport itself clips both its content and its gradient.
+      // No external layer or separately rounded mask is involved.
+      node.append(scrim);
       targets.set(node, scrim);
       observe(node);
     }
-    for (const child of node.children) observe(child);
+    for (const child of node.children) if (!child.classList.contains("scroll-fade-viewport")) observe(child);
   }
   function scan() {
     root.querySelectorAll("*").forEach(discover);
@@ -41,15 +46,15 @@ export function installScrollFades(root: HTMLElement) {
   function update() {
     frame = 0;
     for (const node of observed) if (!root.contains(node)) { resize.unobserve(node); observed.delete(node); }
-    const modal = root.querySelector('[aria-modal="true"]');
     for (const [node, scrim] of targets) {
       if (!root.contains(node)) {
         resize.unobserve(node);
         scrim.remove();
         targets.delete(node);
+        positioned.delete(node);
         continue;
       }
-      const bounds = node.getBoundingClientRect();
+      if (scrim.parentElement !== node) node.append(scrim);
       const style = getComputedStyle(node);
       const vertical = /^(auto|scroll)$/.test(style.overflowY);
       const horizontal = /^(auto|scroll)$/.test(style.overflowX);
@@ -64,36 +69,28 @@ export function installScrollFades(root: HTMLElement) {
         left: horizontal && node.scrollLeft > 1,
         right: horizontal && node.scrollWidth - horizontalViewport - node.scrollLeft > 1,
       };
-      scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean)
-        || Boolean(modal && !modal.contains(node)) || bounds.bottom <= 0 || bounds.top >= innerHeight;
+      scrim.hidden = !node.getClientRects().length || !Object.values(edges).some(Boolean);
       if (scrim.hidden) continue;
       Object.assign(scrim.style, {
-        left: `${bounds.left + node.clientLeft}px`, top: `${bounds.top + node.clientTop}px`,
-        // The scrim is rectangular: rounding it reveals clipped cards at its corners.
-        // clientWidth covers the entire content/padding box, leaving only the native rail clear.
+        // Absolute coordinates are in the scrollable content plane. Compensating
+        // for scroll keeps the overlay at the viewport edge, inside its mask.
+        left: `${node.scrollLeft}px`, top: `${node.scrollTop}px`,
         width: `${node.clientWidth}px`, height: `${node.clientHeight}px`,
       });
-      // Respect ancestor clipping (including panels inside a scrolling modal).
-      let left = 0, right = 0, top = 0, bottom = 0;
-      for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-        const parentStyle = getComputedStyle(parent);
-        if (!/(auto|scroll|hidden|clip)/.test(`${parentStyle.overflowX} ${parentStyle.overflowY}`)) continue;
-        const box = parent.getBoundingClientRect();
-        if (parentStyle.overflowY !== "visible") { top = Math.max(top, box.top - bounds.top); bottom = Math.max(bottom, bounds.bottom - box.bottom); }
-        if (parentStyle.overflowX !== "visible") { left = Math.max(left, box.left - bounds.left); right = Math.max(right, bounds.right - box.right); }
-      }
-      scrim.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
       for (const [edge, visible] of Object.entries(edges)) scrim.classList.toggle(`fade-${edge}`, visible);
     }
   }
   const mutations = new MutationObserver(records => {
+    let changed = false;
     for (const record of records) {
+      if (record.target instanceof Element && record.target.closest(".scroll-fade-viewport")) continue;
+      changed = true;
       if (record.type === "attributes") discover(record.target as Element);
       for (const added of record.addedNodes) if (added instanceof Element) {
         discover(added); added.querySelectorAll("*").forEach(discover);
       }
     }
-    schedule();
+    if (changed) schedule();
   });
   mutations.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "open"] });
   document.addEventListener("scroll", schedule, true);
@@ -103,7 +100,9 @@ export function installScrollFades(root: HTMLElement) {
   scan();
   return () => {
     disposed = true;
-    cancelAnimationFrame(frame); mutations.disconnect(); resize.disconnect(); layer.remove();
+    cancelAnimationFrame(frame); mutations.disconnect(); resize.disconnect();
+    for (const scrim of targets.values()) scrim.remove();
+    for (const [node, position] of positioned) node.style.position = position;
     document.removeEventListener("scroll", schedule, true);
     window.removeEventListener("resize", scan); root.removeEventListener("load", schedule, true);
   };
