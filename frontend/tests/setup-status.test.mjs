@@ -19,7 +19,7 @@ new Function("require", "module", "exports", compiled.code)(
 );
 const {
   App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity,
-  HistoryUpdateScreen, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
+  ReadyApp, HeaderUpdateStatus, RecentInteractionsSection, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout,
   AboutModal, SiteFooter, startRecentFeedPolling, relativeTime,
   TranquilityStatusBadge, fetchTranquilityStatus, internalAppDestination,
 } = componentModule.exports;
@@ -172,21 +172,35 @@ test("browser tab uses the PNG supplied in the design folder", async () => {
   assert.deepEqual(publicFavicon, sourceFavicon);
 });
 
-test("a later rebuild uses the loading pattern while history replays", () => {
-  const html = renderToStaticMarkup(React.createElement(HistoryUpdateScreen, {
-    setup: {
-      phase: "ready", message: "Database ready", completed_days: 365,
-      required_days: 365, active_ruleset: "legacy",
-      candidate_ruleset: "history-next", history_phase: "running",
-      completed_checkpoints: 12, total_checkpoints: 53, history_error: null,
-    },
+test("a later history replay keeps ready reports and search usable", () => {
+  const setup = {
+    phase: "ready", message: "Database ready", completed_days: 365,
+    required_days: 365, active_ruleset: "legacy",
+    candidate_ruleset: "history-next", history_phase: "running",
+    completed_checkpoints: 12, total_checkpoints: 53, history_error: null,
+  };
+  const html = renderToStaticMarkup(React.createElement(ReadyApp, {
+    setup, status: { phase: "current", live_phase: "current", archive_phase: "current",
+      live_completed: 0, live_total: 0, archive_completed: 0, archive_total: 0 },
+    routeSearch: "?live=1",
   }));
-  assert.match(html, /Updating history/);
-  assert.match(html, /Database update · history replay/i);
-  assert.match(html, /History checkpoints/);
-  assert.match(html, /12 [/] 53/);
+  assert.match(html, /Recent combat across J-space/);
+  assert.match(html, /masthead-search/);
+  assert.match(html, /Rebuilding residency history/);
+  assert.match(html, /12 \/ 53/);
   assert.match(html, /<progress/);
-  assert.doesNotMatch(html, /entity-search/);
+});
+
+test("header distinguishes live catch-up, archive work, delay and current state", () => {
+  const setup = { candidate_ruleset: null };
+  const base = { phase: "current", live_phase: "current", archive_phase: "current",
+    live_completed: 0, live_total: 0, archive_completed: 0, archive_total: 0 };
+  const html = (status) => renderToStaticMarkup(React.createElement(HeaderUpdateStatus, { setup, status }));
+  assert.match(html(null), /Checking live updates/);
+  assert.equal(html(base), "");
+  assert.match(html({ ...base, phase: "updating", live_phase: "updating", live_completed: 50, live_total: 100 }), /Catching up recent activity[\s\S]*<progress[^>]*value="50"[^>]*max="100"/);
+  assert.match(html({ ...base, phase: "updating", archive_phase: "updating", archive_completed: 2, archive_total: 7 }), /Reconciling daily archives[\s\S]*2 \/ 7/);
+  assert.match(html({ ...base, phase: "delayed", live_phase: "delayed" }), /Live updates delayed/);
 });
 
 test("ready search view does not render an empty-state filler section", () => {

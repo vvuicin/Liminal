@@ -46,3 +46,20 @@ def test_cosmetic_ccp_change_does_not_trigger_history_replay() -> None:
         [replace(system, residency_inference_allowed=not system.residency_inference_allowed)],
         [classification],
     )
+
+
+def test_new_unused_type_does_not_replay_but_used_scoring_type_does() -> None:
+    systems, classifications, _ = load_bundled_ccp()
+    system = systems[0]
+    old = classifications[0]
+    new = replace(old, type_id=99213, group_id=1950, type_name="SKIN")
+    before = {system.solar_system_id: system}, {old.type_id: old}
+    assert not scoring_reference_changed(*before, [system], [old, new], used_type_ids=set())
+    assert not scoring_reference_changed(*before, [system], [old, new], used_type_ids={new.type_id})
+    utility = replace(new, is_home_utility_signal=True)
+    assert scoring_reference_changed(*before, [system], [old, utility], used_type_ids={utility.type_id})
+    assert not scoring_reference_changed(*before, [system], [old, utility], used_type_ids=set())
+    assert scoring_reference_changed(
+        *before, [replace(system, is_shattered=not system.is_shattered)], [old, new],
+        used_type_ids=set(),
+    )

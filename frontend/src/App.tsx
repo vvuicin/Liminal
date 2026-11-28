@@ -1,4 +1,4 @@
-import { Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { createContext, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 type SetupStatus = {
   phase: "initializing_reference" | "downloading_archives" | "building_history" | "waiting_for_archive" | "needs_attention" | "ready";
@@ -12,6 +12,18 @@ type SetupStatus = {
   total_checkpoints: number;
   history_error: string | null;
 };
+
+type DatabaseStatus = {
+  phase: "updating" | "current" | "delayed";
+  live_phase: "updating" | "current" | "delayed";
+  archive_phase: "updating" | "current" | "delayed";
+  live_completed: number;
+  live_total: number;
+  archive_completed: number;
+  archive_total: number;
+};
+
+const DatabaseStatusContext = createContext<{ setup: SetupStatus; status: DatabaseStatus | null } | null>(null);
 
 function internalAppDestination(href: string, currentHref: string): string | null {
   const current = new URL(currentHref);
@@ -34,6 +46,7 @@ function setupAfterPoll(previous: SetupStatus | null, next: SetupStatus | null):
 
 function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
+  const [databaseStatus, setDatabaseStatus] = useState<DatabaseStatus | null>(null);
   const [routeSearch, setRouteSearch] = useState(() => typeof window === "undefined" ? "" : window.location.search);
 
   useEffect(() => {
@@ -46,6 +59,24 @@ function App() {
         next = await response.json() as SetupStatus;
       } catch { /* Keep the last successful setup state during a transport failure. */ }
       if (active) setSetup((current) => setupAfterPoll(current, next));
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function refresh() {
+      try {
+        const response = await fetch("/api/v1/database-status", { cache: "no-store" });
+        if (!response.ok) throw new Error("Database status unavailable");
+        const next = await response.json() as DatabaseStatus;
+        if (active) setDatabaseStatus(next);
+      } catch {
+        if (active) setDatabaseStatus({ phase: "delayed", live_phase: "delayed", archive_phase: "current",
+          live_completed: 0, live_total: 0, archive_completed: 0, archive_total: 0 });
+      }
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -74,8 +105,7 @@ function App() {
   }, []);
 
   if (setup?.phase === "ready") {
-    if (setup.candidate_ruleset) return <HistoryUpdateScreen setup={setup} />;
-    return <IntelligenceApp setup={setup} routeSearch={routeSearch} />;
+    return <ReadyApp setup={setup} status={databaseStatus} routeSearch={routeSearch} />;
   }
 
   const completed = setup?.completed_days ?? 0;
@@ -102,35 +132,44 @@ function App() {
   </main>;
 }
 
-function HistoryUpdatePanel({ setup }: { setup: SetupStatus }) {
-  const total = Math.max(1, setup.total_checkpoints);
-  const completed = Math.min(setup.completed_checkpoints, total);
-  const percentComplete = Math.floor(completed / total * 100);
-  const failed = setup.history_phase === "failed";
-  const ready = setup.history_phase === "ready";
-  const heading = failed ? "History update needs attention" : ready ? "History update ready" : "Updating history";
-  const detail = failed
-    ? setup.history_error ?? "The last completed results remain available while the update retries."
-    : ready
-      ? "Checking the rebuilt history before switching to it."
-      : "A revised history is being built from the completed archive.";
-
-  return <section className={`history-update ${failed ? "history-update-error" : ""}`} role="status" aria-live="polite">
-    <p className="eyebrow">Database update · history replay</p>
-    <h2>{heading}</h2>
-    <p className="history-update-detail">{detail}</p>
-    <div className="setup-progress-label"><span>History checkpoints</span><strong>{completed} / {total}</strong></div>
-    <progress max={total} value={completed} aria-label="History checkpoints completed" />
-    <p className="setup-footnote">{percentComplete}% of history checkpoints complete. The last completed results will return when the update is ready.</p>
-  </section>;
+function ReadyApp({ setup, status, routeSearch }: { setup: SetupStatus; status: DatabaseStatus | null; routeSearch: string }) {
+  return <DatabaseStatusContext.Provider value={{ setup, status }}>
+    <IntelligenceApp setup={setup} routeSearch={routeSearch} />
+  </DatabaseStatusContext.Provider>;
 }
 
-function HistoryUpdateScreen({ setup }: { setup: SetupStatus }) {
-  return <main className="app-shell setup-shell">
-    <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a></header>
-    <HistoryUpdatePanel setup={setup} />
-    <SiteFooter />
-  </main>;
+function HeaderUpdateStatus({ setup, status }: { setup: SetupStatus; status: DatabaseStatus | null }) {
+  const live = status?.live_phase ?? "delayed";
+  const archive = status?.archive_phase ?? "current";
+  const history = Boolean(setup.candidate_ruleset);
+  if (live === "current" && archive === "current" && !history) return null;
+  const historyTotal = Math.max(1, setup.total_checkpoints);
+  const historyCompleted = Math.min(setup.completed_checkpoints, historyTotal);
+  return <aside className="header-update" role="status" aria-live="polite" aria-label="Database update status">
+    <strong>Updating database</strong>
+    {live !== "current" && <div className="header-update-task">
+      <span>{status === null ? "Checking live updates" : live === "updating" ? "Catching up recent activity" : "Live updates delayed"}</span>
+      {live === "updating" && status && status.live_total > 0
+        ? <><span>{status.live_completed} / {status.live_total} events</span><progress value={status.live_completed} max={status.live_total} aria-label="Live events processed" /></>
+        : <progress aria-label="Waiting for live source" />}
+    </div>}
+    {archive !== "current" && <div className="header-update-task">
+      <span>{archive === "updating" ? "Reconciling daily archives" : "Archive update delayed"}</span>
+      {archive === "updating" && status && status.archive_total > 0
+        ? <><span>{status.archive_completed} / {status.archive_total} days</span><progress value={status.archive_completed} max={status.archive_total} aria-label="Archive days processed" /></>
+        : <progress aria-label="Waiting for archive update" />}
+    </div>}
+    {history && <div className="header-update-task">
+      <span>{setup.history_phase === "failed" ? "Residency history update delayed" : "Rebuilding residency history"}</span>
+      <span>{historyCompleted} / {historyTotal} checkpoints</span>
+      <progress value={historyCompleted} max={historyTotal} aria-label="History checkpoints completed" />
+    </div>}
+  </aside>;
+}
+
+function HeaderUpdateFromContext() {
+  const value = useContext(DatabaseStatusContext);
+  return value ? <HeaderUpdateStatus {...value} /> : null;
 }
 
 function AboutModal({ onClose }: { onClose: () => void }) {
@@ -1196,6 +1235,7 @@ function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: 
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
     <a className="masthead-live" href="/?live=1">Live</a>
+    <HeaderUpdateFromContext />
   </header>;
 }
 
@@ -1206,6 +1246,7 @@ function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange:
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
     <a className="masthead-live landing-live" href="/?live=1">Live activity</a>
+    <HeaderUpdateFromContext />
   </section>;
 }
 
@@ -1380,7 +1421,6 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <>
       <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><h1>{displayName}</h1><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{corporationLastActive(report)}</dd></div></dl><p className="result-card-note">Timezone, typical activity, and last active use all retained public J-space observations.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
@@ -1474,7 +1514,6 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   const lastActive = report?.activity_profile?.last_active_at;
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
     {error && <p className="notice error" role="alert">{error}</p>}
     {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} employment={employment} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /></aside></div></div>}
@@ -1509,7 +1548,6 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
 
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {error && <p className="notice error" role="alert">Search is temporarily unavailable. Please try again.</p>}
     {initialQuery.trim().length >= 2 && <section className="section-block search-result-section"><div className="section-heading"><h2>Search results</h2><span>{matches ? `${matches.length}${hasMore ? "+" : ""} FOUND` : "SEARCHING…"}</span></div>
       {matches && <UnifiedSearchResults matches={matches} hasMore={hasMore} lookupStatus={lookupStatus} />}
@@ -1561,7 +1599,6 @@ function LiveActivityView({ setup }: { setup: SetupStatus }) {
   }, []);
   return <main className="app-shell live-activity-page">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     <LiveActivityContent feed={feed} stale={stale} clock={clock} />
     <SiteFooter />
   </main>;
@@ -1660,7 +1697,6 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
   const showReportHeader = Boolean(report || initialSystem);
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
     {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
-    {setup.candidate_ruleset && <HistoryUpdatePanel setup={setup} />}
     {report && <div className="system-overview"><section className="system-profile-section" aria-label="System"><h2 className="system-profile-heading">System</h2><div className="system-hero"><SystemIdentity system={report.system} reference={report.reference} /></div></section><ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} /></div>}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
@@ -1688,7 +1724,7 @@ export {
   AboutModal, App, CandidateCard, HistoricalResidentCard, PossiblePastResidentCard, StructureLossesSection, IntelligenceApp, CorporationIdentity, RecentInteractionsSection, SiteFooter, TranquilityStatusBadge, fetchTranquilityStatus,
   UnifiedSearchResults, CorporationReportSections, CorporationSearchView, CharacterReportSections, CharacterSearchView, SearchResultsView, SystemSearchView,
   resolveSubmittedSearch,
-  HistoryUpdateScreen, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
+  ReadyApp, HeaderUpdateStatus, ResidencyActivityTimeline, ResultGrid, SolarSystemMap, SystemIdentity, activityTimelineStatuses, projectCelestialLayout, startRecentFeedPolling, startCorporationFeedPolling, relativeTime,
   internalAppDestination,
   LiveActivityContent, LiveActivityView, startLiveActivityPolling,
   setupAfterPoll,

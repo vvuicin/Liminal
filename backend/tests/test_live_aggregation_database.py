@@ -117,6 +117,10 @@ def test_live_refreshes_the_event_day_and_duplicate_does_not_reaggregate(live_db
     _feed(monkeypatch, f"{day}T23:59:59Z")
     live.main()
     with live_db.cursor() as cursor:
+        cursor.execute("""SELECT last_sequence,target_sequence,pass_start_sequence,
+                              target_checked_at IS NOT NULL
+                       FROM ingestion_cursors WHERE source_name='r2z2'""")
+        assert cursor.fetchone() == (1, 1, 0, True)
         cursor.execute("SELECT day,losses FROM corp_system_daily WHERE corporation_id=299100001")
         assert cursor.fetchall() == [(day, 1)]
         cursor.execute("SELECT day,losses FROM character_system_daily WHERE character_id=219100001")

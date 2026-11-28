@@ -247,6 +247,9 @@ def test_catchup_advances_past_unavailable_old_day_and_persists_success(
     )
     assert refreshed == [date(2026, 7, 15)]
     with db.cursor() as q:
+        q.execute("""SELECT catchup_started_at,catchup_processed,catchup_total
+                     FROM daily_reconciliation_state WHERE singleton""")
+        assert q.fetchone() == (None, 2, 2)
         q.execute(
             "SELECT completed_through,source_totals FROM daily_reconciliation_state WHERE singleton"
         )

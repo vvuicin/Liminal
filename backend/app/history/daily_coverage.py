@@ -17,6 +17,14 @@ logger = logging.getLogger(__name__)
 CATCHUP_LOCK_ID = 673_913_108
 
 
+def _record_catchup_progress(db, processed: int) -> None:
+    with db.cursor() as q:
+        q.execute("""UPDATE daily_reconciliation_state SET
+            catchup_processed=%s,catchup_updated_at=clock_timestamp()
+            WHERE singleton""", (processed,))
+    db.commit()
+
+
 def reconciliation_days(
     *, first: date, today: date, completed: dict, totals: dict, previous_totals: dict
 ) -> list[date]:
@@ -108,13 +116,20 @@ def reconcile_completed_days(
             }
         reconcile_archive_coverage(db)
         db.commit()
-        for day in reconciliation_days(
+        days = reconciliation_days(
             first=first,
             today=today,
             completed=completed,
             totals=totals or {},
             previous_totals=previous,
-        ):
+        )
+        with db.cursor() as q:
+            q.execute("""UPDATE daily_reconciliation_state SET
+                catchup_started_at=CASE WHEN %s > 0 THEN clock_timestamp() ELSE NULL END,
+                catchup_updated_at=clock_timestamp(),catchup_total=%s,catchup_processed=0
+                WHERE singleton""", (len(days), len(days)))
+        db.commit()
+        for processed, day in enumerate(days, start=1):
             try:
                 count = import_day(db, jspace_ids, day, totals=totals or {})
             except HTTPError as error:
@@ -127,6 +142,7 @@ def reconcile_completed_days(
                     day,
                     error,
                 )
+                _record_catchup_progress(db, processed)
                 continue
             except (
                 URLError,
@@ -142,6 +158,7 @@ def reconcile_completed_days(
                     day,
                     error,
                 )
+                _record_catchup_progress(db, processed)
                 continue
             aggregate_day(db, day)
             logger.info(
@@ -149,6 +166,7 @@ def reconcile_completed_days(
                 day,
                 count,
             )
+            _record_catchup_progress(db, processed)
         # Current-day positive events remain usable; only completed days provide absence coverage.
         refresh_history_after_archive_catchup(db, as_of=today)
         with db.cursor() as q:
@@ -168,6 +186,7 @@ def reconcile_completed_days(
             q.execute(
                 """UPDATE daily_reconciliation_state SET source_totals=%s::jsonb,
                 retry_required=%s,
+                catchup_started_at=NULL,catchup_updated_at=clock_timestamp(),
                 completed_through=CASE WHEN %s THEN %s ELSE completed_through END,
                 last_success_at=CASE WHEN %s THEN clock_timestamp() ELSE last_success_at END
                 WHERE singleton""",

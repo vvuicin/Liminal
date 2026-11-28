@@ -41,11 +41,14 @@ def _system_scoring_fields(system: WormholeSystem) -> tuple[bool, bool, bool, bo
     )
 
 
-def _type_scoring_fields(item: TypeClassification) -> tuple[int, bool, bool, bool, str | None]:
+def _type_scoring_fields(item: TypeClassification) -> tuple[bool, bool, bool, str | None]:
     return (
-        item.group_id, item.is_home_utility_signal, item.is_pod,
-        item.is_ratting_ship, item.structure_tier,
+        item.is_home_utility_signal, item.is_pod, item.is_ratting_ship,
+        item.structure_tier,
     )
+
+
+_NO_SCORING_SIGNAL = (False, False, False, None)
 
 
 def scoring_reference_changed(
@@ -53,13 +56,18 @@ def scoring_reference_changed(
     previous_types: dict[int, TypeClassification],
     new_systems: list[WormholeSystem],
     new_types: list[TypeClassification],
+    *,
+    used_type_ids: set[int] | None = None,
 ) -> bool:
-    """Ignore names and geometry; replay only when scoring inputs change."""
+    """Ignore names, geometry and type changes absent from retained J-space facts."""
+    previous_scoring = {key: _type_scoring_fields(item) for key, item in previous_types.items()}
+    new_scoring = {item.type_id: _type_scoring_fields(item) for item in new_types}
+    compared_ids = previous_scoring.keys() | new_scoring.keys() if used_type_ids is None else used_type_ids
     return (
         {item.solar_system_id: _system_scoring_fields(item) for item in new_systems}
         != {key: _system_scoring_fields(item) for key, item in previous_systems.items()}
-        or {item.type_id: _type_scoring_fields(item) for item in new_types}
-        != {key: _type_scoring_fields(item) for key, item in previous_types.items()}
+        or any(previous_scoring.get(type_id, _NO_SCORING_SIGNAL)
+               != new_scoring.get(type_id, _NO_SCORING_SIGNAL) for type_id in compared_ids)
     )
 
 
@@ -170,11 +178,12 @@ def refresh_ccp(
             if any(old.structure_tier and not new_types_by_id[type_id].structure_tier
                    for type_id, old in previous_types.items()):
                 raise ValueError("CCP update removes existing structure tiers; manual review required")
-            replay_needed = scoring_reference_changed(previous_systems, previous_types, systems, new_types)
             changed_type_ids = [
                 type_id for type_id in previous_types.keys() | new_types_by_id.keys()
-                if type_id not in previous_types or type_id not in new_types_by_id
-                or _type_scoring_fields(previous_types[type_id]) != _type_scoring_fields(new_types_by_id[type_id])
+                if (_type_scoring_fields(previous_types[type_id])
+                    if type_id in previous_types else _NO_SCORING_SIGNAL)
+                != (_type_scoring_fields(new_types_by_id[type_id])
+                    if type_id in new_types_by_id else _NO_SCORING_SIGNAL)
             ]
             changed_days = []
             if changed_type_ids:
@@ -185,6 +194,10 @@ def refresh_ccp(
                         (changed_type_ids,),
                     )
                     changed_days = [row[0] for row in cursor.fetchall()]
+            replay_needed = scoring_reference_changed(
+                previous_systems, previous_types, systems, new_types,
+                used_type_ids=set(changed_type_ids) if changed_days else set(),
+            )
             import_ccp_reference(connection, artifact.path, _provenance("ccp_sde", artifact), commit=False)
             upsert_type_classifications(
                 connection, iter(new_types),

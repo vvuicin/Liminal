@@ -166,6 +166,30 @@ def _record_cursor(connection: Connection, sequence: int) -> None:
     connection.commit()
 
 
+def _record_target(connection: Connection, sequence: int) -> None:
+    """Persist the checked source ceiling before consuming its events."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """INSERT INTO ingestion_cursors
+               (source_name,last_sequence,target_sequence,pass_start_sequence,target_checked_at)
+               VALUES ('r2z2',%s,%s,%s,now())
+               ON CONFLICT(source_name) DO UPDATE SET
+                 pass_start_sequence=CASE
+                   WHEN ingestion_cursors.target_sequence IS NULL
+                     OR ingestion_cursors.last_sequence>=ingestion_cursors.target_sequence
+                   THEN ingestion_cursors.last_sequence
+                   ELSE ingestion_cursors.pass_start_sequence END,
+                 updated_at=CASE
+                   WHEN ingestion_cursors.target_sequence IS NULL
+                     OR ingestion_cursors.last_sequence>=ingestion_cursors.target_sequence
+                   THEN now() ELSE ingestion_cursors.updated_at END,
+                 target_sequence=EXCLUDED.target_sequence,
+                 target_checked_at=EXCLUDED.target_checked_at""",
+            (sequence - 1, sequence, sequence - 1),
+        )
+    connection.commit()
+
+
 def poll_once(
     connection: Connection,
     jspace_ids: set[int],
@@ -194,6 +218,7 @@ def _poll_once(
     latest = fetch_sequence(get_json)
     previous = _cursor(connection)
     start = latest if previous is None else previous + 1
+    _record_target(connection, latest)
     accepted = 0
     for sequence in range(start, latest + 1):
         try:

@@ -46,6 +46,9 @@ class _Connection:
     def cursor(self):
         return self.cursor_instance
 
+    def commit(self):
+        pass
+
 
 def test_r2z2_contract_unwraps_to_shared_normalizer_payload() -> None:
     payload = unwrap_event({
