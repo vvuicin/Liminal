@@ -7,6 +7,7 @@ type Activity = {
   name: string | null;
   killmail_count: number;
   latest_kill_at: string | null;
+  latest_kill_day?: string | null;
   structure_losses?: number;
   residencies?: { name: string; disposition: "resident_candidate" | "potential_resident" }[];
   corporation?: { id: number; name: string | null } | null;
@@ -28,6 +29,20 @@ const FavoritesContext = createContext<{
 const activityTime = new Intl.DateTimeFormat("en-GB", {
   month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
 });
+
+const activityDay = new Intl.DateTimeFormat("en-GB", {
+  year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
+});
+
+function LastActivity({ activity }: { activity: Activity }) {
+  if (activity.latest_kill_at) return <time dateTime={activity.latest_kill_at}>
+    {activityTime.format(new Date(activity.latest_kill_at))} UTC
+  </time>;
+  if (activity.latest_kill_day) return <time dateTime={activity.latest_kill_day}>
+    {activityDay.format(new Date(activity.latest_kill_day + "T00:00:00Z"))} (date only)
+  </time>;
+  return <>Not recorded</>;
+}
 
 function favoriteKey(entry: Pick<Favorite, "kind" | "id">) {
   return entry.kind + ":" + entry.id;
@@ -145,9 +160,7 @@ function FavoriteActivity({ activity }: { activity?: Activity }) {
   const affiliation = activity.corporation;
   return <div className="favorite-activity">
     <span>{count ? count + (count === 1 ? " public kill in 24h" : " public kills in 24h") : "No public combat in 24h"}</span>
-    {activity.latest_kill_at && <span>Latest <time dateTime={activity.latest_kill_at}>
-      {activityTime.format(new Date(activity.latest_kill_at))} UTC
-    </time></span>}
+    <span>Last activity <LastActivity activity={activity} /></span>
     {losses > 0 && <span className="favorite-loss">{losses + (losses === 1 ? " structure loss" : " structure losses")}</span>}
     {residences.length > 0 && <ul className="favorite-residences">
       {residences.slice(0, 3).map(row => <li key={row.name + ":" + row.disposition}>
