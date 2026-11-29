@@ -1277,7 +1277,6 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
   const pastResidents = groupPastResidents(report.past_resident_systems, report.possible_past_resident_systems,
     (entry) => entry.solar_system_id, occupancy.map(({ entry }) => entry.solar_system_id));
   return <div className="report-main corporation-report-sections">
-    <p className="corporation-report-note">Residency uses the published System Search assessment. Observed J-space combat may be absent, especially for quiet holding corporations.</p>
     <div className="report-residency-columns">
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{occupancy.length} OBSERVED</span></div>
       {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides" className="residency-results">{occupancy.map(({ entry, kind }) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}</section>
