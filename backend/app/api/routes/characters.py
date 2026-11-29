@@ -405,7 +405,7 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
                WHERE history.entity_type='character' AND history.entity_id=%s
                  AND history.ruleset_id=%s
                  AND (history.valid_to IS NULL OR history.valid_to >= %s::date)
-                 AND (history.config_version='character-residency-v2' OR (
+                 AND (history.config_version IN ('character-residency-v2','character-residency-v3') OR (
                  EXISTS (SELECT 1 FROM character_system_daily AS daily
                    WHERE daily.character_id=history.entity_id
                      AND daily.solar_system_id=history.solar_system_id
@@ -440,9 +440,10 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
         cursor.execute("""SELECT score.solar_system_id,system.j_name,score.rationale,score.config_version
           FROM character_home_scores score JOIN wormhole_systems system USING(solar_system_id)
           WHERE score.ruleset_id=%s AND score.character_id=%s
-            AND score.config_version='character-residency-v2' ORDER BY system.j_name""",(ruleset_id,character_id))
+            AND score.config_version IN ('character-residency-v2','character-residency-v3') ORDER BY system.j_name""",(ruleset_id,character_id))
         character_scores=cursor.fetchall()
         episode_model=bool(character_scores) or ruleset_id==target_ruleset_id(connection)
+        episode_version=character_scores[0][3] if character_scores else "character-residency-v3"
         if episode_model:
             current=[]
             for sid,j_name,rationale,version in character_scores:
@@ -495,7 +496,7 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
             (day for days in activity.values() for day in days), default=observed_at.date())
     return {"ruleset_id": ruleset_id, "character_id": character_id,
             "character_name": identity[0] if identity else None,
-            "history_cutoff": cutoff, "residency_rule": "character-residency-v2" if episode_model else "character-history-v1",
+            "history_cutoff": cutoff, "residency_rule": episode_version if episode_model else "character-history-v1",
             "current_resident_systems": current, "past_resident_systems": past,
             "potential_resident_systems":potential,
             "history": episodes, "activity_profile": profile,

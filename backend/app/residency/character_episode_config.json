@@ -1,5 +1,5 @@
 {
-  "version": "character-residency-v2",
+  "version": "character-residency-v3",
   "history_days": 365,
   "activity_window_days": 90,
   "potential_days": 5,

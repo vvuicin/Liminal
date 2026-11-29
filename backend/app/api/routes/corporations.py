@@ -400,13 +400,13 @@ def load_corporation_residency_rows(cursor: Any, corporation_ids: list[int], rul
              AND system.residency_inference_allowed
              AND (score.config_version=%s OR score.feature_breakdown->'evidence'->>'algorithm'
                IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                   'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
+                   'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20','corp-residency-v21'))
              AND score.feature_breakdown->>'disposition'
                IN ('resident_candidate','potential_resident')
              AND (COALESCE((score.feature_breakdown->'evidence'->'observed_activity'->>'active_days')::integer,0) >= 3
                OR score.feature_breakdown->'evidence'->>'algorithm'
                  IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14',
-                     'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))
+                     'corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20','corp-residency-v21'))
            ORDER BY score.score DESC,system.j_name""",
         (corporation_ids, ruleset_id, DEFAULT_RESIDENCY_CONFIG.version),
     )

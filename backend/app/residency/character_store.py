@@ -73,7 +73,7 @@ def load_character_assessments(connection, *, as_of, ruleset_id=None, system_id=
         dependencies={sid:first for sid in set(activities)|set(seeds)}
         for sid,support,dependency in q:
             corporate_support[sid]={corporation_anchor(int(cid)):sorted(date.fromisoformat(p[0])
-                for p in points if date.fromisoformat(p[0])<=as_of) for cid,points in support.items()}
+                for p in points if p[1] != "potential_activity" and date.fromisoformat(p[0])<=as_of) for cid,points in support.items()}
             dependencies[sid]=min(first,dependency)
         if corporate_assessments is not None:
             corporate_support={}
@@ -165,7 +165,7 @@ def load_character_assessments(connection, *, as_of, ruleset_id=None, system_id=
                 continue
             result.boundary_provenance={d:provenance[sid,pid,d] for d in seeds.get(sid,{}).get(pid,{})
                                         if (sid,pid,d) in provenance}
-            result.episodes=[e for e in result.episodes if e.last_supported>=public_first or e.status=='resident']
+            result.episodes=[e for e in result.episodes if e.last_supported>=public_first or e.status in {'resident','potential_resident'}]
             for episode in result.episodes:
                 if episode.first_supported<public_first:
                     episode.first_supported=public_first
@@ -223,8 +223,9 @@ def refresh_character_projection(connection, *, as_of, ruleset_id=None,
         for pid,result in pilots.items():
             if result.status=='unclassified' and not result.episodes:
                 continue
-            value=80. if result.episodes else 45.
-            confidence=(.8 if result.episodes else .45)*ratio
+            established=bool(result.episodes and result.episodes[-1].qualification=='established')
+            value=80. if established else 45.
+            confidence=(.8 if established else .45)*ratio
             rationale={'status':result.status,'as_of':str(as_of),'confidence':confidence,
                 'last_activity':str(result.last_activity) if result.last_activity else None,
                 'last_supported':str(result.last_supported) if result.last_supported else None,
@@ -233,11 +234,15 @@ def refresh_character_projection(connection, *, as_of, ruleset_id=None,
             corp_value=80. if result.evidence['corporation_support']=='same_system_event_time_membership' else 0.
             scores.append((pid,sid,config.version,value,corp_value,1,json.dumps(rationale),now,ruleset_id))
             for episode in result.episodes:
-                ended=episode.status!='resident'
+                ended=episode.status=='likely_moved_out'
                 hid=str(uuid5(NAMESPACE_URL,f'liminal:character:{ruleset_id}:{sid}:{pid}:{episode.first_supported}'))
                 histories.append((hid,'character',pid,sid,episode.first_supported,
-                    episode.last_supported if ended else None,'likely_moved_out' if ended else 'current_resident',
-                    confidence,json.dumps(result.evidence|{'evidence_kind':episode.evidence_kind,
+                    episode.last_supported if ended else None,'likely_moved_out' if ended else ('current_resident' if episode.qualification=='established' else 'potential_resident'),
+                    (.8 if episode.qualification=='established' else .45)*ratio,
+                    json.dumps(result.evidence|{'evidence_kind':episode.evidence_kind,
+                    'residency_qualification':episode.qualification,
+                    'established_at':str(episode.established_at) if episode.established_at else None,
+                    'last_supporting_evidence':str(episode.last_supported),
                     'window_limited':episode.window_limited}),config.version,
                     episode.first_supported,episode.last_supported,
                     'no_activity_after_covered_window' if ended else None,

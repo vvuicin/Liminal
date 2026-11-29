@@ -11,7 +11,7 @@ from app.residency.episodes import Combat, EpisodeConfig
 
 @dataclass(frozen=True)
 class CharacterEpisodeConfig(EpisodeConfig):
-    version: str = "character-residency-v2"
+    version: str = "character-residency-v3"
 
 
 DEFAULT_CHARACTER_EPISODE_CONFIG = CharacterEpisodeConfig(**json.loads(

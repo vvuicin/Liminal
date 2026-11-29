@@ -21,7 +21,7 @@ from app.residency.scoring import CorporationDailyActivity, SystemEligibility
 
 @dataclass(frozen=True)
 class EpisodeConfig:
-    version: str = "corp-residency-v20"
+    version: str = "corp-residency-v21"
     history_days: int = 365
     activity_window_days: int = 90
     potential_days: int = 5
@@ -105,6 +105,8 @@ class Episode:
     departure_detected: date | None = None
     evidence_kind: str = "activity"
     window_limited: bool = False
+    qualification: str = "established"
+    established_at: date | None = None
 
 
 @dataclass
@@ -117,6 +119,7 @@ class CorporationAssessment:
     home_loss_support: dict[int, str] = field(default_factory=dict)
     evidence: dict = field(default_factory=dict)
     accepted_support: dict[date, str] = field(default_factory=dict)
+    potential_support: dict[date, str] = field(default_factory=dict)
     boundary_provenance: dict[date, tuple] = field(default_factory=dict)
 
 
@@ -167,8 +170,13 @@ def evaluate_system(
         for cid in set(event.attacker_corporation_ids) | {event.victim_corporation_id}:
             if cid is not None:
                 fights_by_corp[cid].append(event)
-    seeds = {i: {d: kind for d, kind in points.items() if first <= d <= as_of}
-             for i, points in (established_support or {}).items()}
+    all_seeds = {i: {d: kind for d, kind in points.items() if first <= d <= as_of}
+                 for i, points in (established_support or {}).items()}
+    # Weak certificates preserve uncertainty, never established-local privileges.
+    seeds = {i: {d: kind for d, kind in points.items() if kind != "potential_activity"}
+             for i, points in all_seeds.items()}
+    potential_seeds = {i: {d: kind for d, kind in points.items() if kind == "potential_activity"}
+                       for i, points in all_seeds.items()}
     ids = set(rows) | ({h.owner_corporation_id for h in homes} if infer_ownership else set()) | set(seeds)
     results = {i: CorporationAssessment(i) for i in sorted(ids)}
     if not eligibility.residency_inference_allowed:
@@ -602,30 +610,51 @@ def evaluate_system(
         result = results[i]
         result.accepted_support = dict(supporting[i])
         result.last_activity = max(days[i], default=None)
-        for day, kind in sorted(supporting[i].items()):
+        potential = {d: kind for d, kind in potential_seeds.get(i, {}).items()
+                     if d not in blocked_days[i]}
+        for day in residential_days[i]:
+            if pattern_at(i, day, False):
+                potential[day] = "potential_activity"
+        result.potential_support = potential
+        # Established support wins on shared dates. A weaker pattern can begin
+        # an episode or upgrade later, but cannot renew stronger evidence.
+        points = potential | supporting[i]
+        for day, kind in sorted(points.items()):
+            strong = kind != "potential_activity"
             if result.episodes and quiet_supported(result.episodes[-1].last_supported, day):
                 old = result.episodes[-1]
                 old.status = "likely_moved_out"
                 old.departure_detected = departure_date(old.last_supported, day)
-            if not result.episodes or result.episodes[-1].status != "resident":
+            if not result.episodes or result.episodes[-1].status == "likely_moved_out":
                 result.episodes.append(Episode(
-                    day, day, evidence_kind=kind,
+                    day, day, status="resident" if strong else "potential_resident",
+                    evidence_kind=kind,
                     window_limited=not result.episodes and first in days[i],
+                    qualification="established" if strong else "potential",
+                    established_at=day if strong else None,
                 ))
             else:
-                result.episodes[-1].last_supported = day
-        result.last_supported = last_support(i, as_of)
-        last = result.last_supported
+                episode = result.episodes[-1]
+                if not strong and episode.qualification == "established":
+                    continue
+                episode.last_supported = day
+                if strong and episode.qualification == "potential":
+                    episode.qualification = "established"
+                    episode.established_at = day
+                    episode.evidence_kind = kind
+                    episode.status = "resident"
+        last = result.episodes[-1].last_supported if result.episodes else None
+        result.last_supported = last
         enough_coverage = last is not None and quiet_supported(last, as_of)
         if last is not None:
+            episode = result.episodes[-1]
             gap = (as_of - last).days
-            result.status = "resident" if gap <= config.resident_recency_days else "potential_resident"
+            result.status = ("resident" if episode.qualification == "established"
+                             and gap <= config.resident_recency_days else "potential_resident")
             if enough_coverage:
                 result.status = "likely_moved_out"
-                result.episodes[-1].status = "likely_moved_out"
-                result.episodes[-1].departure_detected = departure_date(last, as_of)
-        elif not visitor and pattern_at(i, as_of, False):
-            result.status = "potential_resident"
+                episode.status = "likely_moved_out"
+                episode.departure_detected = departure_date(last, as_of)
         ds = [d for d in days[i] if (as_of - d).days < config.activity_window_days]
         result.evidence = {
             "algorithm": config.version, "parameters": asdict(config),
@@ -639,6 +668,9 @@ def evaluate_system(
             "pilot_classification_weight": 0,
             "last_direct_activity": str(result.last_activity) if result.last_activity else None,
             "last_supporting_evidence": str(last) if last else None,
+            "residency_qualification": result.episodes[-1].qualification if result.episodes else None,
+            "established_at": (str(result.episodes[-1].established_at)
+                               if result.episodes and result.episodes[-1].established_at else None),
             "departure_coverage_sufficient": enough_coverage,
             "visitor_filter_applied": visitor, "opposing_events": opposing_count,
             "opposing_days": opposing_days, "opposing_share": round(share, 4),

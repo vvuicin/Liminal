@@ -56,9 +56,10 @@ def load_boundary(connection, *, ruleset_id, config, as_of, first, system_id=Non
                     provenance[sid,int(cid),day] = (start,end,watermark)
                 if not ds or max(ds) < first:
                     continue
-                before = max((d for d in ds if d < first), default=first)
+                before = {kind: max(d for d in ds if d < first and ds[d] == kind)
+                          for kind in set(ds.values()) if any(d < first and ds[d] == kind for d in ds)}
                 accepted[int(cid)] = {d: kind for d, kind in ds.items()
-                    if d >= first or d == before and (first-d).days <= config.departure_days}
+                    if d >= first or d == before.get(kind) and (first-d).days <= config.departure_days}
             seeds[sid] = accepted
     return seeds, provenance, invalidated
 
@@ -83,13 +84,14 @@ def save_boundary(connection, *, ruleset_id, config, as_of, first,
         for sid, results in assessments.items():
             support = {}
             for cid, result in results.items():
-                points = result.accepted_support
+                points = result.potential_support | result.accepted_support
                 if not points or max(points) < first:
                     continue
-                before = max((d for d in points if d < first), default=first)
+                before = {kind: max(d for d in points if d < first and points[d] == kind)
+                          for kind in set(points.values()) if any(d < first and points[d] == kind for d in points)}
                 saved = []
                 for day, kind in sorted(points.items()):
-                    if day < first and not (day == before and (first-day).days <= config.departure_days):
+                    if day < first and not (day == before.get(kind) and (first-day).days <= config.departure_days):
                         continue
                     proof = result.boundary_provenance.get(day)
                     if proof is None:

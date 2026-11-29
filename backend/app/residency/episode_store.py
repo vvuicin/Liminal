@@ -137,7 +137,7 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
             result.boundary_provenance = {d: provenance[sid,cid,d]
                 for d in seeds.get(sid, {}).get(cid, {}) if (sid,cid,d) in provenance}
             result.episodes = [e for e in result.episodes if e.last_supported >= public_first
-                               or e.status == "resident"]
+                               or e.status in {"resident", "potential_resident"}]
             for episode in result.episodes:
                 if episode.first_supported < public_first:
                     episode.first_supported = public_first
@@ -180,7 +180,7 @@ def has_episode_projection(connection, ruleset_id: str) -> bool:
     with connection.cursor() as q:
         q.execute("""SELECT EXISTS(SELECT 1 FROM corp_residency_scores
           WHERE ruleset_id=%s AND feature_breakdown->'evidence'->>'algorithm'
-            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20'))""", (ruleset_id,))
+            IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20','corp-residency-v21'))""", (ruleset_id,))
         return q.fetchone()[0]
 
 
@@ -212,7 +212,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             ON active.singleton=true AND active.ruleset_id=score.ruleset_id
           WHERE score.ruleset_id=%s
             AND score.feature_breakdown->'evidence'->>'algorithm'
-              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20')
+              IN ('corp-residency-v12','corp-residency-v13','corp-residency-v14','corp-residency-v15','corp-residency-v16','corp-residency-v17','corp-residency-v18','corp-residency-v19','corp-residency-v20','corp-residency-v21')
           GROUP BY score.config_version""", (ruleset_id,))
         previous = q.fetchall()
     from app.history.ruleset import target_ruleset_id
@@ -250,9 +250,10 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             disposition = {"resident": "resident_candidate", "potential_resident": "potential_resident"}.get(state, "visitor")
             # Compatibility numeric field measures rule evidence, never pilot size
             # or an asserted probability. Labels are driven by the pure rules.
-            score = (80. if result.episodes
-                     else 45. if state == "potential_resident" else min(40., e.get("active_days", 0) * 5.))
-            confidence = (.8 if result.episodes else .45) * ratio
+            established = bool(result.episodes and result.episodes[-1].qualification == "established")
+            score = (80. if established else 45. if result.episodes
+                     else min(40., e.get("active_days", 0) * 5.))
+            confidence = (.8 if established else .45) * ratio
             age = (as_of - result.last_activity).days if result.last_activity else config.history_days
             detail = e | {
                 "observed_activity": {"active_days": e.get("active_days", 0), "active_weeks": e.get("active_weeks", 0),
@@ -275,10 +276,14 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
             for episode in result.episodes:
                 hid = str(uuid5(NAMESPACE_URL, f"liminal:{ruleset_id}:{sid}:{cid}:{episode.first_supported}"))
                 status = "current_resident" if episode.status == "resident" else episode.status
-                ended = episode.status != "resident"
+                ended = episode.status == "likely_moved_out"
+                episode_confidence = (.8 if episode.qualification == "established" else .45) * ratio
                 histories.append((hid, "corporation", cid, sid, episode.first_supported,
-                    episode.last_supported if ended else None, status, confidence,
+                    episode.last_supported if ended else None, status, episode_confidence,
                     json.dumps(detail | {"evidence_kind": episode.evidence_kind,
+                                         "residency_qualification": episode.qualification,
+                                         "established_at": str(episode.established_at) if episode.established_at else None,
+                                         "last_supporting_evidence": str(episode.last_supported),
                                          "window_limited": episode.window_limited}), config.version,
                     episode.first_supported, episode.last_supported,
                     "no_activity_after_covered_window" if ended else None,
