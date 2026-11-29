@@ -163,6 +163,12 @@ body {
     margin: 0;
     overflow: auto;
   }
+  /* Paired rows use their fullest section; sidebar sections size independently. */
+  .app-shell:has(> .report-overview) .report-layout [data-report-height] {
+    flex: 0 0 var(--report-allocated-height);
+    height: var(--report-allocated-height);
+    min-height: 0;
+  }
   /* Expanded map content scrolls within the same viewport-sized frame. */
   .app-shell:has(> .system-map-details[open]) {
     display: block;

@@ -10,10 +10,12 @@ import "./scroll-fades.css";
 import "./character-layout.css";
 import "./report-layout.css";
 import { installScrollFades } from "./scroll-fades";
+import { installReportHeights } from "./report-heights";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode><App /></React.StrictMode>,
 );
 
 const removeScrollFades = installScrollFades(document.getElementById("root")!);
-if (import.meta.hot) import.meta.hot.dispose(removeScrollFades);
+const removeReportHeights = installReportHeights(document.getElementById("root")!);
+if (import.meta.hot) import.meta.hot.dispose(() => { removeReportHeights(); removeScrollFades(); });
