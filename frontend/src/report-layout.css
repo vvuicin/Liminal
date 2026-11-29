@@ -188,6 +188,7 @@ body {
   }
 }
 @media (max-width: 760px) {
+  body { background: var(--surface-page); }
   :root {
     --app-frame-margin: 8px;
     --app-frame-padding: 8px;
