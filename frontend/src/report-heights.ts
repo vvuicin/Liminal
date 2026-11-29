@@ -13,6 +13,11 @@ export function allocateReportHeights(desired: number[], available: number): num
     short.forEach(index => { heights[index] = Math.max(0, desired[index]); remaining -= heights[index]; });
     pending = pending.filter(index => !short.includes(index));
   }
+  // Once every group fits, keep the column filled rather than leaving a void.
+  if (!pending.length && heights.length && remaining > 0) {
+    const extra = remaining / heights.length;
+    return heights.map(height => height + extra);
+  }
   return heights;
 }
 
