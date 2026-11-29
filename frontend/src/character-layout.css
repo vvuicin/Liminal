@@ -1,12 +1,12 @@
-/* Character residency follows the same paired layout as Friends and Top ships. */
-.character-residency-columns {
+/* Report residency follows the same paired layout as Friends and Top ships. */
+.report-residency-columns {
   display: grid;
   min-width: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 20px;
 }
-.character-report .character-residency-columns .residency-results,
+.corporation-report .report-residency-columns .residency-results,
 .character-report .employment-results {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -16,7 +16,17 @@
   align-content: start;
 }
 @media (max-width: 760px) {
-  .character-residency-columns {
+  .report-residency-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Corporation Friends fills the main pane with two ranked cards per row. */
+.corporation-report:not(.character-report) .corporation-friends .top-activity-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 760px) {
+  .corporation-report:not(.character-report) .corporation-friends .top-activity-list {
     grid-template-columns: minmax(0, 1fr);
   }
 }
