@@ -1,0 +1,81 @@
+/* Two shared card sizes. Entity spacing matches the System residency cards. */
+:root {
+  --entity-card-height: 128px;
+  --activity-card-height: 96px;
+  --entity-card-padding: 15px;
+  --residency-card-height: var(--entity-card-height);
+  --result-card-height: var(--entity-card-height);
+  --top-activity-card-height: var(--entity-card-height);
+}
+.corporation-top-ships { --top-activity-card-height: var(--activity-card-height); }
+#root :is(.residency-results, .top-activity-list) {
+  --residency-card-height: var(--entity-card-height);
+  grid-auto-rows: var(--entity-card-height);
+  align-content: start;
+}
+#root .top-activity-list {
+  --top-activity-card-height: var(--entity-card-height);
+  --top-activity-window-height: calc(var(--top-activity-card-height) * 2.5 + var(--result-gap) * 2 + var(--viewport-padding) * 2);
+}
+#root .top-activity-list:has(> [data-card-size="activity"]) {
+  --top-activity-card-height: var(--activity-card-height);
+}
+#root :is(.live-feed-list, .top-activity-list:has(> [data-card-size="activity"])) {
+  grid-auto-rows: var(--activity-card-height);
+}
+#root :is(.candidate-card, .search-result-card) {
+  height: var(--entity-card-height);
+  min-height: var(--entity-card-height);
+  max-height: var(--entity-card-height);
+  padding: var(--entity-card-padding);
+  overflow: hidden;
+}
+#root .candidate-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+#root .candidate-card > .result-card-layout { flex: 0 0 auto; height: auto; }
+#root .candidate-card > .card-evidence {
+  min-height: 0;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+#root .top-activity-list > .ranked-entity-card { grid-template: none; }
+#root .candidate-card :is(.result-card-image, .result-card-placeholder) { width: 50px; height: 50px; }
+#root :is(.killmail-preview, .top-activity-list > [data-card-size="activity"]) {
+  height: var(--activity-card-height);
+  min-height: var(--activity-card-height);
+  max-height: var(--activity-card-height);
+  overflow: hidden;
+}
+#root .killmail-preview-copy { min-height: 0; padding: 8px; }
+#root .live-kill h3 { font-size: 12px; line-height: 1.2; }
+#root .live-kill p {
+  display: -webkit-box;
+  margin: 4px 0;
+  font-size: 10px;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#root .live-kill .killmail-meta { font-size: 9px; }
+/* Collection caps are derived from card size; desktop allocated panels still expand. */
+#root .character-report .employment-results.is-scrollable {
+  max-height: calc(var(--entity-card-height) * 2.5 + var(--result-gap) * 2 + var(--viewport-padding) * 2);
+}
+@media (min-width: 1101px) {
+  #root .app-shell:has(> .report-overview) .employment-results.is-scrollable { max-height: none; }
+}
+
+/* Keep standard metadata on one row; full labels/values stay available on hover. */
+#root .candidate-card .evidence-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+#root .candidate-card .evidence-grid:has(> div:nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#root .candidate-card .evidence-grid:has(> div:only-child) { grid-template-columns: minmax(0, 1fr); }
+#root .candidate-card .evidence-grid :is(dt, dd) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -23,6 +23,21 @@ body {
   border-radius: var(--radius-app-frame);
   background: var(--surface-page);
 }
+/* Keep the frame and footer stable while a newly selected report is fetched. */
+.report-loading-shell { display: flex; flex-direction: column; }
+.report-loading-shell > :is(.masthead, .site-footer) { flex: 0 0 auto; }
+.report-loading {
+  flex: 1 1 auto;
+  min-height: 240px;
+  display: grid;
+  place-items: center;
+  color: var(--hud-steel);
+}
+.report-loading > span { animation: report-loading-reveal 200ms 150ms both; }
+@keyframes report-loading-reveal { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .report-loading > span { animation: none; }
+}
 .corporation-report .report-sidebar {
   display: flex;
   flex-direction: column;

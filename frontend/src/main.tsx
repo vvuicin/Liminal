@@ -9,6 +9,8 @@ import "./card-interactions.css";
 import "./scroll-fades.css";
 import "./character-layout.css";
 import "./report-layout.css";
+import "./favorites-layout.css";
+import "./card-sizes.css";
 import { installScrollFades } from "./scroll-fades";
 import { installReportHeights } from "./report-heights";
 

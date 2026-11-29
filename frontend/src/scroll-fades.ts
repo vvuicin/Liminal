@@ -19,7 +19,7 @@ export function installScrollFades(root: HTMLElement) {
   }
   function discover(node: Element) {
     if (!(node instanceof HTMLElement)) return;
-    if (node.closest(".scroll-fade-layer, .viewport-scrollbar-frame")) return;
+    if (node.closest(".scroll-fade-layer, .viewport-scrollbar-frame, .candidate-card, .search-result-card, .killmail-preview")) return;
     const style = getComputedStyle(node);
     if (![style.overflowX, style.overflowY].some(value => /^(auto|scroll)$/.test(value))) return;
     if (!targets.has(node)) {

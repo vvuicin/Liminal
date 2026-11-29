@@ -1,4 +1,6 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
+import { CardMedia, EntityIdentity, EvidenceCard, Metadata, SectionHeading } from "./report-components";
+import { createFavoritePilotProfiles } from "./favorites-pilot-profiles";
 
 type FavoriteKind = "system" | "corporation" | "character";
 type Favorite = { kind: FavoriteKind; id: number; label: string };
@@ -152,27 +154,34 @@ async function loadActivity(entries: Favorite[], signal: AbortSignal) {
   return summaries;
 }
 
-function FavoriteActivity({ activity }: { activity?: Activity }) {
-  if (!activity) return null;
-  const count = activity.killmail_count;
-  const losses = activity.structure_losses ?? 0;
-  const residences = activity.residencies ?? [];
-  const affiliation = activity.corporation;
-  return <div className="favorite-activity">
-    <span>{count ? count + (count === 1 ? " public kill in 24h" : " public kills in 24h") : "No public combat in 24h"}</span>
-    <span>Last activity <LastActivity activity={activity} /></span>
-    {losses > 0 && <span className="favorite-loss">{losses + (losses === 1 ? " structure loss" : " structure losses")}</span>}
-    {residences.length > 0 && <ul className="favorite-residences">
-      {residences.slice(0, 3).map(row => <li key={row.name + ":" + row.disposition}>
-        {row.disposition === "resident_candidate" ? "Resident" : "Potential resident"} in{" "}
-        <a href={"/?system=" + encodeURIComponent(row.name)}>{row.name}</a>
-      </li>)}
-      {residences.length > 3 && <li>{residences.length - 3} more in the full report</li>}
-    </ul>}
-    {affiliation && <span>{affiliation.id < 2_000_000 ? "NPC Corporation" :
-      <a href={"/?corporation=" + affiliation.id}>{affiliation.name ?? "Corporation " + affiliation.id}</a>
-    }</span>}
-  </div>;
+function FavoriteActivity({ activity, kind }: { activity?: Activity; kind: FavoriteKind }) {
+  const count = activity?.killmail_count ?? 0;
+  const residences = activity?.residencies ?? [];
+  const affiliation = activity?.corporation;
+  const firstHome = residences[0];
+  return <Metadata compact fields={[
+    ["Combat · 24h", !activity ? "Unavailable" : count ? `${count} kill${count === 1 ? "" : "s"}` : "No activity recorded"],
+    ["Last activity", activity ? <LastActivity activity={activity} /> : "Unavailable"],
+    ...(activity?.structure_losses != null ? [["Structure losses · 24h", activity.structure_losses] as const] : []),
+    ...(firstHome ? [[firstHome.disposition === "resident_candidate" ? "Resident in" : "Potential resident in", <>
+      <a href={"/?system=" + encodeURIComponent(firstHome.name)}>{firstHome.name}</a>
+      {residences.length > 1 && <span title={residences.map(row => `${row.name}: ${row.disposition === "resident_candidate" ? "Resident" : "Potential resident"}`).join("; ")}> · +{residences.length - 1} more in report</span>}
+    </>] as const] : []),
+    ...(kind === "character" ? [["Corporation", !affiliation ? "Unavailable" : affiliation.id < 2_000_000 ? "NPC Corporation" :
+      <a href={"/?corporation=" + affiliation.id}>{affiliation.name ?? "Corporation " + affiliation.id}</a>] as const] : []),
+  ]} />;
+}
+
+export function FavoriteCard({ entry, activity }: { entry: Favorite; activity?: Activity }) {
+  const favorite = activity?.name ? { ...entry, label: activity.name } : entry;
+  const label = entry.kind === "system" ? "System" : entry.kind === "corporation" ? "Corporation" : "Pilot";
+  const image = entry.kind === "system" ? undefined :
+    `https://images.evetech.net/${entry.kind === "character" ? "characters" : "corporations"}/${entry.id}/${entry.kind === "character" ? "portrait" : "logo"}?size=128`;
+  return <EvidenceCard className="candidate-card result-card favorite-card" label={label}
+    identity={<div className="favorite-card-identity"><EntityIdentity name={favorite.label} href={favoriteHref(favorite)} /><FavoriteButton favorite={favorite} /></div>}
+    media={<CardMedia src={image} imageClassName={entry.kind === "corporation" ? "corporation-logo" : undefined} />}>
+    <FavoriteActivity activity={activity} kind={entry.kind} />
+  </EvidenceCard>;
 }
 
 function favoriteHref(entry: Favorite) {
@@ -188,13 +197,28 @@ export function FavoritesContent() {
   useEffect(() => {
     if (!entries?.length) return;
     const controller = new AbortController();
+    const profiles = createFavoritePilotProfiles({
+      signal: controller.signal,
+      canLoad: () => !document.hidden,
+      onProfile: (id, corporation) => {
+        if (controller.signal.aborted) return;
+        setActivity(current => {
+          const key = favoriteKey({ kind: "character", id });
+          const row = current?.get(key);
+          if (!current || !row || row.corporation) return current;
+          const next = new Map(current);
+          next.set(key, { ...row, corporation });
+          return next;
+        });
+      },
+    });
     let inFlight = false;
     async function refresh() {
       if (!entries || document.hidden || inFlight) return;
       inFlight = true;
       try {
         const snapshot = await loadActivity(entries, controller.signal);
-        if (!controller.signal.aborted) { setActivity(snapshot); setStale(false); }
+        if (!controller.signal.aborted) { setActivity(profiles.enrich(snapshot)); setStale(false); }
       } catch {
         if (!controller.signal.aborted) setStale(true);
       } finally {
@@ -223,17 +247,10 @@ export function FavoritesContent() {
       {GROUPS.map(group => {
         const list = entries?.filter(entry => entry.kind === group.kind) ?? [];
         return <section className="favorite-column" key={group.kind} aria-labelledby={"favorites-" + group.kind}>
-          <h2 id={"favorites-" + group.kind}>{group.title}</h2>
-          {list.length ? <ul className="favorite-list">{list.map(entry => {
-            const summary = activity?.get(favoriteKey(entry));
-            const favorite = summary?.name ? { ...entry, label: summary.name } : entry;
-            return <li key={favoriteKey(entry)} className="favorite-row">
-              <div className="favorite-row-heading">
-                <a href={favoriteHref(favorite)}>{favorite.label}</a><FavoriteButton favorite={favorite} />
-              </div>
-              <FavoriteActivity activity={summary} />
-            </li>;
-          })}</ul> : <p className="section-empty">{group.empty}</p>}
+          <SectionHeading title={<span id={"favorites-" + group.kind}>{group.title}</span>} summary={`${list.length} SAVED`} />
+          {list.length ? <div className="result-grid residency-results favorite-list is-scrollable" role="region" aria-label={`Favorite ${group.title.toLowerCase()}`} tabIndex={0}>
+            {list.map(entry => <FavoriteCard key={favoriteKey(entry)} entry={entry} activity={activity?.get(favoriteKey(entry))} />)}
+          </div> : <p className="section-empty">{group.empty}</p>}
         </section>;
       })}
     </div>

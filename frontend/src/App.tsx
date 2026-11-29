@@ -989,13 +989,10 @@ function HistoricalResidentCard({ resident }: { resident: SystemReport["historic
 function PossiblePastEvidence({ loss }: { loss: {
   structure_loss_count: number; tier_1_losses: number; tier_2_losses: number; first_loss_at: string; last_loss_at: string;
 } }) {
-  return <>
-    <Metadata fields={[
+  return <Metadata compact description="Structure ownership suggests possible residency. Occupancy dates are not established." fields={[
       ["Home-capable losses", `${loss.structure_loss_count} (${loss.tier_1_losses} Upwell, ${loss.tier_2_losses} POS towers)`],
       ["Losses observed", `${formatDate(loss.first_loss_at)} – ${formatDate(loss.last_loss_at)}`],
-    ]} />
-    <p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p>
-  </>;
+    ]} />;
 }
 
 function PossiblePastResidentCard({ resident }: { resident: SystemReport["possible_past_residents"][number] }) {
@@ -1373,7 +1370,7 @@ function CorporationTopShipsSection({ profile, character = false }: { profile: {
     recency: `Last observed ${formatDate(ship.last_active_at, true)} UTC`, count: `${ship.killmail_count.toLocaleString()} killmails`,
     detail: `${ship.active_days} active day${ship.active_days === 1 ? "" : "s"}`,
   }));
-  return <RankedActivity title="Top ships" className="corporation-top-ships" noun="SHIP" period={`Last ${lookback} days · Public J-space`}
+  return <RankedActivity title="Top ships" cardSize="activity" className="corporation-top-ships" noun="SHIP" period={`Last ${lookback} days · Public J-space`}
     items={items} empty={`No ship activity recorded for this ${character ? "pilot" : "corporation"} in the last ${lookback} days.`} />;
 }
 
@@ -1513,6 +1510,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
 
   const activityWindow = report?.activity_profile?.activity_window;
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
+  if (selectedId && !report && !reportError) return <ReportLoadingView query={query} onQueryChange={setQuery} />;
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {selectedId && <>
@@ -1564,14 +1562,14 @@ function CharacterEmploymentHistory({ employment }: { employment: EmploymentHist
       <SectionHeading title="Employment history" detail="CCP ESI · clipped to Liminal's retained archive" summary={`${employmentEntries.length} RECORDED`} />
       {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">
         {employmentEntries.map((entry, index) => <EvidenceCard key={`${entry.corporation_id}-${entry.valid_from}-${index}`}
-          className="candidate-card employment-card result-card" label={entry.valid_to ? "Past corporation" : "Latest ESI record"}
+          className="candidate-card employment-card result-card" label={`${entry.valid_to ? "Past corporation" : "Latest ESI record"}${entry.is_deleted ? " · Deleted" : ""}`}
+          labelTitle={`Source: ${entry.source}${entry.is_deleted ? " · deleted corporation" : ""}`}
           identity={<EntityIdentity href={`/?corporation=${entry.corporation_id}`} name={entry.corporation_name ?? `Corporation ${entry.corporation_id}`} />}
           media={<CorporationCardMedia id={entry.corporation_id} />}>
-          <Metadata fields={[
+          <Metadata compact fields={[
             ["From", <>{formatDate(entry.valid_from, true)} UTC{entry.window_limited && " · archive boundary"}</>],
             ["To", entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"],
           ]} />
-          <p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p>
         </EvidenceCard>)}
       </ResultGrid> : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
       {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
@@ -1616,6 +1614,7 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   const [report, setReport] = useState<CharacterReport | null>(initialReport);
   const [profile, setProfile] = useState<CharacterProfile | null>(initialProfile);
   const [employment, setEmployment] = useState<EmploymentHistory | null>(initialEmployment);
+  const [reportPending, setReportPending] = useState(!initialReport);
   const [combat, setCombat] = useState<CorporationCombatProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -1628,10 +1627,10 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
         if (active) setter(await response.json() as T);
       } catch { if (active) onError?.(); }
     };
-    void load<CharacterReport>(`/api/v1/characters/${selectedId}`, (value) => { if (!notFound) setReport(value); },
-      () => setError("Local character report is temporarily unavailable."));
+    void load<CharacterReport>(`/api/v1/characters/${selectedId}`, (value) => { if (!notFound) setReport(value); setReportPending(false); },
+      () => { setReportPending(false); setError("Local character report is temporarily unavailable."); });
     void load<CharacterProfile>(`/api/v1/characters/${selectedId}/profile`, (value) => { setProfile(value); if (value.name) setQuery(value.name); },
-      (status) => { if (status === 404) { notFound = true; setReport(null); } setError(status === 404 ? "Character ID was not found in public ESI." : "Public character profile is unavailable."); });
+      (status) => { if (status === 404) { notFound = true; setReport(null); setReportPending(false); } setError(status === 404 ? "Character ID was not found in public ESI." : "Public character profile is unavailable."); });
     void load<EmploymentHistory>(`/api/v1/characters/${selectedId}/employment-history`, setEmployment,
       () => setEmployment({ character_id: selectedId, status: "unavailable", history_cutoff: "", source: "CCP ESI corporation history", entries: [] }));
     void load<CorporationCombatProfile>(`/api/v1/characters/${selectedId}/combat-profile`, setCombat,
@@ -1652,6 +1651,7 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   const affiliation = !profile?.corporation_id ? "Unavailable" : isNpcCorporation(profile.corporation_id)
     ? "NPC Corporation"
     : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a>;
+  if (selectedId && !report && reportPending) return <ReportLoadingView query={query} onQueryChange={setQuery} />;
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {selectedId && <ReportOverview
@@ -1778,6 +1778,14 @@ function FavoritesView() {
   </main>;
 }
 
+function ReportLoadingView({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
+  return <main className="app-shell report-loading-shell" aria-busy="true">
+    <SearchHeader query={query} onQueryChange={onQueryChange} />
+    <div className="report-loading" role="status"><span>Loading report…</span></div>
+    <SiteFooter />
+  </main>;
+}
+
 function IntelligenceApp({ setup, routeSearch }: { setup: SetupStatus; routeSearch?: string }) {
   const parameters = new URLSearchParams(routeSearch ?? (typeof window !== "undefined" ? window.location.search : ""));
   if (parameters.has("favorites")) return <FavoritesView />;
@@ -1876,6 +1884,7 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
   const occupancyCount = (report?.current_likely_residents.length ?? 0) + (report?.potential_residents.length ?? 0);
   const timelineStatuses = report ? activityTimelineStatuses(report) : new Map<number, string>();
   const showReportHeader = Boolean(report || initialSystem);
+  if (initialSystem && !report && !error) return <ReportLoadingView query={query} onQueryChange={setQuery} />;
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
     {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
     {report && <ReportOverview

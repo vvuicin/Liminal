@@ -9,11 +9,11 @@ export function SectionHeading({ title, detail, summary }: {
   </div>;
 }
 
-export function Metadata({ fields, className = "evidence-grid" }: {
-  fields: ReadonlyArray<readonly [label: string, value: ReactNode]>; className?: string;
+export function Metadata({ fields, className = "evidence-grid", compact = false, description }: {
+  fields: ReadonlyArray<readonly [label: string, value: ReactNode]>; className?: string; compact?: boolean; description?: string;
 }) {
-  return <dl className={className}>{fields.map(([label, value]) =>
-    <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+  return <dl className={className} title={description}>{fields.map(([label, value]) =>
+    <div key={label}><dt title={compact ? label : undefined}>{label}</dt><dd title={compact && (typeof value === "string" || typeof value === "number") ? String(value) : undefined}>{value}</dd></div>
   )}</dl>;
 }
 
@@ -42,18 +42,18 @@ export function CardMedia({ src, imageClassName, placeholderClassName }: {
   </div>;
 }
 
-export function EvidenceCard({ className, label, identity, media, children }: {
-  className: string; label: string; identity: ReactNode; media: ReactNode; children: ReactNode;
+export function EvidenceCard({ className, label, identity, media, children, as: Tag = "article", labelTitle }: {
+  className: string; label: string; identity: ReactNode; media: ReactNode; children: ReactNode; as?: "article" | "li"; labelTitle?: string;
 }) {
-  return <article className={className}>
+  return <Tag className={className} data-card-size="entity">
     <div className="result-card-layout">
       <div className="result-card-content">
-        <p className="candidate-kicker">{label}</p>{identity}
+        <p className="candidate-kicker" title={labelTitle}>{label}</p>{identity}
       </div>
       {media}
     </div>
     <div className="card-evidence">{children}</div>
-  </article>;
+  </Tag>;
 }
 
 type RankedItem = {
@@ -67,15 +67,23 @@ type RankedItem = {
   external?: boolean;
 };
 
-export function RankedActivity({ title, className, period, noun, items, empty }: {
-  title: string; className: string; period: string; noun: string; items: RankedItem[]; empty: string;
+export function RankedActivity({ title, className, period, noun, items, empty, cardSize = "entity" }: {
+  title: string; className: string; period: string; noun: string; items: RankedItem[]; empty: string; cardSize?: "entity" | "activity";
 }) {
   const scrollable = items.length > 2;
   return <section className={`section-block ${className}`}>
     <SectionHeading title={title} detail={period} summary={`${items.length} ${noun}${items.length === 1 ? "" : "s"}`} />
     {items.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`}
       tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? title : undefined}>
-      {items.map((item, index) => <li key={item.id}>
+      {items.map((item, index) => cardSize === "entity" ? <EvidenceCard as="li" key={item.id}
+        className="candidate-card result-card ranked-entity-card" label={`${String(index + 1).padStart(2, "0")} · ${noun.toLowerCase()}`}
+        identity={<EntityIdentity name={item.name} href={item.href} />} media={<CardMedia src={item.image} />}>
+        <Metadata compact fields={[
+          ["Combat", item.count],
+          [title === "Friends" ? "Last shared" : "Last active", item.recency.replace(/^Last (observed|shared) /, "")],
+          ...(item.detail ? [["Activity", item.detail] as const] : []),
+        ]} />
+      </EvidenceCard> : <li key={item.id} data-card-size="activity">
         <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
         <img src={item.image} alt="" loading="lazy" decoding="async" />
         <div className="top-activity-identity">
