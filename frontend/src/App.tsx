@@ -1439,8 +1439,8 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
         <CorporationReportSections report={report} />
         <aside className="report-sidebar" aria-label="Activity feeds">
           <CorporationRecentActivitySection report={report} />
-          <StructureLossesSection report={report} context="corporation" />
           <CorporationFriendsSection profile={report.activity_profile} />
+          <StructureLossesSection report={report} context="corporation" />
         </aside>
       </div></div>}
     </>}
