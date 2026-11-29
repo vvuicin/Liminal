@@ -1285,7 +1285,6 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
       {pastResidents.count ? <ResultGrid count={pastResidents.count} label="Previously resided" className="residency-results">{pastResidents.confirmed.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}{pastResidents.possible.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
     </div>
     <div className="corporation-top-activity"><CorporationTopPilotsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
-    <CorporationFriendsSection profile={report.activity_profile} />
     {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
   </div>;
 }
@@ -1442,6 +1441,7 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
         <aside className="report-sidebar" aria-label="Activity feeds">
           <CorporationRecentActivitySection report={report} />
           <StructureLossesSection report={report} context="corporation" />
+          <CorporationFriendsSection profile={report.activity_profile} />
         </aside>
       </div></div>}
     </>}
@@ -1485,7 +1485,7 @@ function CharacterReportSections({ report }: { report: CharacterReport }) {
       {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
     </section>
     </div>
-    <div className="corporation-top-activity"><CharacterFriendsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
+    <div className="corporation-top-activity"><CorporationTopShipsSection profile={report.activity_profile} /><CharacterFriendsSection profile={report.activity_profile} /></div>
     {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
   </div>;
 }

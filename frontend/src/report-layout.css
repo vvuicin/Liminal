@@ -1,0 +1,169 @@
+/* Desktop composition from the System, Corp and Pilot wireframes. */
+.app-shell:has(> .report-overview) {
+  width: calc(100% - 40px);
+  max-width: none;
+}
+.corporation-report .report-sidebar {
+  display: flex;
+  flex-direction: column;
+  align-content: start;
+}
+.report-sidebar .corporation-friends .top-activity-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1101px) {
+  .app-shell:has(> .report-overview):has(> .report) {
+    height: 100dvh;
+    min-height: 1040px;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 12px;
+  }
+  .app-shell:has(> .report-overview) > .masthead,
+  .app-shell:has(> .report-overview) > .site-footer,
+  .app-shell:has(> .report-overview) > .system-map-details,
+  .app-shell:has(> .report-overview) > .notice {
+    flex: 0 0 auto;
+  }
+  .app-shell:has(> .report-overview) > .report-overview {
+    flex: 0 0 clamp(220px, 28dvh, 300px);
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas: "profile timeline timeline";
+  }
+  .report-overview-profile,
+  .report-overview-profile > .report-profile-section,
+  .report-overview-timeline,
+  .report-overview-timeline > .activity-timeline {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .report-overview-profile > .report-profile-section,
+  .report-overview-timeline > .activity-timeline {
+    flex: 1 1 0;
+  }
+  .report-overview .report-profile-heading,
+  .report-overview .activity-timeline-heading {
+    flex: 0 0 auto;
+  }
+  .report-overview :is(.system-hero, .corporation-hero) {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .report-overview .activity-timeline-table {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .report-overview .activity-timeline-columns { flex: 0 0 auto; }
+  .report-overview .activity-timeline-rows {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+  }
+  .app-shell:has(> .report-overview) > .report {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .app-shell:has(> .report-overview) .report-layout {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .app-shell:has(> .report-overview) .report-main {
+    min-height: 0;
+    grid-column: span 2;
+    align-content: stretch;
+    gap: 20px;
+  }
+  .system-results-layout .report-main {
+    align-items: stretch;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .corporation-report-sections {
+    display: flex;
+    flex-direction: column;
+  }
+  .corporation-report-note {
+    order: 3;
+    flex: 0 0 auto;
+    font-size: 10px;
+  }
+  .report-residency-columns,
+  .corporation-top-activity {
+    flex: 1 1 0;
+    min-height: 0;
+    align-items: stretch;
+  }
+  .app-shell:has(> .report-overview) .report-sidebar {
+    position: static;
+    display: flex;
+    width: auto;
+    min-height: 0;
+    height: auto;
+    align-self: stretch;
+    flex-direction: column;
+    gap: 20px;
+    padding: 0;
+    border: 0;
+  }
+  .app-shell:has(> .report-overview) .section-block {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .app-shell:has(> .report-overview) .report-sidebar > .section-block {
+    flex: 1 1 0;
+  }
+  .app-shell:has(> .report-overview) :is(.section-heading, .recent-refresh) {
+    flex: 0 0 auto;
+  }
+  .app-shell:has(> .report-overview) :is(.result-grid, .top-activity-list, .live-feed-list) {
+    flex: 1 1 0;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    align-content: start;
+    overscroll-behavior: contain;
+  }
+  .app-shell:has(> .report-overview) .section-empty {
+    flex: 1 1 0;
+    min-height: 0;
+    margin: 0;
+    overflow: auto;
+  }
+  /* Opening the optional map restores page flow, keeping the map accessible. */
+  .app-shell:has(> .system-map-details[open]) {
+    height: auto;
+    min-height: 100dvh;
+  }
+  .app-shell:has(> .system-map-details[open]) > .report {
+    flex-basis: 480px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .app-shell:has(> .report-overview) .report-sidebar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .corporation-report:not(.character-report) .report-sidebar > .corporation-friends {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .app-shell:has(> .report-overview) { width: calc(100% - 24px); }
+  .app-shell:has(> .report-overview) .report-sidebar {
+    display: flex;
+    flex-direction: column;
+  }
+  .system-results-layout .report-main { grid-template-columns: minmax(0, 1fr); }
+}

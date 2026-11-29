@@ -20,13 +20,3 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-/* Corporation Friends fills the main pane with two ranked cards per row. */
-.corporation-report:not(.character-report) .corporation-friends .top-activity-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-@media (max-width: 760px) {
-  .corporation-report:not(.character-report) .corporation-friends .top-activity-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
