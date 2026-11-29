@@ -191,7 +191,18 @@ body {
   :root {
     --app-frame-margin: 8px;
     --app-frame-padding: 8px;
-    --radius-app-frame: 24px;
+    --radius-app-frame: 0px;
+  }
+  .app-shell {
+    width: 100%;
+    height: auto;
+    min-height: 100svh;
+    margin: 0;
+    padding: 12px;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+    overscroll-behavior: auto;
   }
   .app-shell:has(> .report-overview) .report-sidebar {
     display: flex;
