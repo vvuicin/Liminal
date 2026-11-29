@@ -1,6 +1,7 @@
-import { createContext, Fragment, KeyboardEvent as ReactKeyboardEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, Fragment, type CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, useContext, useEffect, useRef, useState } from "react";
 
-import { FavoriteButton, FavoritesContent, FavoritesProvider } from "./Favorites";
+import { FavoriteButton, FavoritesContent, FavoritesProvider, StarIcon } from "./Favorites";
+import { CardMedia, EntityIdentity, EvidenceCard, Metadata, ProgressBar, RankedActivity, ReportOverview, SectionHeading } from "./report-components";
 import { UpdateNotice } from "./updates";
 import { groupPastResidents } from "./past-residents";
 
@@ -128,14 +129,14 @@ function App() {
       {detail !== heading && <p className="setup-detail">{detail}</p>}
       {showArchiveProgress && <>
         <div className="setup-progress-label"><span>Historical archive days</span><strong>{completed} / {required}</strong></div>
-        <progress max={required} value={completed} aria-label="Historical archive days processed" />
+        <ProgressBar max={required} value={completed} label="Historical archive days processed" />
       </>}
       {setup?.phase === "building_history" && <>
         <div className="setup-progress-label"><span>Residency checkpoints</span>
           {checkpointTotal > 0 && <strong>{checkpointCount} / {checkpointTotal}</strong>}
         </div>
-        <progress max={checkpointTotal || undefined} value={checkpointTotal > 0 ? checkpointCount : undefined}
-          aria-label="Residency checkpoints completed" />
+        <ProgressBar max={checkpointTotal || undefined} value={checkpointTotal > 0 ? checkpointCount : undefined}
+          label="Residency checkpoints completed" />
       </>}
       {setup?.phase !== "needs_attention" && <p className="setup-footnote">Search will appear when setup is complete.</p>}
     </section>
@@ -161,7 +162,7 @@ function HeaderUpdateStatus({ setup, status }: { setup: SetupStatus; status: Dat
     <div className="header-update-task">
       <span>Rebuilding residency history</span>
       {total > 0 && <><span>{completed} / {total} checkpoints</span>
-        <progress value={completed} max={total} aria-label="History checkpoints completed" /></>}
+        <ProgressBar value={completed} max={total} label="History checkpoints completed" /></>}
     </div>
   </aside>;
 }
@@ -236,8 +237,8 @@ function SiteFooter() {
   }, []);
 
   return <footer className="site-footer">
+    <span className="footer-tagline">Wormhole Intel</span>
     <span className="footer-status"><TranquilityStatusBadge status={tranquility} /></span>
-    <span className="footer-tagline">Wormhole Intel for <span className="footer-eve-mark"><img src="/eve-online-logo.svg" alt="EVE Online" width="64" height="25" /></span></span>
     <button className="footer-about" type="button" onClick={() => setAboutOpen(true)}>About</button>
     {aboutOpen && <AboutModal onClose={() => setAboutOpen(false)} />}
   </footer>;
@@ -681,6 +682,7 @@ function SystemIdentity({ system, reference }: { system: SystemReport["system"];
       <FavoriteButton favorite={{ kind: "system", id: system.solar_system_id, label: system.j_name }} />
     </div></div>
       <p className="system-inline-details" aria-label={systemDetails}><span>{system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN"}</span><span className="profile-effect">{system.effect ?? "VANILLA"}</span><span>{sortedStatics.length ? `${sortedStatics.map(entry => staticLabel(entry.destination_class)).join("|")} Statics` : "NO STATIC DATA"}</span></p>
+      <a className="system-source-link" href={`https://zkillboard.com/system/${system.solar_system_id}/`} target="_blank" rel="noreferrer">zKillboard <span aria-hidden="true">↗</span></a>
     </div>{system.effect && <img className="system-effect-image" src={`/effects/${effectKey}.png`} alt={system.effect} />}</div>
     {reference && <div className="system-reference-facts"><dl className="system-connections"><div><dt>Statics</dt><dd>{sortedStatics.map(entry => connection(entry.wormhole_code, entry.destination_class))}</dd></div><div><dt>Wandering</dt><dd>{reference.possible_wanderers.length ? reference.possible_wanderers.map(entry => connection(entry.code, entry.destination_class)) : <span className="reference-unavailable">None listed</span>}</dd></div><div><dt>Region</dt><dd><span className="reference-label">{reference.region_name}</span></dd></div><div><dt>Constellation</dt><dd><span className="reference-label">{reference.constellation_name}</span></dd></div></dl><dl className="system-effects">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}: </dt><dd>{value}</dd></div>)}</dl></div>}
   </div>;
@@ -800,16 +802,22 @@ function useDesktopTimelineVirtualization() {
 
 type WeeklyTimelineRow = { id: number; label: string; url: string; statusLabel?: string; active_days: string[]; structure_loss_days: string[] };
 
+function TimelinePlaceholder({ message }: { message: string }) {
+  return <section className="activity-timeline" aria-label="Activity timeline">
+    <div className="activity-timeline-heading"><h2>Activity timeline</h2></div>
+    <p className="section-empty">{message}</p>
+  </section>;
+}
+
 function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabel, externalLinks = false, emptyMessage, showStructureLosses = true }: {
   startDay: string; endDay: string; rows: WeeklyTimelineRow[]; columnLabel: string; tableLabel: string; externalLinks?: boolean; emptyMessage?: string; showStructureLosses?: boolean;
 }) {
   const weekCount = Math.ceil((Date.parse(`${endDay.slice(0, 10)}T00:00:00Z`) - Date.parse(`${startDay.slice(0, 10)}T00:00:00Z`) + 24 * 60 * 60 * 1000) / (7 * 24 * 60 * 60 * 1000));
   const today = endDay.slice(0, 10);
   const virtualizeRows = useDesktopTimelineVirtualization();
-  if (!Number.isFinite(weekCount) || weekCount < 1) return null;
-  if (!rows.length) return emptyMessage
-    ? <section className="activity-timeline" aria-label="Activity timeline"><div className="activity-timeline-heading"><h2>Activity timeline</h2></div><p className="section-empty">{emptyMessage}</p></section>
-    : null;
+  const [selectedWeek, setSelectedWeek] = useState<{ id: string; text: string } | null>(null);
+  if (!Number.isFinite(weekCount) || weekCount < 1) return <TimelinePlaceholder message="The activity window is unavailable." />;
+  if (!rows.length) return <TimelinePlaceholder message={emptyMessage ?? "No public activity is recorded for this system in the archive window."} />;
   const renderRow = (row: WeeklyTimelineRow) => {
     const activeDaysByWeek = new Map<number, number>();
     for (const day of row.active_days) {
@@ -820,27 +828,34 @@ function WeeklyActivityTimeline({ startDay, endDay, rows, columnLabel, tableLabe
     const structureLossWeeks = new Set(row.structure_loss_days.map((day) => timelineWeek(day, startDay, endDay)).filter((week) => week >= 0 && week < weekCount));
     return <div className="activity-timeline-row" role="row" key={row.id}>
       <strong role="cell" className={row.statusLabel ? "activity-timeline-row-with-status" : undefined}><a href={row.url} target={externalLinks ? "_blank" : undefined} rel={externalLinks ? "noreferrer" : undefined}>{row.label}</a>{row.statusLabel && <small className="activity-timeline-row-status">{row.statusLabel}</small>}</strong>
-      <div className="activity-weeks" role="cell" aria-label={`${row.label} weekly activity`}>
-        {Array.from({ length: weekCount }, (_, week) => {
+      <div className="activity-week-scroll" role="cell" aria-label={`${row.label} weekly activity`}>
+        <div className="activity-weeks" style={{ "--week-count": weekCount } as CSSProperties}>{Array.from({ length: weekCount }, (_, week) => {
           const [weekStart, weekEnd] = timelineWeekBounds(startDay, endDay, week);
           const activeDays = activeDaysByWeek.get(week) ?? 0;
-          const activeLabel = `${activeDays} active day${activeDays === 1 ? "" : "s"}`;
+          const activeLabel = activeDays ? `${activeDays} active day${activeDays === 1 ? "" : "s"}` : "No activity observed";
           const lossLabel = structureLossWeeks.has(week)
             ? " · structure loss observed: owned by this corporation" : "";
           const intervalLabel = `${timelineDateLabel(weekStart)} — ${timelineDateLabel(weekEnd)}`;
-          return <span key={week} tabIndex={0} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`} className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`} aria-label={`${intervalLabel}: ${activeLabel}${lossLabel.replace(" · ", "; ")}`} />;
-        })}
+          const id = `${row.id}:${weekStart}`;
+          const description = `${intervalLabel}: ${activeLabel}${lossLabel.replace(" · ", "; ")}`;
+          return <button type="button" key={week} data-tooltip={`${intervalLabel}\n${activeLabel}${lossLabel}`}
+            className={`activity-week${structureLossWeeks.has(week) ? " structure-loss" : activeWeeks.has(week) ? " active" : ""}`}
+            aria-label={description} aria-pressed={selectedWeek?.id === id}
+            onClick={() => setSelectedWeek((current) => current?.id === id ? null : { id, text: `${row.label} · ${description}` })} />;
+        })}</div>
       </div>
     </div>;
   };
   return <section className="activity-timeline" aria-label="Activity timeline">
     <div className="activity-timeline-heading"><h2>Activity timeline</h2><div className="activity-timeline-legend" aria-label="Activity timeline legend"><span><i className="activity-legend-square active" aria-hidden="true" />Active</span>{showStructureLosses && <span><i className="activity-legend-square structure-loss" aria-hidden="true" />Structure losses</span>}</div></div>
+    <p className="activity-timeline-touch-hint">Swipe across weeks. Tap a week for details.</p>
     <div className="activity-timeline-table" role="table" aria-label={tableLabel}>
       <div className="activity-timeline-columns" role="row"><span role="columnheader">{columnLabel}</span><span className="activity-archive-column" role="columnheader"><time dateTime={startDay.slice(0, 10)}>{timelineDateLabel(startDay)}</time><span>Archive · {weekCount} weeks</span><time className="activity-archive-today" dateTime={today}>{timelineDateLabel(today)}</time></span></div>
       {virtualizeRows
         ? <VirtualRows items={rows} rowHeight={44} className="activity-timeline-rows activity-timeline-rows-virtualized" role="rowgroup" ariaLabel={`${columnLabel} activity rows`} renderRow={renderRow} />
         : <div className="activity-timeline-rows" role="rowgroup" tabIndex={0} aria-label={`${columnLabel} activity rows`}>{rows.map(renderRow)}</div>}
     </div>
+    <div className="activity-timeline-selection" role="status">{selectedWeek?.text}</div>
   </section>;
 }
 
@@ -856,7 +871,7 @@ function ResidencyActivityTimeline({ timeline, statuses }: {
   });
   return <WeeklyActivityTimeline startDay={timeline.start_day} endDay={timeline.end_day}
     rows={corporations.map((entry) => ({ id: entry.corporation_id, label: entry.corporation_name ?? "Corporation name pending",
-      url: `/?corporation=${entry.corporation_id}`, active_days: entry.active_days,
+      url: `/?corporation=${entry.corporation_id}`, statusLabel: statuses.get(entry.corporation_id), active_days: entry.active_days,
       structure_loss_days: entry.structure_loss_days }))}
     columnLabel="Corporation" tableLabel="Corporation activity by week" />;
 }
@@ -929,13 +944,14 @@ const NPC_CORPORATION_CUTOFF = 2_000_000;
 const isNpcCorporation = (corporationId: number | null | undefined) =>
   corporationId != null && corporationId > 0 && corporationId < NPC_CORPORATION_CUTOFF;
 
+
 function CorporationIdentity({ corporationId, name, alliance, showMarker = true }: { corporationId: number; name: string | null; alliance: Alliance | null; showMarker?: boolean }) {
-  const displayName = name ?? "Corporation name pending";
-  return <div className="corporation-identity">{showMarker && <span className="status-square" aria-hidden="true" />}<div><h3><a href={`/?corporation=${corporationId}`}>{displayName}</a></h3>{alliance && <p className="alliance-name">ALLIANCE · {alliance.alliance_name ?? "Name pending"}</p>}</div></div>;
+  return <EntityIdentity name={name ?? "Corporation name pending"} href={`/?corporation=${corporationId}`}
+    affiliation={alliance && `ALLIANCE · ${alliance.alliance_name ?? "Name pending"}`} showMarker={showMarker} />;
 }
 
-function CorporationImage({ corporationId }: { corporationId: number }) {
-  return <img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${corporationId}/logo?size=128`} alt="" loading="lazy" decoding="async" />;
+function CorporationCardMedia({ id }: { id: number }) {
+  return <CardMedia src={`https://images.evetech.net/corporations/${id}/logo?size=128`} imageClassName="corporation-logo" />;
 }
 
 function CandidateActivityDetails({ candidate }: { candidate: Candidate }) {
@@ -943,30 +959,51 @@ function CandidateActivityDetails({ candidate }: { candidate: Candidate }) {
   const lastActive = candidate.last_active_at
     ? relativeTime(candidate.last_active_at)
     : `${candidate.persistence.days_since_last_active}d ago`;
-  return <dl className="evidence-grid">
-      <div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active in system</dt><dd>{lastActive}</dd></div>{candidate.resident_conflict.filter_applied && <div><dt>Resident conflict</dt><dd>{candidate.resident_conflict.opposing_events} fights</dd></div>}
-    </dl>;
+  return <Metadata fields={[
+    ["Timezone", activityWindow?.timezone ?? "Not yet available"],
+    ["Typical activity", activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)}` : "Not yet available"],
+    ["Last active in system", lastActive],
+    ...(candidate.resident_conflict.filter_applied
+      ? [["Resident conflict", `${candidate.resident_conflict.opposing_events} fights`] as const] : []),
+  ]} />;
 }
 
 function CandidateCard({ candidate, kind }: { candidate: Candidate; kind: "resident" | "potential" | "visitor" }) {
-  const label = candidateLabel(kind);
-  return <article className={`candidate-card ${kind} result-card`}><div className="result-card-layout">
-    <div className="result-card-content"><p className="candidate-kicker">{label}</p><CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} showMarker={false} /><CandidateActivityDetails candidate={candidate} /></div>
-    <div className="result-card-media"><CorporationImage corporationId={candidate.corporation_id} /></div>
-  </div></article>;
+  return <EvidenceCard className={`candidate-card ${kind} result-card`} label={candidateLabel(kind)}
+    identity={<CorporationIdentity corporationId={candidate.corporation_id} name={candidate.corporation_name} alliance={candidate.alliance} showMarker={false} />}
+    media={<CorporationCardMedia id={candidate.corporation_id} />}>
+    <CandidateActivityDetails candidate={candidate} />
+  </EvidenceCard>;
 }
 
 function HistoricalResidentCard({ resident }: { resident: SystemReport["historical_residents"][number] }) {
-  const status = residencyLabel(resident.status);
   const lastActive = resident.last_active_at ?? resident.valid_to;
-  return <article className="candidate-card historical-resident result-card"><div className="result-card-layout"><div className="result-card-content">
-    <p className="candidate-kicker">{status}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} />
-    <dl className="evidence-grid"><div><dt>Resident until</dt><dd>{lastActive ? timelineDateLabel(lastActive) : "Not yet available"}</dd></div></dl>
-  </div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
+  return <EvidenceCard className="candidate-card historical-resident result-card" label={residencyLabel(resident.status)}
+    identity={<CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} />}
+    media={<CorporationCardMedia id={resident.corporation_id} />}>
+    <Metadata fields={[[resident.last_active_at || !resident.valid_to ? "Last observed" : "Episode ended",
+      lastActive ? timelineDateLabel(lastActive) : "Not yet available"]]} />
+  </EvidenceCard>;
+}
+
+function PossiblePastEvidence({ loss }: { loss: {
+  structure_loss_count: number; tier_1_losses: number; tier_2_losses: number; first_loss_at: string; last_loss_at: string;
+} }) {
+  return <>
+    <Metadata fields={[
+      ["Home-capable losses", `${loss.structure_loss_count} (${loss.tier_1_losses} Upwell, ${loss.tier_2_losses} POS towers)`],
+      ["Losses observed", `${formatDate(loss.first_loss_at)} – ${formatDate(loss.last_loss_at)}`],
+    ]} />
+    <p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p>
+  </>;
 }
 
 function PossiblePastResidentCard({ resident }: { resident: SystemReport["possible_past_residents"][number] }) {
-  return <article className="candidate-card possible-past-resident result-card"><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel("possible_past_resident")}</p><CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} /><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{resident.structure_loss_count} ({resident.tier_1_losses} Upwell, {resident.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(resident.first_loss_at)} – {formatDate(resident.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><CorporationImage corporationId={resident.corporation_id} /></div></div></article>;
+  return <EvidenceCard className="candidate-card possible-past-resident result-card" label={residencyLabel("possible_past_resident")}
+    identity={<CorporationIdentity corporationId={resident.corporation_id} name={resident.corporation_name} alliance={null} showMarker={false} />}
+    media={<CorporationCardMedia id={resident.corporation_id} />}>
+    <PossiblePastEvidence loss={resident} />
+  </EvidenceCard>;
 }
 
 function StructureLossesSection({ report, context = "system" }: {
@@ -979,7 +1016,7 @@ function StructureLossesSection({ report, context = "system" }: {
     const timer = window.setInterval(() => setClock(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-  return <section className="section-block structure-losses"><div className="section-heading"><div><h2>Structure losses</h2></div><span>{losses.length} LOSS{losses.length === 1 ? "" : "ES"}</span></div>
+  return <section className="section-block structure-losses"><SectionHeading title="Structure losses" summary={`${losses.length} LOSS${losses.length === 1 ? "" : "ES"}`} />
     {losses.length ? <ResultGrid count={losses.length} label="Structure losses" className="live-feed-list">{losses.map((loss) => <LiveKillCard key={loss.killmail_id} killmail={{
       killmail_id: loss.killmail_id,
       occurred_at: loss.occurred_at,
@@ -994,7 +1031,7 @@ function StructureLossesSection({ report, context = "system" }: {
       final_blow_corporation_id: loss.final_blow_corporation_id,
       final_blow_ship_name: loss.final_blow_ship_name,
       total_value: loss.total_value,
-    }} clock={clock} systemName={context === "corporation" ? loss.system_name : undefined} />)}</ResultGrid> : <p className="section-empty">{context === "corporation" ? "No structure losses recorded for this corporation." : "No structure loses records in this system."}</p>}
+    }} clock={clock} systemName={context === "corporation" ? loss.system_name : undefined} />)}</ResultGrid> : <p className="section-empty">{context === "corporation" ? "No structure losses recorded for this corporation." : "No structure losses recorded in this system."}</p>}
   </section>;
 }
 
@@ -1012,11 +1049,12 @@ function LiveKillCard({
     ? null : killmail.final_blow_corporation_name;
   return <a className="killmail-preview live-kill result-card" href={`https://zkillboard.com/kill/${killmail.killmail_id}/`} target="_blank" rel="noreferrer">
     <div className="killmail-preview-copy result-card-content">
-      <h3>{killmail.is_loss === undefined ? "" : killmail.is_loss ? "Loss · " : "Kill · "}{killmail.victim_name ?? "Unknown pilot"}{victimCorporation ? ` (${victimCorporation})` : ""} | {killmail.ship_name ?? "Unknown ship"} | Killmail</h3>
-      <p>{killmail.victim_name ?? "An unknown pilot"}{victimCorporation ? ` (${victimCorporation})` : ""} lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${finalBlowCorporation ? ` (${finalBlowCorporation})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}Total value: {isk(killmail.total_value)}.</p>
-      <span><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time> · Killmail {killmail.killmail_id} ↗</span>
+      <h3>{killmail.is_loss === undefined ? "" : killmail.is_loss ? "Loss · " : "Kill · "}{killmail.ship_name ?? "Unknown ship"} · {killmail.victim_name ?? "Unknown pilot"}</h3>
+      <p>{killmail.victim_name ?? "An unknown pilot"}{victimCorporation ? ` (${victimCorporation})` : ""} lost their {killmail.ship_name ?? "ship"} in {systemName ?? killmail.system_name ?? "this system"}{regionName ? ` (${regionName})` : ""}. {killmail.final_blow_name ? `Final blow by ${killmail.final_blow_name}${finalBlowCorporation ? ` (${finalBlowCorporation})` : ""}${killmail.final_blow_ship_name ? ` flying a ${killmail.final_blow_ship_name}` : ""}. ` : ""}</p>
+      <span className="killmail-meta"><time dateTime={killmail.occurred_at} title={`${formatDate(killmail.occurred_at, true)} UTC`}>{relativeTime(killmail.occurred_at, clock)}</time><span>Total value: {isk(killmail.total_value)}</span><span>Killmail {killmail.killmail_id} ↗</span></span>
     </div>
-    <div className="result-card-media">{killmail.ship_type_id ? <img className="result-card-image live-kill-image" src={`https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128`} alt="" loading="lazy" decoding="async" /> : <div className="result-card-placeholder live-kill-image-placeholder" aria-hidden="true">◇</div>}</div>
+    <CardMedia src={killmail.ship_type_id ? `https://images.evetech.net/types/${killmail.ship_type_id}/render?size=128` : undefined}
+      imageClassName="live-kill-image" placeholderClassName="live-kill-image-placeholder" />
   </a>;
 }
 
@@ -1034,7 +1072,7 @@ function RecentKillListSection({ kills, total, asOf, systemName, regionName, cha
   );
   const displayedKills = orderedKills.slice(0, LIVE_FEED_LIMIT);
   return <section className="section-block visitors">
-    <div className="section-heading"><div><h2>Recent activity</h2></div><span>LAST 24 HOURS · {total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} ${characterFeed ? `EVENT${total === 1 ? "" : "S"}` : `KILL${total === 1 ? "" : "S"}`}`}</span></div>
+    <SectionHeading title="Recent activity" summary={`LAST 24 HOURS · ${total > LIVE_FEED_LIMIT ? `NEWEST ${LIVE_FEED_LIMIT} / ${total}` : `${total} ${characterFeed ? "EVENT" : "KILL"}${total === 1 ? "" : "S"}`}`} />
     {asOf && <p className="recent-refresh">Updated {formatDate(asOf, true)} UTC · New public kills{characterFeed ? " and losses" : ""} appear automatically.</p>}
     {total ? <ResultGrid count={displayedKills.length} label="Recent kills" className="live-feed-list">{displayedKills.map((killmail) =>
       <LiveKillCard key={killmail.killmail_id} killmail={killmail} systemName={systemName} regionName={regionName} clock={clock} />
@@ -1231,15 +1269,29 @@ function PredictiveSearchForm({ query, onQueryChange, onSubmit, className = "mas
   </form>;
 }
 
+function ReportNavigation({ landing = false }: { landing?: boolean }) {
+  const params = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+  const active = params.has("favorites") ? "favorites" : params.has("live") ? "live" : null;
+  return <nav className={landing ? "masthead-links landing-live" : "masthead-links compact-nav"} aria-label="Intelligence views">
+    <a className="masthead-live" href="/?live=1" aria-current={active === "live" ? "page" : undefined} title="Live activity">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M13.5 2.5 5 13h6l-.5 8.5L19 11h-6l.5-8.5Z" />
+      </svg>
+      <span className={landing ? undefined : "visually-hidden"}>{landing ? "Live activity" : "Live"}</span>
+    </a>
+    <a className="masthead-favorites" href="/?favorites=1" aria-current={active === "favorites" ? "page" : undefined} title="Favorites">
+      <StarIcon />
+      <span className={landing ? undefined : "visually-hidden"}>Favorites</span>
+    </a>
+  </nav>;
+}
+
 function SearchHeader({ query, onQueryChange }: { query: string; onQueryChange: (value: string) => void }) {
   return <header className="masthead"><a className="brand" href="/" aria-label="Liminal home"><img src="/liminal-logo.svg" alt="Liminal" /></a>
     <PredictiveSearchForm query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
-    <nav className="masthead-links" aria-label="Intelligence views">
-      <a className="masthead-live" href="/?live=1">Live</a>
-      <a className="masthead-favorites" href="/?favorites=1">Favorites</a>
-    </nav>
+    <ReportNavigation />
     <HeaderUpdateFromContext />
   </header>;
 }
@@ -1250,23 +1302,20 @@ function LandingSearch({ query, onQueryChange }: { query: string; onQueryChange:
     <PredictiveSearchForm className="landing-search-form" query={query} onQueryChange={onQueryChange} onSubmit={() => {
       if (query.trim().length >= 2) void resolveSubmittedSearch(query).then(navigateToAppRoute);
     }} />
-    <nav className="masthead-links landing-live" aria-label="Intelligence views">
-      <a className="masthead-live" href="/?live=1">Live activity</a>
-      <a className="masthead-favorites" href="/?favorites=1">Favorites</a>
-    </nav>
+    <ReportNavigation landing />
     <HeaderUpdateFromContext />
   </section>;
 }
 
-function CorporationResidencyCard({ entry, kind }: { entry: CorporationSystemCandidate; kind: "resident" | "potential" }) {
-  return <article className={`candidate-card ${kind} result-card corporation-system-card`}><div className="result-card-layout">
-    <div className="result-card-content">
-      <p className="candidate-kicker">{candidateLabel(kind)}</p>
-      <div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div>
-      <CandidateActivityDetails candidate={entry} />
-    </div>
-    <div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div>
-  </div></article>;
+
+function SystemResidencyCard({ system, label, variant, children }: {
+  system: { j_name: string; system_url: string }; label: string;
+  variant: "resident" | "potential" | "historical-resident" | "possible-past-resident"; children: ReactNode;
+}) {
+  return <EvidenceCard className={`candidate-card ${variant} result-card corporation-system-card`} label={label}
+    identity={<EntityIdentity name={system.j_name} href={system.system_url} />} media={<CardMedia />}>
+    {children}
+  </EvidenceCard>;
 }
 
 function CorporationReportSections({ report }: { report: CorporationReport }) {
@@ -1278,84 +1327,119 @@ function CorporationReportSections({ report }: { report: CorporationReport }) {
     (entry) => entry.solar_system_id, occupancy.map(({ entry }) => entry.solar_system_id));
   return <div className="report-main corporation-report-sections">
     <div className="report-residency-columns">
-    <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{occupancy.length} OBSERVED</span></div>
-      {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides" className="residency-results">{occupancy.map(({ entry, kind }) => <CorporationResidencyCard key={entry.solar_system_id} entry={entry} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}</section>
-    <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{pastResidents.count} RECORDED</span></div>
-      {pastResidents.count ? <ResultGrid count={pastResidents.count} label="Previously resided" className="residency-results">{pastResidents.confirmed.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Resident until</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : entry.valid_to ? timelineDateLabel(entry.valid_to) : "Not yet available"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}{pastResidents.possible.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)}</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Home-capable losses</dt><dd>{entry.structure_loss_count} ({entry.tier_1_losses} Upwell, {entry.tier_2_losses} POS towers)</dd></div><div><dt>Losses observed</dt><dd>{formatDate(entry.first_loss_at)} – {formatDate(entry.last_loss_at)}</dd></div></dl><p className="result-card-note">Structure ownership suggests possible residency. Occupancy dates are not established.</p></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}</section>
+    <section className="section-block">
+      <SectionHeading title="Currently resides" summary={`${occupancy.length} OBSERVED`} />
+      {occupancy.length ? <ResultGrid count={occupancy.length} label="Currently resides" className="residency-results">{occupancy.map(({ entry, kind }) =>
+        <SystemResidencyCard key={entry.solar_system_id} system={entry} label={candidateLabel(kind)} variant={kind}>
+          <CandidateActivityDetails candidate={entry} />
+        </SystemResidencyCard>)}</ResultGrid> : <p className="section-empty">No current or potential resident systems are inferred from the published evidence.</p>}
+    </section>
+    <section className="section-block history">
+      <SectionHeading title="Previously resided" summary={`${pastResidents.count} RECORDED`} />
+      {pastResidents.count ? <ResultGrid count={pastResidents.count} label="Previously resided" className="residency-results">
+        {pastResidents.confirmed.map((entry) => {
+          const lastObserved = entry.last_observed_at ?? entry.valid_to;
+          return <SystemResidencyCard key={entry.solar_system_id} system={entry} label={residencyLabel(entry.status)} variant="historical-resident">
+            <Metadata fields={[[entry.last_observed_at || !entry.valid_to ? "Last observed" : "Episode ended",
+              lastObserved ? timelineDateLabel(lastObserved) : "Not yet available"]]} />
+          </SystemResidencyCard>;
+        })}{pastResidents.possible.map((entry) =>
+          <SystemResidencyCard key={entry.solar_system_id} system={entry} label={residencyLabel(entry.status)} variant="possible-past-resident">
+            <PossiblePastEvidence loss={entry} />
+          </SystemResidencyCard>)}</ResultGrid> : <p className="section-empty">No past resident systems are recorded for this corporation.</p>}
+    </section>
     </div>
     <div className="corporation-top-activity"><CorporationTopPilotsSection profile={report.activity_profile} /><CorporationTopShipsSection profile={report.activity_profile} /></div>
-    {report.activity_timeline && <CorporationActivityTimeline timeline={report.activity_timeline} />}
   </div>;
 }
 
 function CorporationTopPilotsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
-  const pilots = (profile?.top_pilots ?? []).slice(0, 10);
-  const scrollable = pilots.length > 2;
-  return <section className="section-block corporation-top-pilots"><div className="section-heading"><div><h2>Top pilots</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{pilots.length} PILOT{pilots.length === 1 ? "" : "S"}</span></div>
-    {pilots.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top pilots" : undefined}>{pilots.map((pilot, index) => <li key={pilot.character_id}>
-      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
-      <img src={`https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-activity-identity"><a href={`/?character=${pilot.character_id}`}>{pilot.name ?? `Pilot ${pilot.character_id}`}</a><span>Last observed {formatDate(pilot.last_active_at, true)} UTC</span></div>
-      <div className="top-activity-count"><strong>{pilot.killmail_count.toLocaleString()} killmails</strong><span>{pilot.active_days} active day{pilot.active_days === 1 ? "" : "s"}</span></div>
-    </li>)}</ol> : <p className="section-empty">No pilot activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
-  </section>;
+  const lookback = profile?.lookback_days ?? 90;
+  const items = (profile?.top_pilots ?? []).slice(0, 10).map((pilot) => ({
+    id: pilot.character_id, name: pilot.name ?? `Pilot ${pilot.character_id}`, href: `/?character=${pilot.character_id}`,
+    image: `https://images.evetech.net/characters/${pilot.character_id}/portrait?size=64`,
+    recency: `Last observed ${formatDate(pilot.last_active_at, true)} UTC`, count: `${pilot.killmail_count.toLocaleString()} killmails`,
+    detail: `${pilot.active_days} active day${pilot.active_days === 1 ? "" : "s"}`,
+  }));
+  return <RankedActivity title="Top pilots" className="corporation-top-pilots" noun="PILOT" period={`Last ${lookback} days · Public J-space`}
+    items={items} empty={`No pilot activity recorded for this corporation in the last ${lookback} days.`} />;
 }
 
-function CorporationTopShipsSection({ profile }: { profile: { lookback_days: number; top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"] } | undefined }) {
-  const ships = (profile?.top_ships ?? []).slice(0, 10);
-  const scrollable = ships.length > 2;
-  return <section className="section-block corporation-top-ships"><div className="section-heading"><div><h2>Top ships</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space</p></div><span>{ships.length} SHIP{ships.length === 1 ? "" : "S"}</span></div>
-    {ships.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Top ships" : undefined}>{ships.map((ship, index) => <li key={ship.ship_type_id}>
-      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
-      <img src={`https://images.evetech.net/types/${ship.ship_type_id}/render?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-activity-identity"><a href={`https://zkillboard.com/ship/${ship.ship_type_id}/`} target="_blank" rel="noreferrer">{ship.name}</a><span>Last observed {formatDate(ship.last_active_at, true)} UTC</span></div>
-      <div className="top-activity-count"><strong>{ship.killmail_count.toLocaleString()} killmails</strong><span>{ship.active_days} active day{ship.active_days === 1 ? "" : "s"}</span></div>
-    </li>)}</ol> : <p className="section-empty">No ship activity recorded for this corporation in the last {profile?.lookback_days ?? 90} days.</p>}
-  </section>;
+function CorporationTopShipsSection({ profile, character = false }: { profile: { lookback_days: number; top_ships: NonNullable<CorporationReport["activity_profile"]>["top_ships"] } | undefined; character?: boolean }) {
+  const lookback = profile?.lookback_days ?? 90;
+  const items = (profile?.top_ships ?? []).slice(0, 10).map((ship) => ({
+    id: ship.ship_type_id, name: ship.name, href: `https://zkillboard.com/ship/${ship.ship_type_id}/`, external: true,
+    image: `https://images.evetech.net/types/${ship.ship_type_id}/render?size=64`,
+    recency: `Last observed ${formatDate(ship.last_active_at, true)} UTC`, count: `${ship.killmail_count.toLocaleString()} killmails`,
+    detail: `${ship.active_days} active day${ship.active_days === 1 ? "" : "s"}`,
+  }));
+  return <RankedActivity title="Top ships" className="corporation-top-ships" noun="SHIP" period={`Last ${lookback} days · Public J-space`}
+    items={items} empty={`No ship activity recorded for this ${character ? "pilot" : "corporation"} in the last ${lookback} days.`} />;
 }
 
-function CorporationFriendsSection({ profile }: { profile: { lookback_days: number; friends?: NonNullable<CorporationReport["activity_profile"]>["friends"] } | undefined }) {
-  const friends = (profile?.friends ?? []).slice(0, 10);
-  const scrollable = friends.length > 2;
-  return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side · At least 10 shared killmails</p></div><span>{friends.length} CORPORATION{friends.length === 1 ? "" : "S"}</span></div>
-    {friends.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Friends" : undefined}>{friends.map((friend, index) => <li key={friend.corporation_id}>
-      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
-      <img src={`https://images.evetech.net/corporations/${friend.corporation_id}/logo?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-activity-identity"><a href={`/?corporation=${friend.corporation_id}`}>{friend.name ?? `Corporation ${friend.corporation_id}`}</a><span>Last shared {formatDate(friend.last_shared_at, true)} UTC</span></div>
-      <div className="top-activity-count"><strong>{friend.shared_killmail_count.toLocaleString()} shared killmail{friend.shared_killmail_count === 1 ? "" : "s"}</strong></div>
-    </li>)}</ol> : <p className="section-empty">No corporations with at least 10 shared killmails in the last {profile?.lookback_days ?? 90} days.</p>}
-  </section>;
+type SharedActivity = { name: string | null; last_shared_at: string; shared_killmail_count: number };
+
+function FriendsActivity({ lookback, kind, friends }: {
+  lookback: number; kind: "corporation" | "character"; friends: Array<SharedActivity & { id: number }>;
+}) {
+  const character = kind === "character";
+  const noun = character ? "pilot" : "corporation";
+  const items = friends.slice(0, 10).map((friend) => ({
+    id: friend.id, name: friend.name ?? `${character ? "Pilot" : "Corporation"} ${friend.id}`,
+    href: `/?${kind}=${friend.id}`,
+    image: `https://images.evetech.net/${character ? "characters" : "corporations"}/${friend.id}/${character ? "portrait" : "logo"}?size=64`,
+    recency: `Last shared ${formatDate(friend.last_shared_at, true)} UTC`,
+    count: `${friend.shared_killmail_count.toLocaleString()} shared killmail${friend.shared_killmail_count === 1 ? "" : "s"}`,
+  }));
+  return <RankedActivity title="Friends" className="corporation-friends" noun={noun.toUpperCase()}
+    period={`Last ${lookback} days · Public J-space · Attacker side · At least 10 shared killmails`}
+    items={items} empty={`No ${noun}s with at least 10 shared killmails in the last ${lookback} days.`} />;
+}
+
+function CorporationFriendsSection({ profile }: { profile: CorporationReport["activity_profile"] }) {
+  return <FriendsActivity kind="corporation" lookback={profile?.lookback_days ?? 90}
+    friends={(profile?.friends ?? []).map((friend) => ({ ...friend, id: friend.corporation_id }))} />;
 }
 
 function CharacterFriendsSection({ profile }: { profile: CharacterActivityProfile | undefined }) {
-  const friends = (profile?.friends ?? []).slice(0, 10);
-  const scrollable = friends.length > 2;
-  return <section className="section-block corporation-friends"><div className="section-heading"><div><h2>Friends</h2><p className="top-pilots-period">Last {profile?.lookback_days ?? 90} days · Public J-space · Attacker side · At least 10 shared killmails</p></div><span>{friends.length} PILOT{friends.length === 1 ? "" : "S"}</span></div>
-    {friends.length ? <ol className={`top-activity-list${scrollable ? " is-scrollable" : ""}`} tabIndex={scrollable ? 0 : undefined} aria-label={scrollable ? "Friends" : undefined}>{friends.map((friend, index) => <li key={friend.character_id}>
-      <span className="top-activity-rank">{String(index + 1).padStart(2, "0")}</span>
-      <img src={`https://images.evetech.net/characters/${friend.character_id}/portrait?size=64`} alt="" loading="lazy" decoding="async" />
-      <div className="top-activity-identity"><a href={`/?character=${friend.character_id}`}>{friend.name ?? `Pilot ${friend.character_id}`}</a><span>Last shared {formatDate(friend.last_shared_at, true)} UTC</span></div>
-      <div className="top-activity-count"><strong>{friend.shared_killmail_count.toLocaleString()} shared killmail{friend.shared_killmail_count === 1 ? "" : "s"}</strong></div>
-    </li>)}</ol> : <p className="section-empty">No pilots with at least 10 shared killmails in the last {profile?.lookback_days ?? 90} days.</p>}
-  </section>;
+  return <FriendsActivity kind="character" lookback={profile?.lookback_days ?? 90}
+    friends={(profile?.friends ?? []).map((friend) => ({ ...friend, id: friend.character_id }))} />;
 }
 
-function CorporationCombatSummary({ corporationId, combat }: { corporationId: number; combat: CorporationCombatProfile | null }) {
+function CombatSummary({ kind, id, combat }: {
+  kind: "corporation" | "character"; id: number; combat: CorporationCombatProfile | null;
+}) {
   const available = combat?.status === "available" && typeof combat.danger_ratio === "number";
-  const danger = available ? Math.max(0, Math.min(100, combat.danger_ratio!)) : 0;
+  const danger = available ? Math.round(Math.max(0, Math.min(100, combat.danger_ratio!))) : 0;
   return <div className="corporation-combat-profile">
-    <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/corporation/${corporationId}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
+    <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/${kind}/${id}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
     {available ? <>
-      <div className="corporation-danger-labels"><span>Dangerous {Math.round(danger)}%</span><span>Snuggly {Math.round(100 - danger)}%</span></div>
-      <div className="corporation-danger-bar" role="img" aria-label={`${Math.round(danger)}% dangerous, ${Math.round(100 - danger)}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
-      <dl className="corporation-combat-facts">
-        <div><dt>Average gang size</dt><dd>{combat.avg_gang_size ?? "Unavailable"}</dd></div>
-        <div><dt>Gang kills</dt><dd>{combat.gang_ratio == null ? "Unavailable" : `${Math.round(combat.gang_ratio)}%`}</dd></div>
-        <div><dt>Solo kills</dt><dd>{combat.solo_kills == null ? "Unavailable" : combat.solo_kills.toLocaleString()}</dd></div>
-        <div><dt>Ships destroyed / lost</dt><dd>{combat.ships_destroyed == null || combat.ships_lost == null ? "Unavailable" : `${combat.ships_destroyed.toLocaleString()} / ${combat.ships_lost.toLocaleString()}`}</dd></div>
-      </dl>
+      <div className="corporation-danger-labels"><span>Dangerous {danger}%</span><span>Snuggly {100 - danger}%</span></div>
+      <div className="corporation-danger-bar" role="img" aria-label={`${danger}% dangerous, ${100 - danger}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
+      {kind === "corporation" ? <Metadata className="corporation-combat-facts" fields={[
+        ["Average gang size", combat.avg_gang_size ?? "Unavailable"],
+        ["Gang kills", combat.gang_ratio == null ? "Unavailable" : `${Math.round(combat.gang_ratio)}%`],
+        ["Solo kills", combat.solo_kills == null ? "Unavailable" : combat.solo_kills.toLocaleString()],
+        ["Ships destroyed / lost", combat.ships_destroyed == null || combat.ships_lost == null ? "Unavailable" : `${combat.ships_destroyed.toLocaleString()} / ${combat.ships_lost.toLocaleString()}`],
+      ]} /> : <p className="result-card-note">zKillboard combat statistics are separate from Liminal residency evidence.</p>}
     </> : <p className="result-card-note">{combat ? "Combat profile unavailable from zKillboard." : "Loading combat profile…"}</p>}
   </div>;
+}
+
+function EntityProfile({ kind, id, identity, children }: {
+  kind: "corporation" | "character"; id: number; identity: ReactNode; children: ReactNode;
+}) {
+  const character = kind === "character";
+  return <section className="report-profile-section" aria-label={character ? "Pilot profile" : "Corporation profile"}>
+    <h2 className="report-profile-heading">{character ? "Pilot profile" : "Corporation profile"}</h2>
+    <div className={character ? "corporation-hero character-hero" : "corporation-hero"}>
+      <div className="entity-profile-top">
+        <div>{identity}</div>
+        <CardMedia src={`https://images.evetech.net/${character ? "characters" : "corporations"}/${id}/${character ? "portrait" : "logo"}?size=128`} />
+      </div>
+      {children}
+    </div>
+  </section>;
 }
 
 function CorporationSearchView({ setup, initialCorporationId, initialReport = null, initialProfile = null, initialCombatProfile = null }: {
@@ -1427,13 +1511,38 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
     });
   }, [selectedId, report?.corporation_id]);
 
+  const activityWindow = report?.activity_profile?.activity_window;
   const displayName = profile?.name ?? report?.corporation_name ?? (selectedId ? "Corporation name pending" : null);
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {selectedId && <>
-      <section className="corporation-hero"><div><p className="eyebrow">Corporation · public profile</p><div className="favorite-title"><h1>{displayName}</h1>{(profile?.name || report) && <FavoriteButton favorite={{
-        kind: "corporation", id: selectedId, label: profile?.name ?? report?.corporation_name ?? "Corporation " + selectedId,
-      }} />}</div><p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Founded</dt><dd>{profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"}</dd></div><div><dt>CEO</dt><dd>{profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")}</dd></div><div><dt>Public members</dt><dd>{profile?.member_count ?? "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{report?.activity_profile?.activity_window?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{report?.activity_profile?.activity_window ? `${eveTime(report.activity_profile.activity_window.start_hour_utc)}–${eveTime(report.activity_profile.activity_window.end_hour_utc)}` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{corporationLastActive(report)}</dd></div></dl><p className="result-card-note">Timezone, typical activity, and last active use all retained public J-space observations.</p><p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p><CorporationCombatSummary corporationId={selectedId} combat={combatProfile} /></div><img src={`https://images.evetech.net/corporations/${selectedId}/logo?size=128`} alt="" loading="lazy" decoding="async" /></section>
+      <ReportOverview
+        timeline={report?.activity_timeline
+          ? <CorporationActivityTimeline timeline={report.activity_timeline} />
+          : <TimelinePlaceholder message={report || reportError ? "The activity window is unavailable." : "Loading activity…"} />}
+        profile={<EntityProfile kind="corporation" id={selectedId} identity={<>
+          <div className="favorite-title">
+            <h1>{displayName}</h1>
+            {(profile?.name || report) && <FavoriteButton favorite={{
+              kind: "corporation", id: selectedId, label: profile?.name ?? report?.corporation_name ?? "Corporation " + selectedId,
+            }} />}
+          </div>
+          <p className="corporation-ticker">{profile?.ticker ? `[${profile.ticker}]` : "Ticker unavailable"} · ID {selectedId}</p>
+          </>}>
+          <Metadata className="corporation-profile-grid" fields={[
+            ["Founded", profile?.date_founded ? timelineDateLabel(profile.date_founded) : "Unavailable"],
+            ["CEO", profile?.ceo_name ?? (profile?.ceo_id ? "Name pending" : "Unavailable")],
+            ["Current alliance", profile?.alliance_name ?? (profile?.alliance_id ? "Name pending" : "None or unavailable")],
+            ["Public members", profile?.member_count ?? "Unavailable"],
+            ["Timezone", activityWindow?.timezone ?? "Not yet available"],
+            ["Typical activity", activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"],
+            ["Last active", corporationLastActive(report)],
+          ]} />
+          <p className="result-card-note">Timezone, typical activity, and last active use all retained public J-space observations.</p>
+          <p className="result-card-note">Profile {profile?.status ?? "pending"}{profile?.refreshed_at ? ` · refreshed ${formatDate(profile.refreshed_at, true)} UTC` : ""}{profileError ? ` · ${profileError}` : ""}</p>
+          <CombatSummary kind="corporation" id={selectedId} combat={combatProfile} />
+        </EntityProfile>}
+      />
       {reportError && <p className="notice error" role="alert">{reportError}</p>}
       {report && <div className="report corporation-report"><div className="report-layout corporation-report-layout">
         <CorporationReportSections report={report} />
@@ -1448,24 +1557,23 @@ function CorporationSearchView({ setup, initialCorporationId, initialReport = nu
   </main>;
 }
 
-function CharacterCombatSummary({ characterId, combat }: { characterId: number; combat: CorporationCombatProfile | null }) {
-  const danger = combat?.status === "available" && typeof combat.danger_ratio === "number"
-    ? Math.max(0, Math.min(100, combat.danger_ratio)) : null;
-  return <div className="corporation-combat-profile">
-    <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/character/${characterId}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
-    {danger === null ? <p className="result-card-note">{combat ? "Combat profile unavailable from zKillboard." : "Loading combat profile…"}</p> : <>
-      <div className="corporation-danger-labels"><span>Dangerous {Math.round(danger)}%</span><span>Snuggly {Math.round(100 - danger)}%</span></div>
-      <div className="corporation-danger-bar" role="img" aria-label={`${Math.round(danger)}% dangerous, ${Math.round(100 - danger)}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
-      <p className="result-card-note">zKillboard combat statistics are separate from Liminal residency evidence.</p>
-    </>}
-  </div>;
-}
 
 function CharacterEmploymentHistory({ employment }: { employment: EmploymentHistory | null }) {
   const employmentEntries = (employment?.entries ?? []).filter((entry) => !isNpcCorporation(entry.corporation_id));
-  return <section className="section-block"><div className="section-heading"><div><h2>Employment history</h2><p className="top-pilots-period">CCP ESI · clipped to Liminal's retained archive</p></div><span>{employmentEntries.length} RECORDED</span></div>
-      {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">{employmentEntries.map((entry, index) => <article className="result-card candidate-card corporation-system-card employment-card" key={`${entry.corporation_id}-${entry.valid_from}-${index}`}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{entry.valid_to ? "Past corporation" : "Latest ESI record"}</p><div className="corporation-identity"><div><h3><a href={`/?corporation=${entry.corporation_id}`}>{entry.corporation_name ?? `Corporation ${entry.corporation_id}`}</a></h3></div></div><dl className="evidence-grid"><div><dt>From</dt><dd>{formatDate(entry.valid_from, true)} UTC{entry.window_limited ? " · archive boundary" : ""}</dd></div><div><dt>To</dt><dd>{entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"}</dd></div></dl><p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p></div><div className="result-card-media"><img className="result-card-image corporation-logo" src={`https://images.evetech.net/corporations/${entry.corporation_id}/logo?size=128`} alt="" loading="lazy" decoding="async" /></div></div></article>)}</ResultGrid>
-        : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
+  return <section className="section-block">
+      <SectionHeading title="Employment history" detail="CCP ESI · clipped to Liminal's retained archive" summary={`${employmentEntries.length} RECORDED`} />
+      {employmentEntries.length ? <ResultGrid count={employmentEntries.length} label="Employment history" className="residency-results employment-results">
+        {employmentEntries.map((entry, index) => <EvidenceCard key={`${entry.corporation_id}-${entry.valid_from}-${index}`}
+          className="candidate-card employment-card result-card" label={entry.valid_to ? "Past corporation" : "Latest ESI record"}
+          identity={<EntityIdentity href={`/?corporation=${entry.corporation_id}`} name={entry.corporation_name ?? `Corporation ${entry.corporation_id}`} />}
+          media={<CorporationCardMedia id={entry.corporation_id} />}>
+          <Metadata fields={[
+            ["From", <>{formatDate(entry.valid_from, true)} UTC{entry.window_limited && " · archive boundary"}</>],
+            ["To", entry.valid_to ? `${formatDate(entry.valid_to, true)} UTC` : "No later ESI record"],
+          ]} />
+          <p className="result-card-note">Source: {entry.source}{entry.is_deleted ? " · deleted corporation" : ""}</p>
+        </EvidenceCard>)}
+      </ResultGrid> : <p className="section-empty">{employment?.status === "unavailable" ? "Public employment history is temporarily unavailable." : employment ? "No player-corporation employment dates fall within the retained archive." : "Loading public employment history…"}</p>}
       {employment?.status === "stale" && <p className="result-card-note">Showing cached ESI employment data; refresh is unavailable.</p>}
     </section>;
 }
@@ -1476,15 +1584,26 @@ function CharacterReportSections({ report }: { report: CharacterReport }) {
   return <div className="report-main corporation-report-sections">
 
     <div className="report-residency-columns">
-    <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
-      {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) => <article className="candidate-card resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>First labeled</dt><dd>{entry.valid_from ? timelineDateLabel(entry.valid_from) : "Not established"}</dd></div><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
+    <section className="section-block">
+      <SectionHeading title="Currently resides" summary={`${current.length} OBSERVED`} />
+      {current.length ? <ResultGrid count={current.length} label="Currently resides" className="residency-results">{current.map((entry) =>
+        <SystemResidencyCard key={entry.solar_system_id} system={entry} label={`${residencyLabel(entry.status)} · character residency`}
+          variant={entry.status === "potential_resident" ? "potential" : "resident"}>
+          <Metadata fields={[
+            ["First labeled", entry.valid_from ? timelineDateLabel(entry.valid_from) : "Not established"],
+            ["Last observed", entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"],
+          ]} />
+        </SystemResidencyCard>)}</ResultGrid> : <p className="section-empty">No current character residency is inferred from direct public J-space observations.</p>}
     </section>
-    <section className="section-block history"><div className="section-heading"><div><h2>Previously resided</h2></div><span>{past.length} RECORDED</span></div>
-      {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) => <article className="candidate-card historical-resident result-card corporation-system-card" key={entry.solar_system_id}><div className="result-card-layout"><div className="result-card-content"><p className="candidate-kicker">{residencyLabel(entry.status)} · character residency</p><div className="corporation-identity"><div><h3><a href={entry.system_url}>{entry.j_name}</a></h3></div></div><dl className="evidence-grid"><div><dt>Last observed</dt><dd>{entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"}</dd></div></dl></div><div className="result-card-media"><span className="result-card-placeholder" aria-hidden="true">◇</span></div></div></article>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
+    <section className="section-block history">
+      <SectionHeading title="Previously resided" summary={`${past.length} RECORDED`} />
+      {past.length ? <ResultGrid count={past.length} label="Previously resided" className="residency-results">{past.map((entry) =>
+        <SystemResidencyCard key={entry.solar_system_id} system={entry} label={`${residencyLabel(entry.status)} · character residency`} variant="historical-resident">
+          <Metadata fields={[["Last observed", entry.last_observed_at ? timelineDateLabel(entry.last_observed_at) : "Unavailable"]]} />
+        </SystemResidencyCard>)}</ResultGrid> : <p className="section-empty">No past character residency is recorded within the retained archive.</p>}
     </section>
     </div>
-    <div className="corporation-top-activity"><CorporationTopShipsSection profile={report.activity_profile} /><CharacterFriendsSection profile={report.activity_profile} /></div>
-    {report.activity_timeline && <CharacterActivityTimeline timeline={report.activity_timeline} />}
+    <div className="corporation-top-activity"><CorporationTopShipsSection profile={report.activity_profile} character /><CharacterFriendsSection profile={report.activity_profile} /></div>
   </div>;
 }
 
@@ -1529,12 +1648,38 @@ function CharacterSearchView({ setup, initialCharacterId, initialReport = null, 
   }, [selectedId, report?.character_id]);
   const activityWindow = report?.activity_profile?.activity_window;
   const lastActive = report?.activity_profile?.last_active_at;
+  const lastActiveDay = report?.activity_profile?.last_active_day;
+  const affiliation = !profile?.corporation_id ? "Unavailable" : isNpcCorporation(profile.corporation_id)
+    ? "NPC Corporation"
+    : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a>;
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
-    {selectedId && <section className="corporation-hero character-hero"><div><p className="eyebrow">Character · public profile</p><div className="favorite-title"><h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo ? <span className="character-title">CEO</span> : null}</h1>
-      {(profile?.name || report) && <FavoriteButton favorite={{
-        kind: "character", id: selectedId, label: profile?.name ?? report?.character_name ?? "Character " + selectedId,
-      }} />}</div><p className="corporation-ticker">ID {selectedId}</p><dl className="corporation-profile-grid"><div><dt>Current corporation</dt><dd>{profile?.corporation_id ? isNpcCorporation(profile.corporation_id) ? "NPC Corporation" : <a href={`/?corporation=${profile.corporation_id}`}>{profile.corporation_name ?? `Corporation ${profile.corporation_id}`}</a> : "Unavailable"}</dd></div><div><dt>Current alliance</dt><dd>{profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"}</dd></div><div><dt>Born</dt><dd>{profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"}</dd></div><div><dt>Timezone</dt><dd>{activityWindow?.timezone ?? "Not yet available"}</dd></div><div><dt>Typical activity</dt><dd>{activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"}</dd></div><div><dt>Last active</dt><dd>{lastActive ? `${formatDate(lastActive, true)} UTC` : report?.activity_profile?.last_active_day ? `${timelineDateLabel(report.activity_profile.last_active_day)} (day only)` : "Not yet available"}</dd></div></dl><p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p><p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p><CharacterCombatSummary characterId={selectedId} combat={combat} /></div><img src={`https://images.evetech.net/characters/${selectedId}/portrait?size=128`} alt="" loading="lazy" decoding="async" /></section>}
+    {selectedId && <ReportOverview
+      timeline={report?.activity_timeline
+        ? <CharacterActivityTimeline timeline={report.activity_timeline} />
+        : <TimelinePlaceholder message={report || error ? "The activity window is unavailable." : "Loading activity…"} />}
+      profile={<EntityProfile kind="character" id={selectedId} identity={<>
+        <div className="favorite-title">
+          <h1>{profile?.name ?? report?.character_name ?? `Character ${selectedId}`}{profile?.is_ceo && <span className="character-title">CEO</span>}</h1>
+          {(profile?.name || report) && <FavoriteButton favorite={{
+            kind: "character", id: selectedId, label: profile?.name ?? report?.character_name ?? "Character " + selectedId,
+          }} />}
+        </div>
+        <p className="corporation-ticker">ID {selectedId}</p>
+        </>}>
+        <Metadata className="corporation-profile-grid" fields={[
+          ["Current corporation", affiliation],
+          ["Current alliance", profile?.alliance_id ? profile.alliance_name ?? `Alliance ${profile.alliance_id}` : profile?.status === "fresh" ? "None" : "Unavailable"],
+          ["Born", profile?.birthday ? `${formatDate(profile.birthday, true)} UTC` : "Unavailable"],
+          ["Timezone", activityWindow?.timezone ?? "Not yet available"],
+          ["Typical activity", activityWindow ? `${eveTime(activityWindow.start_hour_utc)}–${eveTime(activityWindow.end_hour_utc)} UTC` : "Not yet available"],
+          ["Last active", lastActive ? `${formatDate(lastActive, true)} UTC` : lastActiveDay ? `${timelineDateLabel(lastActiveDay)} (day only)` : "Not yet available"],
+        ]} />
+        <p className="result-card-note">Timezone and six-hour window use all retained public J-space combat. No private location data is used.</p>
+        <p className="result-card-note">CCP ESI profile {profile?.status ?? "loading"}{profile?.status === "stale" ? " · cached data" : ""}.</p>
+        <CombatSummary kind="character" id={selectedId} combat={combat} />
+      </EntityProfile>}
+    />}
     {error && <p className="notice error" role="alert">{error}</p>}
     {report && <div className="report corporation-report character-report"><div className="report-layout corporation-report-layout"><CharacterReportSections report={report} /><aside className="report-sidebar" aria-label="Activity feeds"><RecentKillListSection kills={report.recent_activity ?? []} total={report.recent_activity_total ?? 0} asOf={report.recent_activity_as_of ?? ""} characterFeed /><CharacterEmploymentHistory employment={employment} /></aside></div></div>}
     <SiteFooter />
@@ -1569,7 +1714,7 @@ function SearchResultsView({ setup }: { setup: SetupStatus }) {
   return <main className="app-shell">
     <SearchHeader query={query} onQueryChange={setQuery} />
     {error && <p className="notice error" role="alert">Search is temporarily unavailable. Please try again.</p>}
-    {initialQuery.trim().length >= 2 && <section className="section-block search-result-section"><div className="section-heading"><h2>Search results</h2><span>{matches ? `${matches.length}${hasMore ? "+" : ""} FOUND` : "SEARCHING…"}</span></div>
+    {initialQuery.trim().length >= 2 && <section className="section-block search-result-section"><SectionHeading title="Search results" summary={matches ? `${matches.length}${hasMore ? "+" : ""} FOUND` : "SEARCHING…"} />
       {matches && <UnifiedSearchResults matches={matches} hasMore={hasMore} lookupStatus={lookupStatus} />}
     </section>}
     <SiteFooter />
@@ -1593,8 +1738,8 @@ function LiveActivityContent({ feed, stale, clock }: {
     {feed?.systems.length === 0 && <p className="section-empty">No systems recorded 10 or more public killmails in the last 60 minutes.</p>}
     {feed && <div className="live-activity-systems">{feed.systems.map((system, index) =>
       <section className="section-block live-activity-system" key={system.solar_system_id}>
-        <div className="section-heading"><h2><a href={`/?system=${encodeURIComponent(system.j_name)}`}>{system.j_name}</a></h2>
-          <span>{system.killmail_count} killmails · Latest {relativeTime(system.latest_kill_at, clock)}</span></div>
+        <SectionHeading title={<a href={`/?system=${encodeURIComponent(system.j_name)}`}>{system.j_name}</a>}
+          summary={`${system.killmail_count} killmails · Latest ${relativeTime(system.latest_kill_at, clock)}`} />
         <details open={index === 0}><summary>Killmails in the last 60 minutes</summary>
           <ResultGrid count={system.killmails.length} label={`${system.j_name} recent killmails`} className="live-feed-list">
             {system.killmails.map((killmail) => <LiveKillCard key={killmail.killmail_id}
@@ -1654,7 +1799,7 @@ function SystemPastResidentsSection({ report }: { report: SystemReport }) {
   const pastResidents = groupPastResidents(report.past_residents, report.possible_past_residents,
     (entry) => entry.corporation_id,
     [...report.current_likely_residents, ...report.potential_residents].map((entry) => entry.corporation_id));
-  return (<section className="section-block history"><div className="section-heading"><div><h2>Past residents</h2></div><span>{pastResidents.count} RECORDED</span></div>{pastResidents.count ? <ResultGrid count={pastResidents.count} label="Past residents" className="residency-results">{pastResidents.confirmed.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}{pastResidents.possible.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents records in this system.</p>}</section>);
+  return (<section className="section-block history"><SectionHeading title="Past residents" summary={`${pastResidents.count} RECORDED`} />{pastResidents.count ? <ResultGrid count={pastResidents.count} label="Past residents" className="residency-results">{pastResidents.confirmed.map((resident, index) => <HistoricalResidentCard key={`${resident.corporation_id}-${resident.valid_from}-${index}`} resident={resident} />)}{pastResidents.possible.map((resident) => <PossiblePastResidentCard key={resident.corporation_id} resident={resident} />)}</ResultGrid> : <p className="section-empty">No past residents recorded in this system.</p>}</section>);
 }
 
 function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: SetupStatus; initialSystem?: string | null }) {
@@ -1733,14 +1878,20 @@ function SystemSearchView({ setup, initialSystem: routedSystem }: { setup: Setup
   const showReportHeader = Boolean(report || initialSystem);
   return <main className={`app-shell${showReportHeader ? "" : " landing-shell"}`}>
     {showReportHeader ? <SearchHeader query={query} onQueryChange={setQuery} /> : <LandingSearch query={query} onQueryChange={setQuery} />}
-    {report && <div className="system-overview"><section className="system-profile-section" aria-label="System"><h2 className="system-profile-heading">System</h2><div className="system-hero"><SystemIdentity system={report.system} reference={report.reference} /></div></section><ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} /></div>}
+    {report && <ReportOverview
+      timeline={<ResidencyActivityTimeline timeline={report.activity_timeline} statuses={timelineStatuses} />}
+      profile={<section className="report-profile-section" aria-label="System profile">
+        <h2 className="report-profile-heading">System profile</h2>
+        <div className="system-hero"><SystemIdentity system={report.system} reference={report.reference} /></div>
+      </section>}
+    />}
     {error && <section className="notice error" role="alert"><strong>Search unavailable.</strong> {error}</section>}
     {report && <div className="report" aria-live="polite">
       {!report.system.residency_inference_allowed && <section className="notice caution"><strong>Resident conclusions are intentionally suppressed.</strong> Residency inference is disabled for this system.</section>}
       {coverageNotice && <section className="notice caution"><strong>Limited observed coverage.</strong> This report has only {report.coverage.covered_system_days} covered system-days, so confidence is constrained.</section>}
       <div className="report-layout system-results-layout">
         <div className="report-main">
-          <section className="section-block"><div className="section-heading"><div><h2>Occupancy</h2></div><span>{occupancyCount} OBSERVED</span></div>{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy" className="residency-results">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">Likely unoccupied or Farm.</p>}</section>
+          <section className="section-block"><SectionHeading title="Occupancy" summary={`${occupancyCount} OBSERVED`} />{occupancyCandidates.length ? <ResultGrid count={occupancyCandidates.length} label="Occupancy" className="residency-results">{occupancyCandidates.map(({ candidate, kind }) => <CandidateCard key={candidate.corporation_id} candidate={candidate} kind={kind} />)}</ResultGrid> : <p className="section-empty">No current resident or potential resident has been identified.</p>}</section>
           <SystemPastResidentsSection report={report} />
         </div>
         <aside className="report-sidebar" aria-label="Activity feeds">

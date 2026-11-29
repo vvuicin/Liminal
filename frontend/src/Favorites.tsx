@@ -90,6 +90,13 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
   return <FavoritesContext.Provider value={{ entries, canSave, toggle }}>{children}</FavoritesContext.Provider>;
 }
 
+export function StarIcon({ filled = false }: { filled?: boolean }) {
+  return <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"
+    fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5">
+    <path d="m12 2.8 2.8 6.4 6.9.6-5.2 4.6 1.6 6.8-6.1-3.6-6.1 3.6 1.6-6.8-5.2-4.6 6.9-.6z" />
+  </svg>;
+}
+
 export function FavoriteButton({ favorite }: { favorite: Favorite }) {
   const favorites = useContext(FavoritesContext);
   if (!favorites) return null;
@@ -102,10 +109,7 @@ export function FavoriteButton({ favorite }: { favorite: Favorite }) {
     title={selected ? "Remove from Favorites" : "Add to Favorites"}
     onClick={() => favorites.toggle(favorite)}
   >
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill={selected ? "currentColor" : "none"}
-      stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-      <path d="m12 2.8 2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4L2.8 9.5l6.4-.9z" />
-    </svg>
+    <StarIcon filled={selected} />
   </button>;
 }
 
