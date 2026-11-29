@@ -1474,7 +1474,6 @@ function CharacterReportSections({ report }: { report: CharacterReport }) {
   const current = [...(report.current_resident_systems ?? []), ...(report.potential_resident_systems ?? [])];
   const past = report.past_resident_systems ?? [];
   return <div className="report-main corporation-report-sections">
-    <p className="corporation-report-note">Character residency uses personal activity, persistence and opposing combat with established residents. A corporation home or structure loss is never assigned to a pilot. Public killmails are incomplete.</p>
 
     <div className="report-residency-columns">
     <section className="section-block"><div className="section-heading"><div><h2>Currently resides</h2></div><span>{current.length} OBSERVED</span></div>
