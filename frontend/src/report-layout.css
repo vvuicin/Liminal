@@ -7,9 +7,13 @@
 body {
   background: var(--surface-panel);
 }
+#root { display: flow-root; }
 .app-shell {
   width: min(1440px, calc(100% - var(--app-frame-margin) * 2));
-  min-height: calc(100dvh - var(--app-frame-margin) * 2);
+  height: calc(100dvh - var(--app-frame-margin) * 2);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   margin: var(--app-frame-margin) auto;
   padding: var(--app-frame-padding);
   border-radius: var(--radius-app-frame);
@@ -26,7 +30,7 @@ body {
 @media (min-width: 1101px) {
   .app-shell:has(> .report-overview):has(> .report) {
     height: calc(100dvh - var(--app-frame-margin) * 2);
-    min-height: calc(1040px - var(--app-frame-margin) * 2);
+    min-height: 0;
     display: flex;
     flex-direction: column;
     padding-bottom: 12px;
@@ -82,10 +86,13 @@ body {
     flex-direction: column;
     flex: 1 1 0;
     min-height: 0;
+    overflow: auto;
+    border-radius: var(--radius-panel);
+    overscroll-behavior: contain;
   }
   .app-shell:has(> .report-overview) .report-layout {
-    flex: 1 1 0;
-    min-height: 0;
+    flex: 1 0 500px;
+    min-height: 500px;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: stretch;
   }
@@ -152,13 +159,12 @@ body {
     margin: 0;
     overflow: auto;
   }
-  /* Opening the optional map restores page flow, keeping the map accessible. */
+  /* Expanded map content scrolls within the same viewport-sized frame. */
   .app-shell:has(> .system-map-details[open]) {
-    height: auto;
-    min-height: calc(100dvh - var(--app-frame-margin) * 2);
+    display: block;
   }
-  .app-shell:has(> .system-map-details[open]) > .report {
-    flex-basis: 480px;
+  .app-shell:has(> .system-map-details[open]) > .report-overview {
+    height: clamp(220px, 28dvh, 300px);
   }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
