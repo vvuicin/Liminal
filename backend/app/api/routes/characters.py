@@ -442,8 +442,21 @@ def character_report(character_id: int, response: Response) -> dict[str, Any]:
           WHERE score.ruleset_id=%s AND score.character_id=%s
             AND score.config_version IN ('character-residency-v2','character-residency-v3') ORDER BY system.j_name""",(ruleset_id,character_id))
         character_scores=cursor.fetchall()
-        episode_model=bool(character_scores) or ruleset_id==target_ruleset_id(connection)
-        episode_version=character_scores[0][3] if character_scores else "character-residency-v3"
+        episode_version=character_scores[0][3] if character_scores else None
+        if episode_version is None:
+            # A character with no scores still belongs to the published ruleset,
+            # whose version must stay stable while a new binary replays.
+            cursor.execute("""SELECT config_version FROM (
+                SELECT config_version FROM character_home_scores WHERE ruleset_id=%s
+                  AND config_version IN ('character-residency-v2','character-residency-v3')
+                UNION
+                SELECT config_version FROM residency_history WHERE ruleset_id=%s AND entity_type='character'
+                  AND config_version IN ('character-residency-v2','character-residency-v3')
+                ) published ORDER BY config_version DESC LIMIT 1""",(ruleset_id,ruleset_id))
+            published=cursor.fetchone()
+            episode_version=published[0] if published else None
+        episode_model=episode_version is not None or ruleset_id==target_ruleset_id(connection)
+        episode_version=episode_version or "character-residency-v3"
         if episode_model:
             current=[]
             for sid,j_name,rationale,version in character_scores:

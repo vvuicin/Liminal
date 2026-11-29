@@ -122,7 +122,10 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
     assessments = {sid: evaluate_system(activities=activities[sid], losses=losses[sid],
                 combats=combats[sid], covered_dates=covered, eligibility=eligibility[sid],
                 as_of=as_of, config=config, history_start=first, affiliations=affiliations[sid],
-                established_support=seeds.get(sid))
+                established_support=seeds.get(sid), establishment_origins={cid: {
+                    d: date.fromisoformat(provenance[sid,cid,d][3]) if provenance[sid,cid,d][3] else None
+                    for d in points if (sid,cid,d) in provenance}
+                    for cid,points in seeds.get(sid, {}).items()})
             for sid in sorted(set(activities) | set(losses) | set(seeds)) if sid in eligibility}
     dependency_starts = {sid: first for sid in assessments}
     for (sid, cid, day), proof in provenance.items():
@@ -150,7 +153,7 @@ def load_assessments(connection, *, as_of: date, system_id: int | None = None,
             active = {r.day for r in visible if r.active_pilot_ids and r.kills+r.losses > 0}
             ordered_active = sorted(active)
             result.last_activity = max(active, default=None)
-            for name in ("opposition_excluded_activity_days","operation_excluded_activity_days"):
+            for name in ("opposition_excluded_activity_days","operation_excluded_activity_days","potential_operation_excluded_activity_days"):
                 result.evidence[name] = [d for d in result.evidence.get(name,()) if d >= str(public_first)]
             for name in ("excluded_home_losses","excluded_home_associations","excluded_home_context"):
                 result.evidence[name] = {kid:v for kid,v in result.evidence.get(name,{}).items()
@@ -284,6 +287,7 @@ def refresh_episode_projection(connection, *, as_of: date | None = None,
                                          "residency_qualification": episode.qualification,
                                          "established_at": str(episode.established_at) if episode.established_at else None,
                                          "last_supporting_evidence": str(episode.last_supported),
+                                         "departure_coverage_sufficient": ended,
                                          "window_limited": episode.window_limited}), config.version,
                     episode.first_supported, episode.last_supported,
                     "no_activity_after_covered_window" if ended else None,

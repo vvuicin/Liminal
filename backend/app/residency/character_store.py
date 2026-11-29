@@ -160,6 +160,9 @@ def load_character_assessments(connection, *, as_of, ruleset_id=None, system_id=
             result=evaluate_system(activities=rows,losses=homes[sid,pid],combats=fights[sid,pid],
                 covered_dates=covered,eligibility=eligibility[sid],as_of=as_of,config=config,
                 history_start=first,established_support={pid:seeds[sid][pid]} if pid in seeds.get(sid,{}) else None,
+                establishment_origins={pid: {d: date.fromisoformat(provenance[sid,pid,d][3])
+                    if provenance[sid,pid,d][3] else None for d in seeds.get(sid,{}).get(pid,{})
+                    if (sid,pid,d) in provenance}},
                 external_residents=anchors_at,infer_ownership=False,minimum_entity_id=1).get(pid)
             if result is None:
                 continue
@@ -178,7 +181,7 @@ def load_character_assessments(connection, *, as_of, ruleset_id=None, system_id=
             active=sorted({r.day for r in visible if r.kills+r.losses>0})
             result.last_activity=max(active,default=None)
             e=result.evidence
-            for name in ('opposition_excluded_activity_days','operation_excluded_activity_days'):
+            for name in ('opposition_excluded_activity_days','operation_excluded_activity_days','potential_operation_excluded_activity_days'):
                 e[name]=[d for d in e[name] if d>=str(public_first)]
             e['attacker_operations']=[op|{'start':max(op['start'],str(public_first)),
                 'home_loss_ids':[kid for kid in op['home_loss_ids'] if kid in public_home_ids]}
@@ -243,6 +246,7 @@ def refresh_character_projection(connection, *, as_of, ruleset_id=None,
                     'residency_qualification':episode.qualification,
                     'established_at':str(episode.established_at) if episode.established_at else None,
                     'last_supporting_evidence':str(episode.last_supported),
+                    'departure_coverage_sufficient':ended,
                     'window_limited':episode.window_limited}),config.version,
                     episode.first_supported,episode.last_supported,
                     'no_activity_after_covered_window' if ended else None,

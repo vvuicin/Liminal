@@ -35,7 +35,7 @@ def main():
                     parser.error(f'unknown system {name}')
             results=load_character_assessments(c,as_of=args.as_of,system_id=row[0],
                                                config=config,character_id=args.character_id).get(row[0],{})
-            payload=[{k:v for k,v in asdict(r).items() if k not in {'accepted_support','boundary_provenance'}}
+            payload=[{k:v for k,v in asdict(r).items() if k not in {'accepted_support','potential_support','boundary_provenance'}}
                      for r in results.values()]
             for item in payload:
                 item['character_id']=item.pop('corporation_id')

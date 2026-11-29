@@ -140,6 +140,7 @@ def evaluate_system(
     history_start: date | None = None,
     affiliations: Iterable[AllianceObservation] = (),
     established_support: dict[int, dict[date, str]] | None = None,
+    establishment_origins: dict[int, dict[date, date | None]] | None = None,
     external_residents: Callable[[date], frozenset[int]] | None = None,
     infer_ownership: bool = True,
     minimum_entity_id: int = 2_000_000,
@@ -610,17 +611,34 @@ def evaluate_system(
         result = results[i]
         result.accepted_support = dict(supporting[i])
         result.last_activity = max(days[i], default=None)
-        potential = {d: kind for d, kind in potential_seeds.get(i, {}).items()
-                     if d not in blocked_days[i]}
-        for day in residential_days[i]:
-            if pattern_at(i, day, False):
+        # Rejected hostile ownership cannot be bypassed by recording the same
+        # operation's pilot activity as a weaker residential episode.
+        groups = []
+        for home in owner_homes[i]:
+            if home.killmail_id not in excluded_homes[i]:
+                continue
+            if (not groups or (home.day-groups[-1][-1].day).days > config.operation_gap_days
+                    or (home.day-groups[-1][0].day).days > config.operation_max_days):
+                groups.append([])
+            groups[-1].append(home)
+        potential_operations = [(group[0].day-timedelta(days=config.operation_lookback_days),
+                                 group[-1].day+timedelta(days=config.operation_gap_days))
+                                for group in groups]
+        def weak_eligible(day):
+            return day not in blocked_days[i] and not any(start <= day <= end for start,end in potential_operations)
+        weak_days = [d for d in residential_days[i] if weak_eligible(d)]
+        potential = {d: kind for d, kind in potential_seeds.get(i, {}).items() if weak_eligible(d)}
+        for day in weak_days:
+            window = weak_days[bisect_left(weak_days,day-timedelta(days=config.activity_window_days-1)):bisect_right(weak_days,day)]
+            if _pattern(window,config.potential_days,config.potential_weeks,config.potential_span_days):
                 potential[day] = "potential_activity"
-        result.potential_support = potential
+        result.potential_support = {}
         # Established support wins on shared dates. A weaker pattern can begin
         # an episode or upgrade later, but cannot renew stronger evidence.
         points = potential | supporting[i]
         for day, kind in sorted(points.items()):
             strong = kind != "potential_activity"
+            origin = (establishment_origins or {}).get(i, {}).get(day, day) if strong else None
             if result.episodes and quiet_supported(result.episodes[-1].last_supported, day):
                 old = result.episodes[-1]
                 old.status = "likely_moved_out"
@@ -629,9 +647,9 @@ def evaluate_system(
                 result.episodes.append(Episode(
                     day, day, status="resident" if strong else "potential_resident",
                     evidence_kind=kind,
-                    window_limited=not result.episodes and first in days[i],
+                    window_limited=(not result.episodes and first in days[i]) or (strong and origin != day),
                     qualification="established" if strong else "potential",
-                    established_at=day if strong else None,
+                    established_at=origin,
                 ))
             else:
                 episode = result.episodes[-1]
@@ -640,9 +658,12 @@ def evaluate_system(
                 episode.last_supported = day
                 if strong and episode.qualification == "potential":
                     episode.qualification = "established"
-                    episode.established_at = day
+                    episode.established_at = origin
+                    episode.window_limited |= origin != day
                     episode.evidence_kind = kind
                     episode.status = "resident"
+            if not strong:
+                result.potential_support[day] = kind
         last = result.episodes[-1].last_supported if result.episodes else None
         result.last_supported = last
         enough_coverage = last is not None and quiet_supported(last, as_of)
@@ -678,6 +699,7 @@ def evaluate_system(
             "opposition_window_end": str(as_of),
             "opposition_excluded_activity_days": sorted(map(str, blocked_days[i])),
             "operation_excluded_activity_days": sorted(map(str, operation_blocked_days.get(i, ()))),
+            "potential_operation_excluded_activity_days": sorted(str(d) for d in residential_days[i] if not weak_eligible(d)),
             "attacker_operations": [{"start": str(start), "end": str(end), "home_loss_ids": list(loss_ids)}
                                   for start, end, loss_ids in operation_windows.get(i, ())],
             "residency_conflict_ambiguous": i in ambiguous,

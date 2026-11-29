@@ -47,13 +47,15 @@ def load_boundary(connection, *, ruleset_id, config, as_of, first, system_id=Non
             accepted = {}
             for cid, points in support.items():
                 ds = {}
-                for d, kind, start, end, watermark in points:
+                for point in points:
+                    d, kind, start, end, watermark = point[:5]
+                    origin = point[5] if len(point) > 5 else None
                     day = date.fromisoformat(d)
                     if changed(date.fromisoformat(start),date.fromisoformat(end),watermark):
                         invalidated.add(sid)
                         continue
                     ds[day] = kind
-                    provenance[sid,int(cid),day] = (start,end,watermark)
+                    provenance[sid,int(cid),day] = (start,end,watermark,origin)
                 if not ds or max(ds) < first:
                     continue
                 before = {kind: max(d for d in ds if d < first and ds[d] == kind)
@@ -102,7 +104,11 @@ def save_boundary(connection, *, ruleset_id, config, as_of, first,
                         end = min(as_of, day + timedelta(days=context_days(config)))
                     else:
                         start, end = map(date.fromisoformat, proof[:2])
-                    saved.append((str(day), kind, str(start), str(end), watermark(start, end)))
+                    origin = next((e.established_at for e in result.episodes
+                                   if e.qualification == "established" and day <= e.last_supported
+                                   and (e.established_at is None or e.established_at <= day)), None)
+                    saved.append((str(day), kind, str(start), str(end), watermark(start, end),
+                                  str(origin) if origin is not None and kind != "potential_activity" else None))
                 support[str(cid)] = saved
             if support:
                 records.append((ruleset_id, sid, fingerprint(config), as_of,
