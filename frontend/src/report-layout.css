@@ -1,7 +1,19 @@
 /* Desktop composition from the System, Corp and Pilot wireframes. */
-.app-shell:has(> .report-overview) {
-  width: calc(100% - 40px);
-  max-width: none;
+:root {
+  --app-frame-margin: 20px;
+  --app-frame-padding: 20px;
+  --radius-app-frame: 40px;
+}
+body {
+  background: var(--surface-panel);
+}
+.app-shell {
+  width: min(1440px, calc(100% - var(--app-frame-margin) * 2));
+  min-height: calc(100dvh - var(--app-frame-margin) * 2);
+  margin: var(--app-frame-margin) auto;
+  padding: var(--app-frame-padding);
+  border-radius: var(--radius-app-frame);
+  background: var(--surface-page);
 }
 .corporation-report .report-sidebar {
   display: flex;
@@ -13,8 +25,8 @@
 }
 @media (min-width: 1101px) {
   .app-shell:has(> .report-overview):has(> .report) {
-    height: 100dvh;
-    min-height: 1040px;
+    height: calc(100dvh - var(--app-frame-margin) * 2);
+    min-height: calc(1040px - var(--app-frame-margin) * 2);
     display: flex;
     flex-direction: column;
     padding-bottom: 12px;
@@ -143,7 +155,7 @@
   /* Opening the optional map restores page flow, keeping the map accessible. */
   .app-shell:has(> .system-map-details[open]) {
     height: auto;
-    min-height: 100dvh;
+    min-height: calc(100dvh - var(--app-frame-margin) * 2);
   }
   .app-shell:has(> .system-map-details[open]) > .report {
     flex-basis: 480px;
@@ -160,7 +172,11 @@
   }
 }
 @media (max-width: 760px) {
-  .app-shell:has(> .report-overview) { width: calc(100% - 24px); }
+  :root {
+    --app-frame-margin: 8px;
+    --app-frame-padding: 8px;
+    --radius-app-frame: 24px;
+  }
   .app-shell:has(> .report-overview) .report-sidebar {
     display: flex;
     flex-direction: column;
