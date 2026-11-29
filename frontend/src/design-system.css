@@ -24,6 +24,11 @@
   --type-label: 9px;
   --activity-action: #ef7744;
   --progress-radius: 7px;
+  --progress-height: 10px;
+  --progress-track: rgb(26 26 25 / 50%);
+  --progress-outline: rgb(74 80 88 / 30%);
+  --combat-segment-gap: 2px;
+  --combat-inner-radius: 2px;
   --combat-dangerous: #e9373f;
   --combat-snuggly: #38bf77;
   --residency-card-height: 128px;
@@ -249,13 +254,23 @@ input { caret-color: var(--hud-accent); }
 .report-overview .corporation-danger-labels { margin-top: 10px; }
 .corporation-profile-grid :is(dt, dd) { line-height: 1.4; }
 .corporation-danger-bar {
-  height: 10px;
+  display: flex;
+  gap: var(--combat-segment-gap);
+  height: var(--progress-height);
   border: 0;
-  border-radius: var(--progress-radius);
-  overflow: hidden;
-  background: var(--combat-snuggly);
+  border-radius: 0;
+  background: transparent;
 }
-.corporation-danger-bar > span { background: var(--combat-dangerous); }
+.corporation-danger-bar > span { flex-basis: 0; min-width: 0; height: 100%; }
+.corporation-danger-bar > .combat-dangerous {
+  background: var(--combat-dangerous);
+  border-radius: var(--progress-radius) var(--combat-inner-radius) var(--combat-inner-radius) var(--progress-radius);
+}
+.corporation-danger-bar > .combat-snuggly {
+  background: var(--combat-snuggly);
+  border-radius: var(--combat-inner-radius) var(--progress-radius) var(--progress-radius) var(--combat-inner-radius);
+}
+.corporation-danger-bar > span:only-child { border-radius: var(--progress-radius); }
 .system-source-link { display: inline-block; margin-top: 6px; font-size: var(--type-label); }
 .search-controls input::placeholder { color: var(--hud-steel); opacity: 1; }
 .favorites-heading h1, .live-activity-intro h1 { font-size: clamp(var(--type-title), 3vw, var(--type-display)); }
@@ -286,19 +301,44 @@ input { caret-color: var(--hud-accent); }
 .masthead-links a:hover { filter: brightness(1.14); }
 .masthead-links a[aria-current="page"] { outline: 1px solid currentColor; outline-offset: -4px; }
 
-.setup-panel .progress-bar, .header-update-task .progress-bar {
+.progress-bar, .setup-panel .progress-bar, .header-update-task .progress-bar {
+  display: block;
+  height: var(--progress-height);
+  padding: 0;
+  appearance: none;
   border: 0;
   border-radius: var(--progress-radius);
-  overflow: hidden;
-  background: var(--surface-panel);
+  background: var(--progress-track);
+  box-shadow: 0 0 0 1px var(--progress-outline);
 }
-.progress-bar::-webkit-progress-bar { border-radius: var(--progress-radius); }
-.progress-bar::-webkit-progress-value { border-radius: var(--progress-radius); }
-.progress-bar::-moz-progress-bar { border-radius: var(--progress-radius); }
-.setup-panel .progress-bar:indeterminate {
-  background: repeating-linear-gradient(135deg, var(--surface-panel) 0 5px, var(--hud-hairline) 5px 10px);
+.progress-bar { width: 100%; }
+.progress-bar::-webkit-progress-bar,
+.setup-panel .progress-bar::-webkit-progress-bar,
+.header-update-task .progress-bar::-webkit-progress-bar {
+  background: transparent;
+  border-radius: var(--progress-radius);
 }
-.setup-panel .progress-bar:indeterminate::-webkit-progress-bar { background: transparent; }
+.progress-bar::-webkit-progress-value { background: var(--hud-accent); border-radius: var(--progress-radius); }
+.progress-bar::-moz-progress-bar { background: var(--hud-accent); border-radius: var(--progress-radius); }
+.progress-bar:indeterminate,
+.setup-panel .progress-bar:indeterminate,
+.header-update-task .progress-bar:indeterminate {
+  background: var(--progress-track);
+}
+.progress-bar:indeterminate::-webkit-progress-bar {
+  width: 30%;
+  background: var(--hud-accent);
+  animation: progress-indeterminate 1.6s ease-in-out infinite alternate;
+}
+.progress-bar:indeterminate::-moz-progress-bar {
+  width: 30%;
+  animation: progress-indeterminate 1.6s ease-in-out infinite alternate;
+}
+@keyframes progress-indeterminate { to { transform: translateX(233.333333%); } }
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar:indeterminate::-webkit-progress-bar { animation: none; transform: translateX(116.666667%); }
+  .progress-bar:indeterminate::-moz-progress-bar { animation: none; transform: translateX(116.666667%); }
+}
 .activity-week-scroll { min-width: 0; }
 .activity-weeks { grid-template-columns: repeat(var(--week-count), minmax(0, 1fr)); }
 .activity-timeline-touch-hint { display: none; }

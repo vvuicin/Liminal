@@ -1406,13 +1406,16 @@ function CharacterFriendsSection({ profile }: { profile: CharacterActivityProfil
 function CombatSummary({ kind, id, combat }: {
   kind: "corporation" | "character"; id: number; combat: CorporationCombatProfile | null;
 }) {
-  const available = combat?.status === "available" && typeof combat.danger_ratio === "number";
+  const available = combat?.status === "available" && typeof combat.danger_ratio === "number" && Number.isFinite(combat.danger_ratio);
   const danger = available ? Math.round(Math.max(0, Math.min(100, combat.danger_ratio!))) : 0;
   return <div className="corporation-combat-profile">
     <div className="corporation-combat-heading"><strong>Combat profile</strong><span>All space · all time · <a href={`https://zkillboard.com/${kind}/${id}/`} target="_blank" rel="noreferrer">zKillboard</a></span></div>
     {available ? <>
       <div className="corporation-danger-labels"><span>Dangerous {danger}%</span><span>Snuggly {100 - danger}%</span></div>
-      <div className="corporation-danger-bar" role="img" aria-label={`${danger}% dangerous, ${100 - danger}% snuggly`}><span style={{ width: `${danger}%` }} /></div>
+      <div className="corporation-danger-bar" role="img" aria-label={`${danger}% dangerous, ${100 - danger}% snuggly`}>
+        {danger > 0 && <span className="combat-dangerous" style={{ flexGrow: danger }} />}
+        {danger < 100 && <span className="combat-snuggly" style={{ flexGrow: 100 - danger }} />}
+      </div>
       {kind === "corporation" ? <Metadata className="corporation-combat-facts" fields={[
         ["Average gang size", combat.avg_gang_size ?? "Unavailable"],
         ["Gang kills", combat.gang_ratio == null ? "Unavailable" : `${Math.round(combat.gang_ratio)}%`],
