@@ -3,9 +3,13 @@
   --app-frame-margin: 20px;
   --app-frame-padding: 20px;
   --radius-app-frame: 40px;
+  --canvas-dot-color: rgb(138 145 153 / 14%);
+  --canvas-dot-spacing: 14px;
 }
 body {
-  background: var(--surface-panel);
+  background-color: var(--surface-panel);
+  background-image: radial-gradient(circle, var(--canvas-dot-color) .65px, transparent .95px);
+  background-size: var(--canvas-dot-spacing) var(--canvas-dot-spacing);
 }
 #root { display: flow-root; }
 .app-shell {
