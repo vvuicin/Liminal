@@ -1,7 +1,7 @@
 import { createScrollbarFrame } from "./scrollbar-frame";
 
 let nextViewportId = 0;
-/** Figma Scrollbar 185:344: fixed 8 × 120px rail, proportional thumb. */
+/** Figma Scrollbar 185:344: fixed 6 × 120px rail (narrower than the Figma 8px), proportional thumb. */
 export function createViewportScrollbar(viewport: HTMLElement, schedule: () => void) {
   const frame = createScrollbarFrame(viewport);
   const rail = document.createElement("div");
@@ -117,7 +117,7 @@ export function createViewportScrollbar(viewport: HTMLElement, schedule: () => v
       const offset = activePull < 0 ? 0 : activePull > 0 ? 120 - activeHeight : (120 - thumbHeight) * scroll / maximum();
       // Resolve the center in CSS so fractional grid widths/heights are preserved.
       Object.assign(rail.style, { top: "calc(50% - 60px)",
-        left: `calc(100% - ${padding / 2 + 4}px)` });
+        left: `calc(100% - ${padding / 2 + 3}px)` });
       Object.assign(thumb.style, { height: `${activeHeight}px`, transform: `translateY(${offset}px)` });
       rail.setAttribute("aria-valuemin", "0");
       rail.setAttribute("aria-valuemax", String(Math.round(maximum())));
