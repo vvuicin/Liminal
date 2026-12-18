@@ -120,6 +120,15 @@ input { caret-color: var(--hud-accent); }
 .system-inline-copy { width: 100%; }
 .system-inline-copy h1 { font-size: 36px; font-weight: 700; line-height: 28px; }
 .system-effect-image { width: 52px; height: 52px; object-fit: contain; border-radius: 10px; }
+/* Local Figma System Effects / Effect=Vanilla (157:10941, 157:10873). */
+.system-effect-vanilla {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 13px;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 .5px var(--progress-outline);
+  opacity: .5;
+}
 .system-inline-details { display: flex; flex-wrap: wrap; gap: 0 6px; margin: 0; padding: 0; border: 0; color: var(--hud-accent); font-size: 11px; font-weight: 600; line-height: 14px; letter-spacing: 0; text-transform: none; }
 .system-inline-details > span + span::before { content: '·'; margin-right: 6px; color: var(--hud-steel); }
 .system-inline-details .profile-effect { color: var(--effect-color); text-transform: uppercase; }

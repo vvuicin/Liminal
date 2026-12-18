@@ -683,7 +683,9 @@ function SystemIdentity({ system, reference }: { system: SystemReport["system"];
     </div></div>
       <p className="system-inline-details" aria-label={systemDetails}><span>{system.wormhole_class ? `C${system.wormhole_class}` : "CLASS UNKNOWN"}</span><span className="profile-effect">{system.effect ?? "VANILLA"}</span><span>{sortedStatics.length ? `${sortedStatics.map(entry => staticLabel(entry.destination_class)).join("|")} Statics` : "NO STATIC DATA"}</span></p>
       <a className="system-source-link" href={`https://zkillboard.com/system/${system.solar_system_id}/`} target="_blank" rel="noreferrer">zKillboard <span aria-hidden="true">↗</span></a>
-    </div>{system.effect && <img className="system-effect-image" src={`/effects/${effectKey}.png`} alt={system.effect} />}</div>
+    </div>{effectKey === "vanilla"
+      ? <span className="system-effect-image system-effect-vanilla" role="img" aria-label="VANILLA" />
+      : <img className="system-effect-image" src={`/effects/${effectKey}.png`} alt={system.effect ?? effectKey} />}</div>
     {reference && <div className="system-reference-facts"><dl className="system-connections"><div><dt>Statics</dt><dd>{sortedStatics.map(entry => connection(entry.wormhole_code, entry.destination_class))}</dd></div><div><dt>Wandering</dt><dd>{reference.possible_wanderers.length ? reference.possible_wanderers.map(entry => connection(entry.code, entry.destination_class)) : <span className="reference-unavailable">None listed</span>}</dd></div><div><dt>Region</dt><dd><span className="reference-label">{reference.region_name}</span></dd></div><div><dt>Constellation</dt><dd><span className="reference-label">{reference.constellation_name}</span></dd></div></dl><dl className="system-effects">{Object.entries(reference.effect_modifiers).map(([name, value]) => <div key={name}><dt>{name.replaceAll("_", " ")}: </dt><dd>{value}</dd></div>)}</dl></div>}
   </div>;
 }
