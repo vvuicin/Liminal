@@ -2,7 +2,7 @@ import { createContext, Fragment, type CSSProperties, KeyboardEvent as ReactKeyb
 
 import { FavoriteButton, FavoritesContent, FavoritesProvider, StarIcon } from "./Favorites";
 import { CardMedia, EntityIdentity, EvidenceCard, Metadata, ProgressBar, RankedActivity, ReportOverview, SectionHeading } from "./report-components";
-import { UpdateNotice } from "./updates";
+import { UpdateBanner, UpdateNotice, updatePhaseLabel } from "./updates";
 import { groupPastResidents } from "./past-residents";
 
 type SetupStatus = {
@@ -1928,4 +1928,5 @@ export {
   internalAppDestination,
   LiveActivityContent, LiveActivityView, startLiveActivityPolling,
   setupAfterPoll,
+  UpdateBanner, updatePhaseLabel,
 };
