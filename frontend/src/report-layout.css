@@ -61,7 +61,9 @@ body {
     flex: 0 0 auto;
   }
   .app-shell:has(> .report-overview) > .report-overview {
-    flex: 0 0 clamp(220px, 28dvh, 300px);
+    /* Shares window resizing with .report at a fixed 28:72 ratio; capped at 300px. */
+    flex: 28 1 0;
+    max-height: 300px;
     min-height: 0;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-areas: "profile timeline timeline";
@@ -103,7 +105,7 @@ body {
   .app-shell:has(> .report-overview) > .report {
     display: flex;
     flex-direction: column;
-    flex: 1 1 0;
+    flex: 72 1 0;
     min-height: 0;
     overflow: auto;
     border-radius: var(--radius-panel);
@@ -189,7 +191,7 @@ body {
     display: block;
   }
   .app-shell:has(> .system-map-details[open]) > .report-overview {
-    height: clamp(220px, 28dvh, 300px);
+    height: min(300px, 28dvh);
   }
 }
 @media (min-width: 761px) and (max-width: 1100px) {
